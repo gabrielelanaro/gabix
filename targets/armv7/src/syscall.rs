@@ -43,9 +43,7 @@ pub unsafe fn dispatch(frame: &mut UserFrame) {
         }
     }
     #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
-    if let Some(value) = crate::user_upload::tcp::syscall(
-        frame.registers[SYSCALL_NUMBER_REGISTER], frame.registers[0], frame.registers[1], frame.registers[2],
-    ) {
+    if let Some(value) = dispatch_socket(frame) {
         frame.registers[RESULT_REGISTER] = value;
         return;
     }
@@ -70,6 +68,31 @@ pub unsafe fn dispatch(frame: &mut UserFrame) {
         _ => SYSCALL_ERROR,
     };
     frame.registers[RESULT_REGISTER] = result;
+}
+
+#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
+    use crate::user_upload::{tcp, wifi};
+
+    if !wifi::running() {
+        return None;
+    }
+
+    let mut console = Pl011::new(crate::platform::UART_BASE);
+    let mut discovery_tick = 0;
+    tcp::syscall(
+        frame.registers[SYSCALL_NUMBER_REGISTER],
+        frame.registers[0],
+        frame.registers[1],
+        frame.registers[2],
+        |reason| {
+            if matches!(reason, tcp::PollReason::Waiting) {
+                crate::raspi2b::reset::arm_deadman(10);
+                crate::flush_diagnostics(false);
+            }
+            crate::poll_ethernet_and_reply(&mut console, &mut discovery_tick);
+        },
+    )
 }
 
 // Scheduled-process exit was handled above. A standalone Pi user image returns

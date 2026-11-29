@@ -306,11 +306,17 @@ pub fn flush(device: &mut impl FrameDevice, local_ip: [u8; 4]) {
     });
 }
 
+pub(crate) enum PollReason {
+    Waiting,
+    WriteAccepted,
+}
+
 // No socket borrow or user-buffer reference crosses this call. SVC normally
 // masks IRQs; allow the existing timer handler to run while waiting for Wi-Fi.
-fn wait_for(mut ready: impl FnMut(&mut Sockets) -> Option<u32>) -> u32 {
-    let mut console = crate::console::Pl011::new(crate::platform::UART_BASE);
-    let mut unused_discovery_tick = 0;
+fn wait_for(
+    service: &mut impl FnMut(PollReason),
+    mut ready: impl FnMut(&mut Sockets) -> Option<u32>,
+) -> u32 {
     unsafe {
         core::arch::asm!("cpsie i", "isb");
     }
@@ -318,9 +324,7 @@ fn wait_for(mut ready: impl FnMut(&mut Sockets) -> Option<u32>) -> u32 {
         if let Some(value) = sockets(&mut ready) {
             return value;
         }
-        crate::raspi2b::reset::arm_deadman(10);
-        crate::flush_diagnostics(false);
-        crate::poll_ethernet_and_reply(&mut console, &mut unused_discovery_tick);
+        service(PollReason::Waiting);
         // Sleeps at most one 100 Hz timer period when the network is idle.
         unsafe {
             core::arch::asm!("wfi");
@@ -328,10 +332,13 @@ fn wait_for(mut ready: impl FnMut(&mut Sockets) -> Option<u32>) -> u32 {
     }
 }
 
-pub fn syscall(number: u32, fd: u32, arg: u32, len: u32) -> Option<u32> {
-    if !super::wifi::running() {
-        return None;
-    }
+pub(crate) fn syscall(
+    number: u32,
+    fd: u32,
+    arg: u32,
+    len: u32,
+    mut service: impl FnMut(PollReason),
+) -> Option<u32> {
     let result = match number {
         SYS_SOCKET => sockets(|sockets_state| {
             if !sockets_state.allocated
@@ -373,7 +380,7 @@ pub fn syscall(number: u32, fd: u32, arg: u32, len: u32) -> Option<u32> {
                 ERROR
             }
         }),
-        SYS_ACCEPT if fd == LISTENER && arg == 0 && len == 0 => wait_for(|sockets_state| {
+        SYS_ACCEPT if fd == LISTENER && arg == 0 && len == 0 => wait_for(&mut service, |sockets_state| {
             if !sockets_state.listening {
                 return Some(ERROR);
             }
@@ -394,7 +401,7 @@ pub fn syscall(number: u32, fd: u32, arg: u32, len: u32) -> Option<u32> {
             if size != 0 && !crate::memory::bootstrap_user_range(arg, size as u32) {
                 return Some(ERROR);
             }
-            wait_for(|sockets_state| {
+            wait_for(&mut service, |sockets_state| {
                 let Some(peer) = sockets_state.peer.as_mut().filter(|peer| peer.accepted) else {
                     return Some(ERROR);
                 };
@@ -425,7 +432,7 @@ pub fn syscall(number: u32, fd: u32, arg: u32, len: u32) -> Option<u32> {
             })
         }
         SYS_CLOSE if fd == STREAM => {
-            let ready = wait_for(|sockets_state| match sockets_state.peer.as_mut() {
+            let ready = wait_for(&mut service, |sockets_state| match sockets_state.peer.as_mut() {
                 Some(peer) if peer.accepted && peer.flight.is_none() => {
                     peer.queue(FLAG_FIN, &[]);
                     Some(0)
@@ -436,7 +443,7 @@ pub fn syscall(number: u32, fd: u32, arg: u32, len: u32) -> Option<u32> {
             if ready == ERROR {
                 ERROR
             } else {
-                let closed = wait_for(|sockets_state| match &sockets_state.peer {
+                let closed = wait_for(&mut service, |sockets_state| match &sockets_state.peer {
                     None => Some(ERROR),
                     Some(peer) => peer.flight.is_none().then_some(0),
                 });
@@ -459,10 +466,7 @@ pub fn syscall(number: u32, fd: u32, arg: u32, len: u32) -> Option<u32> {
     // write() has accepted these bytes. Submit them even if the next user
     // instruction performs computation instead of immediately calling read().
     if number == SYS_WRITE && fd == STREAM && result != ERROR && result != 0 {
-        crate::poll_ethernet_and_reply(
-            &mut crate::console::Pl011::new(crate::platform::UART_BASE),
-            &mut 0,
-        );
+        service(PollReason::WriteAccepted);
     }
     Some(result)
 }
