@@ -20,7 +20,8 @@ def apply_relations(root: Path, files: list[dict]) -> None:
     implementations = defaultdict(list)
     for record in files:
         path = Path(record["path"])
-        if (len(path.parts) < 4 or path.parts[0] != "targets"
+        if (len(path.parts) < 4 or path.parts[0] != "crates"
+                or path.parts[1] not in {"armv7", "x86_64"}
                 or path.parts[2] not in {"src", "probes"}
                 or path.suffix.lower() not in {".s", ".rs", ".c"}
                 or record["kind"] != "file"):

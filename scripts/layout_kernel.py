@@ -6,11 +6,11 @@ import re
 import tomllib
 from pathlib import Path, PurePosixPath
 
-ARM = "targets/armv7/"
-X86 = "targets/x86_64/"
+ARM = "crates/armv7/"
+X86 = "crates/x86_64/"
 CORE = "crates/kernel-core/"
 RULES = {
-    "kernel.root-package": "Place target kernel packages under targets/<architecture>/.",
+    "kernel.root-package": "Place target kernel packages under crates/<architecture>/.",
     "kernel.cargo-scope": "Scope target-specific runner and linker settings to their target.",
     "kernel.target-spec": "Keep an architecture's custom target specification with its package.",
     "kernel.probe-bin": "Keep diagnostic executables and their private assembly in the target's probes directory.",
@@ -101,7 +101,7 @@ def prepare(root: Path, paths: list[str]):
             _probe_assembly[ARM + "src/uart_smoke.S"] = smoke
 
     for path in sorted(files):
-        if path.startswith("targets/") and path.endswith(".rs"):
+        if path.startswith((ARM, X86)) and path.endswith(".rs"):
             for module in re.findall(r'gabix_kernel::net::(\w+)::', read(path)):
                 _driver_consumers.setdefault(module, set()).add(path)
 
@@ -136,7 +136,9 @@ def core_dependency_edges(path, source):
                 if not isinstance(declaration, dict) or not isinstance(declaration.get("path"), str):
                     continue
                 resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), declaration["path"]))
-                if not (resolved.startswith("targets/") or (resolved == "." and _root_x86_package)):
+                if resolved not in {ARM.rstrip("/"), X86.rstrip("/")} and not (
+                    resolved == "." and _root_x86_package
+                ):
                     continue
                 findings.append(dict(rule="kernel.core-target-dependency", destination=path,
                                      reason="Shared kernel code declares a dependency on target-owned code. Move its portable contract into the shared crate and implement the adapter in the target.",
@@ -156,6 +158,8 @@ def classify(path: str, source: str):
                        first_line(source, r'^x86_64\s*='))
         package["findings"][0]["package_move"] = {"from": "src", "to": X86 + "src"}
         return package
+    if path == "Cargo.toml":
+        return result("Cargo workspace manifest", path)
     if path == ".cargo/config.toml":
         dest = ".cargo/config.toml"
         try:
@@ -224,7 +228,7 @@ def classify(path: str, source: str):
                            first_line(source, r'^const \w+_VENDOR_ID:'))
         raw_hw = first_line(source, r'^\s*(?:core::arch::)?(?:asm|global_asm)!\(')
         if path.startswith(CORE + "src/") and raw_hw:
-            return finding("target-specific CPU adapter", "targets/", "kernel.core-hardware",
+            return finding("target-specific CPU adapter", "crates/", "kernel.core-hardware",
                            "A shared implementation issues assembly directly. Identify its target, then pass the operation through that target's adapter.",
                            source.splitlines()[raw_hw - 1].strip(), raw_hw)
         return result("shared kernel package", path)

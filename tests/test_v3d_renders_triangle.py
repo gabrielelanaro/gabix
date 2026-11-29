@@ -35,7 +35,7 @@ def main():
     for name in ("timer", "v3d"):
         subprocess.run(
             ["sh", SCRIPTS / "build-pi2-ram-probe.sh",
-             ROOT / "targets/armv7/probes" / f"{name}.rs", out / f"{name}.img"],
+             ROOT / "crates/armv7/probes" / f"{name}.rs", out / f"{name}.img"],
             check=True, cwd=ROOT,
         )
 

@@ -42,7 +42,7 @@ python3 "$script_dir/make-fat16.py" "$boot" "$boot_start" \
     "START.ELF=$firmware_dir/start.elf" \
     "FIXUP.DAT=$firmware_dir/fixup.dat" \
     "KERNEL7.IMG=$kernel" \
-    "CONFIG.TXT=$repo_root/targets/armv7/boot/config.txt"
+    "CONFIG.TXT=$repo_root/crates/armv7/boot/config.txt"
 
 python3 "$script_dir/assemble-mbr.py" "$output" \
     "0x0e:$boot_start:$boot"

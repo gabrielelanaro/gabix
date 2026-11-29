@@ -15,7 +15,7 @@ mkdir -p "$(dirname "$output")"
 rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 llvm_objcopy="$rust_sysroot/lib/rustlib/$rust_host/bin/llvm-objcopy"
-elf="$repo_root/targets/armv7/target/armv7a-none-eabihf/release/pi2-wifi-check"
+build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
 
 : "${GABIX_WIFI_FIRMWARE:?Set GABIX_WIFI_FIRMWARE to the chipset firmware file}"
 export GABIX_WIFI_FIRMWARE
@@ -23,11 +23,13 @@ features=pi-hardware
 if [ "${GABIX_WIFI_STAGE:-}" = wpa ]; then
     features=pi-wifi
     . "$script_dir/prepare-pi2-wifi-env.sh"
-    elf="$CARGO_TARGET_DIR/armv7a-none-eabihf/release/pi2-wifi-check"
+    build_root="$CARGO_TARGET_DIR"
 fi
-RUSTFLAGS="-C relocation-model=static -C link-arg=-T$repo_root/targets/armv7/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x00100000" \
+elf="$build_root/armv7a-none-eabihf/release/pi2-wifi-check"
+RUSTFLAGS="-C relocation-model=static -C link-arg=-T$repo_root/crates/armv7/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x00100000" \
     cargo build \
-        --manifest-path "$repo_root/targets/armv7/Cargo.toml" \
+        --target-dir "$build_root" \
+        --manifest-path "$repo_root/crates/armv7/Cargo.toml" \
         --target armv7a-none-eabihf \
         --bin pi2-wifi-check \
         --release \

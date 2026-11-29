@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("uart")
-    parser.add_argument("--image", type=Path, default=ROOT / "targets/armv7/target/armv7a-none-eabihf/release/kernel-pi2-dev.img")
+    parser.add_argument("--image", type=Path, default=ROOT / "target/arm-legacy/armv7a-none-eabihf/release/kernel-pi2-dev.img")
     parser.add_argument("--reboot-elf", type=Path, default=ROOT / "target/arm_reboot.elf")
     args = parser.parse_args()
     for path in (args.image, args.reboot_elf):

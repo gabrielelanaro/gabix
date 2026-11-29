@@ -83,7 +83,7 @@ def main():
     )
     parser.add_argument(
         "--kernel", type=Path,
-        default=ROOT / "targets/armv7/target/armv7a-none-eabihf/release/kernel-pi2-network-dev.img",
+        default=ROOT / "target/arm-legacy/armv7a-none-eabihf/release/kernel-pi2-network-dev.img",
     )
     args = parser.parse_args()
     if args.timeout <= 0:

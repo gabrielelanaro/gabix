@@ -5,8 +5,9 @@
 echo "=== TEST Raspberry Pi 2B builds hardware kernel ==="
 image=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b-hardware | tail -1)
 toolchain=$(rustc --print sysroot)
-readobj="$toolchain/lib/rustlib/x86_64-unknown-linux-gnu/bin/llvm-readobj"
-elf="$REPO_ROOT/targets/armv7/target/armv7a-none-eabihf/debug/gabix-armv7"
+rust_host=$(rustc -vV | sed -n 's/^host: //p')
+readobj="$toolchain/lib/rustlib/$rust_host/bin/llvm-readobj"
+elf="$REPO_ROOT/target/arm-legacy/armv7a-none-eabihf/debug/gabix-armv7"
 
 if [ "$(basename "$image")" = "kernel7.img" ] &&
     [ -s "$image" ] &&

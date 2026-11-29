@@ -72,7 +72,7 @@ def nonkernel(path, source):
             return placement("Repository behavioral tests", path)
     if top == "scripts":
         if len(p.parts) == 2 and re.fullmatch(r"build-pi2-.+-probe\.sh", p.name):
-            anchor = re.search(r"(?m)^.*--manifest-path.*targets/armv7/Cargo\.toml.*$", source)
+            anchor = re.search(r"(?m)^.*--manifest-path.*crates/armv7/Cargo\.toml.*$", source)
             if anchor and "cargo build" in source and "llvm-objcopy" in source:
                 return violation("Pi probe build tooling", f"scripts/pi2/probes/{p.name}", "pi-probe-command",
                                  "A board-specific probe build entry sits among general project commands.",
@@ -252,7 +252,7 @@ def build_audit(root=ROOT):
     for file in files:
         if file["path"] in linker_inputs and file["kind"] == "file":
             name = PurePosixPath(file["path"]).name.removeprefix("armv7-")
-            file.update(violation("ARM userspace ABI", f"targets/armv7/{name}", "userspace-linker-owner",
+            file.update(violation("ARM userspace ABI", f"crates/armv7/{name}", "userspace-linker-owner",
                                   "ARM userspace build commands load the linker layout from test fixtures.",
                                   "\n".join(linker_inputs[file["path"]])))
     layout_relations.apply_relations(root, [f for f in files if f["kind"] == "file"])

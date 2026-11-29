@@ -96,7 +96,7 @@ class LayoutAuditTests(unittest.TestCase):
 
     def test_move_target_spec_clears_placement_finding(self):
         source = self.write("x86_64-mini-os.json", '{"arch":"x86_64","os":"none"}\n')
-        target = self.root / "targets/x86_64/x86_64-mini-os.json"
+        target = self.root / "crates/x86_64/x86_64-mini-os.json"
         target.parent.mkdir(parents=True)
 
         def misplaced():
@@ -112,11 +112,11 @@ class LayoutAuditTests(unittest.TestCase):
 
     def test_scan_locates_duplicate_probe_source(self):
         body = ".global draw\ndraw:\n  bx lr\n"
-        driver = "targets/armv7/src/raspi2b/draw.S"
-        probe = "targets/armv7/probes/triangle.S"
+        driver = "crates/armv7/src/raspi2b/draw.S"
+        probe = "crates/armv7/probes/triangle.S"
         self.write(driver, body)
         self.write(probe, body)
-        self.write("targets/armv7/probes/draw.S", ".global setup\nsetup:\n  bx lr\n")
+        self.write("crates/armv7/probes/draw.S", ".global setup\nsetup:\n  bx lr\n")
 
         def duplicates():
             report = self.audit()

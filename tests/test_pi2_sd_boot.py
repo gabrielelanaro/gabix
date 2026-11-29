@@ -26,7 +26,7 @@ install = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(install)
 uart = install.load_module("uart", ROOT / "scripts/upload-pi2-kernel.py")
 UART = "/dev/cu.usbserial-0001"
-IMAGES = ROOT / "targets/armv7/target/armv7a-none-eabihf/release"
+IMAGES = ROOT / "target/arm-legacy/armv7a-none-eabihf/release"
 
 
 def run(script, *args):

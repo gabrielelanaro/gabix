@@ -7,7 +7,7 @@ image=$(sh "$repo_root/scripts/build-arm.sh" pi2-loader | tail -1)
 rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 readobj="$rust_sysroot/lib/rustlib/$rust_host/bin/llvm-readobj"
-elf="$repo_root/targets/armv7/target/armv7a-none-eabihf/debug/pi2-loader"
+elf="$repo_root/target/arm-legacy/armv7a-none-eabihf/debug/pi2-loader"
 
 if [ "$(basename "$image")" = "kernel-pi2-loader.img" ] &&
     [ -s "$image" ] &&

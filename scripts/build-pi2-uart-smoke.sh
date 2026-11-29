@@ -29,10 +29,10 @@ rustc \
     --edition 2021 \
     -C panic=abort \
     -C relocation-model=static \
-    -C link-arg=-T"$repo_root/targets/armv7/linker.ld" \
+    -C link-arg=-T"$repo_root/crates/armv7/linker.ld" \
     -C link-arg=--defsym=KERNEL_BASE="$kernel_base" \
     -o "$elf" \
-    "$repo_root/targets/armv7/probes/uart_smoke.rs"
+    "$repo_root/crates/armv7/probes/uart_smoke.rs"
 
 "$llvm_objcopy" -O binary "$elf" "$output"
 rm -f "$elf"

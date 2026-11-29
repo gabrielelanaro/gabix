@@ -17,17 +17,17 @@ fi
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 platform=$1
-manifest="$repo_root/targets/armv7/Cargo.toml"
-linker_script="$repo_root/targets/armv7/linker.ld"
+manifest="$repo_root/crates/armv7/Cargo.toml"
+linker_script="$repo_root/crates/armv7/linker.ld"
 profile=${GABIX_ARM_PROFILE:-debug}
 if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
     echo "GABIX_ARM_PROFILE must be debug or release" >&2
     exit 2
 fi
 binary=gabix-armv7
+kernel_base=
 case "$platform" in
     virt)
-        kernel_base=0x40010000
         feature=virt
         image_name=kernel-virt.img
         ;;
@@ -37,8 +37,7 @@ case "$platform" in
         image_name=kernel-raspi2b.img
         ;;
     raspi2b-hardware)
-        kernel_base=0x00008000
-        feature=pi-hardware
+        feature=pi2b-direct
         image_name=kernel7.img
         ;;
     raspi2b-lifecycle)
@@ -129,7 +128,7 @@ esac
 rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 llvm_objcopy="$rust_sysroot/lib/rustlib/$rust_host/bin/llvm-objcopy"
-build_root=${CARGO_TARGET_DIR:-"$repo_root/targets/armv7/target"}
+build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
 elf="$build_root/armv7a-none-eabihf/$profile/$binary"
 image="$build_root/armv7a-none-eabihf/$profile/$image_name"
 
@@ -139,6 +138,7 @@ if [ ! -x "$llvm_objcopy" ]; then
 fi
 
 set -- cargo build \
+    --target-dir "$build_root" \
     --manifest-path "$manifest" \
     --target armv7a-none-eabihf \
     --bin "$binary" \
@@ -149,8 +149,11 @@ fi
 if [ -n "$feature" ]; then
     set -- "$@" --features "$feature"
 fi
-RUSTFLAGS="-C relocation-model=static -C link-arg=-T$linker_script -C link-arg=--defsym=KERNEL_BASE=$kernel_base" \
-    "$@"
+rustflags="-C relocation-model=static"
+if [ -n "$kernel_base" ]; then
+    rustflags="$rustflags -C link-arg=-T$linker_script -C link-arg=--defsym=KERNEL_BASE=$kernel_base"
+fi
+RUSTFLAGS="$rustflags" "$@"
 
 "$llvm_objcopy" -O binary "$elf" "$image"
 printf '%s\n' "$image"
