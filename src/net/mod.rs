@@ -1,7 +1,6 @@
 //! Small network protocol helpers.
 
 pub mod arp;
-pub mod checksum;
 pub mod device;
 pub mod ethernet;
 pub mod icmp;
