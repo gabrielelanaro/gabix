@@ -1,6 +1,7 @@
 //! Bounded Ethernet uploads into staging storage or the inactive kernel copy.
 //! UDP retries acknowledge only sectors already written and read back.
 use crate::raspi2b::sdhci::SdCard;
+use gabix_kernel::boot_record::{crc32, update_crc};
 use gabix_kernel::device::WritableBlockDevice;
 
 pub const PORT: u16 = 5556;
@@ -8,7 +9,6 @@ const HEADER_SECTOR: u64 = 8192;
 const DATA_SECTOR: u64 = HEADER_SECTOR + 1;
 const END_SECTOR: u64 = 12288;
 const SECTOR_BYTES: u32 = 512;
-const CRC32_REFLECTED_POLYNOMIAL: u32 = 0xedb88320;
 const MAX_BYTES: u32 = ((END_SECTOR - DATA_SECTOR) * SECTOR_BYTES as u64) as u32;
 const DISK_MAGIC: &[u8; 8] = b"GABIXNET";
 const WIRE_MAGIC: &[u8; 4] = b"GBSD";
@@ -773,16 +773,4 @@ impl Receiver {
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-fn update_crc(mut crc: u32, bytes: &[u8]) -> u32 {
-    for &byte in bytes {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (CRC32_REFLECTED_POLYNOMIAL & 0u32.wrapping_sub(crc & 1));
-        }
-    }
-    crc
-}
-fn crc32(bytes: &[u8]) -> u32 {
-    !update_crc(!0, bytes)
 }
