@@ -24,8 +24,8 @@ const MIN_TX_BYTES: usize = 64;
 const ETHERNET_HEADER_LEN: usize = 14;
 
 /// One receive buffer posted to the virtio-net RX queue.
-pub struct RxBuffer {
-    pub desc_idx: u16,
+struct RxBuffer {
+    desc_idx: u16,
     pub virt: u64,
     pub phys: u64,
     pub len: u32,

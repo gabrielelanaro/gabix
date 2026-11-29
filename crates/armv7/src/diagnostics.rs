@@ -3,7 +3,7 @@
 use crate::raspi2b::sdhci::SdCard;
 use gabix_kernel::{boot_record::crc32, device::WritableBlockDevice};
 
-pub const FIRST_SECTOR: u64 = crate::sd_install::KERNEL_START + 133_120;
+const FIRST_SECTOR: u64 = crate::sd_install::KERNEL_START + 133_120;
 pub const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
 const MAGIC: &[u8; 8] = b"GBXLOG01";
 const QUEUE_BYTES: usize = 2048;

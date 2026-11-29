@@ -79,7 +79,7 @@ pub fn init(boot_info: &'static BootInfo) {
 
 /// Translate a virtual address to a physical one, returning `None` if the
 /// address is unmapped at any level of the page-table walk.
-pub fn translate(virt: VirtAddr) -> Option<PhysAddr> {
+fn translate(virt: VirtAddr) -> Option<PhysAddr> {
     with_mapper(|m| m.translate_addr(virt))
 }
 
@@ -264,7 +264,7 @@ impl AddressSpace {
     /// So address-space switches have a small performance cost — avoid them
     /// when possible (e.g., skip the switch if the new task shares the
     /// current AS).
-    pub fn switch_to(&self) {
+    fn switch_to(&self) {
         // SAFETY: callers must populate the target mappings before switching,
         // including the executing kernel code, current stack and direct map.
         unsafe {
@@ -525,7 +525,7 @@ fn phys_to_virt(phys: PhysAddr) -> VirtAddr {
 /// Doesn't touch any page table — operates purely on physical memory via
 /// the direct map. This means we can copy bytes between frames that
 /// belong to different address spaces without having to switch CR3.
-pub fn copy_frame(src_phys: PhysAddr, dst_phys: PhysAddr) {
+fn copy_frame(src_phys: PhysAddr, dst_phys: PhysAddr) {
     let src = phys_to_virt(src_phys).as_u64() as *const u8;
     let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
     // Caller must supply mapped, distinct frames and exclusive destination
@@ -544,7 +544,7 @@ pub fn copy_frame(src_phys: PhysAddr, dst_phys: PhysAddr) {
 ///
 /// Length is checked. Caller must additionally supply writable owned RAM and
 /// an input slice that does not overlap the destination frame.
-pub fn write_to_frame(dst_phys: PhysAddr, bytes: &[u8]) {
+fn write_to_frame(dst_phys: PhysAddr, bytes: &[u8]) {
     assert!(
         bytes.len() <= FRAME_BYTES,
         "write_to_frame: bytes too long for one frame"

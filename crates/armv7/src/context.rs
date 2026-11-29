@@ -14,9 +14,9 @@ pub struct TaskContext {
     /// Kernel stack pointer after switch pushes r4..r11 and lr.
     pub sp: u32,
     /// User-mode stack pointer; ARM keeps it in a separate register bank.
-    pub user_sp: u32,
+    user_sp: u32,
     /// User-mode link register, saved alongside the user stack pointer.
-    pub user_lr: u32,
+    user_lr: u32,
 }
 
 impl TaskContext {

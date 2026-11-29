@@ -50,7 +50,7 @@ impl Frame {
         }
     }
 
-    pub fn print_payload_prefix(&self, max_len: usize) {
+    fn print_payload_prefix(&self, max_len: usize) {
         let n = core::cmp::min(max_len, self.payload_len);
         let mut offset = 0;
         while offset < n {
@@ -71,7 +71,7 @@ pub struct NetDevice {
 }
 
 /// One packet-level event produced by the network RX dispatcher.
-pub enum NetRxEvent {
+enum NetRxEvent {
     Arp(ArpPacket),
     Udp(UdpPacket),
     Tcp,
@@ -83,7 +83,7 @@ pub enum NetRxEvent {
 ///
 /// The RX buffer is recycled as soon as a frame is dispatched. Copying the
 /// bounded IPv4 payload here gives higher protocols stable bytes to parse.
-pub struct Ipv4Packet {
+struct Ipv4Packet {
     pub header: Ipv4Header,
     payload: [u8; ETHERNET_MTU - IPV4_HEADER_LEN],
     payload_len: usize,
@@ -97,8 +97,8 @@ impl Ipv4Packet {
 
 /// A UDP datagram accepted by the shared parser, paired with IPv4 endpoints.
 /// IPv4 UDP permits a zero checksum, so acceptance may omit checksum verification.
-pub struct UdpPacket {
-    pub ip_header: Ipv4Header,
+struct UdpPacket {
+    ip_header: Ipv4Header,
     pub header: UdpHeader,
     payload: [u8; ETHERNET_MTU - IPV4_HEADER_LEN - UDP_HEADER_LEN],
     payload_len: usize,
@@ -133,7 +133,7 @@ pub fn with_net_device<R>(f: impl FnOnce(&mut NetDevice) -> R) -> Option<R> {
 /// Try one lock acquisition and return None if busy or no device is installed.
 /// The callback runs with exclusive device access. Its own operations may wait;
 /// try_lock only bounds the acquisition step, not the callback's runtime.
-pub fn try_with_net_device<R>(f: impl FnOnce(&mut NetDevice) -> R) -> Option<R> {
+fn try_with_net_device<R>(f: impl FnOnce(&mut NetDevice) -> R) -> Option<R> {
     NET_DEVICE
         .try_lock()
         .and_then(|mut guard| guard.as_mut().map(f))
@@ -213,13 +213,13 @@ impl NetDevice {
 
     /// Submit a frame through the driver. This wrapper currently discards the
     /// driver's success flag; callers cannot infer delivery from its return.
-    pub fn send_frame(&mut self, eth_frame: &[u8]) {
+    fn send_frame(&mut self, eth_frame: &[u8]) {
         self.inner.transmit(eth_frame);
     }
 
     /// Copy one frame's payload, capped at ETHERNET_MTU. None represents an
     /// empty driver queue or a frame rejected during header parsing.
-    pub fn recv_frame(&mut self) -> Option<Frame> {
+    fn recv_frame(&mut self) -> Option<Frame> {
         let raw = self.inner.receive()?;
         let bytes = raw.bytes();
         if bytes.len() < ETHERNET_HEADER_LEN {
@@ -257,7 +257,7 @@ impl NetDevice {
     /// Receive and dispatch one frame. Dispatch can update caches, deliver
     /// socket data and transmit replies. None can also mean a consumed invalid
     /// Ethernet frame, so it does not prove the underlying queue is empty.
-    pub fn poll_rx(&mut self) -> Option<NetRxEvent> {
+    fn poll_rx(&mut self) -> Option<NetRxEvent> {
         let frame = self.recv_frame()?;
         Some(self.dispatch_frame(&frame))
     }
@@ -335,7 +335,7 @@ impl NetDevice {
     /// interrupt or timer can end each HLT; the iteration bound is not a deadline. Syscall-driven TX paths use
     /// [`resolve_arp_blocking`] instead, which never holds the device
     /// lock while sleeping.
-    pub fn resolve_arp(&mut self, ip: [u8; 4]) -> Option<[u8; 6]> {
+    fn resolve_arp(&mut self, ip: [u8; 4]) -> Option<[u8; 6]> {
         if let Some(mac) = arp::lookup(ip) {
             println!(
                 "[arp] cache hit: {}.{}.{}.{} is at {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
@@ -473,7 +473,7 @@ impl NetDevice {
 
     /// Send one ARP request for `target_ip`. Public so the blocking
     /// resolver can transmit under a short device lock before waiting outside it.
-    pub fn send_arp_request(&mut self, target_ip: [u8; 4]) {
+    fn send_arp_request(&mut self, target_ip: [u8; 4]) {
         let packet = ArpPacket::request(self.mac(), net::source_ip(), target_ip);
         self.send_arp_packet(ETHERNET_BROADCAST, packet);
     }
@@ -547,7 +547,7 @@ impl NetDevice {
         Some(packet)
     }
 
-    pub fn handle_ipv4_frame(&mut self, frame: &Frame) -> Option<Ipv4Packet> {
+    fn handle_ipv4_frame(&mut self, frame: &Frame) -> Option<Ipv4Packet> {
         if frame.ethertype != ETHERTYPE_IPV4 {
             return None;
         }

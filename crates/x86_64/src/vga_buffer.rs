@@ -109,7 +109,7 @@ impl Writer {
 
     /// Write printable ASCII and newlines. Each other input byte becomes glyph
     /// 0xfe; a multi-byte UTF-8 character therefore produces multiple replacements.
-    pub fn write_string(&mut self, s: &str) {
+    fn write_string(&mut self, s: &str) {
         for byte in s.bytes() {
             match byte {
                 0x20..=0x7e | b'\n' => self.write_byte(byte),

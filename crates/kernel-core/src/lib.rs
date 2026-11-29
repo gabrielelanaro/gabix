@@ -34,7 +34,7 @@ pub enum Platform {
 
 #[cfg(feature = "kernel")]
 impl Platform {
-    pub const fn boot_message(self) -> &'static [u8] {
+    const fn boot_message(self) -> &'static [u8] {
         match self {
             Platform::X86Qemu => b"gabix x86_64 booting\n",
             Platform::ArmVirt => b"gabix arm virt booted\n",

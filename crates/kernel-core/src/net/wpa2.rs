@@ -122,7 +122,7 @@ enum State {
 
 pub struct Supplicant {
     pmk: [u8; 32],
-    pub pmk_confirmed: bool,
+    pmk_confirmed: bool,
     station: [u8; 6],
     access_point: [u8; 6],
     station_nonce: [u8; 32],

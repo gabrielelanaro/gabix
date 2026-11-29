@@ -198,7 +198,7 @@ const VIRTIO_VENDOR_ID: u16 = 0x1AF4;
 const VIRTIO_BLK_TRANSITIONAL: u16 = 0x1001;
 
 /// Non-transitional (modern-only) virtio-blk device ID.
-pub const VIRTIO_BLK_NON_TRANSITIONAL: u16 = 0x1042;
+const VIRTIO_BLK_NON_TRANSITIONAL: u16 = 0x1042;
 
 /// Non-transitional (modern-only) virtio-net device ID.
 pub const VIRTIO_NET_NON_TRANSITIONAL: u16 = 0x1041;
@@ -264,7 +264,7 @@ pub fn find_virtio_blk() -> Option<(u8, u8, u8)> {
 ///
 /// For 64-bit memory BARs, the next BAR slot holds the high 32 bits of the
 /// base address — combined with this slot's low 32 bits to form a 64-bit base.
-pub fn print_bars(bus: u8, device: u8, func: u8) {
+fn print_bars(bus: u8, device: u8, func: u8) {
     let mut i = 0u8;
     while i < ENDPOINT_BAR_COUNT {
         let offset = FIRST_BAR + i * CONFIG_WORD_BYTES;

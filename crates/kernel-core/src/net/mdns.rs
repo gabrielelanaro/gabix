@@ -20,8 +20,8 @@ use super::{
 use crate::device::FrameDevice;
 
 pub const PORT: u16 = 5353;
-pub const MULTICAST_IP: [u8; 4] = [224, 0, 0, 251];
-pub const MULTICAST_MAC: [u8; 6] = [1, 0, 0x5e, 0, 0, 0xfb];
+const MULTICAST_IP: [u8; 4] = [224, 0, 0, 251];
+const MULTICAST_MAC: [u8; 6] = [1, 0, 0x5e, 0, 0, 0xfb];
 const DNS_HEADER_BYTES: usize = 12;
 const TYPE_A: u16 = 1;
 const TYPE_ANY: u16 = 255;

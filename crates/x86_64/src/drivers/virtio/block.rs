@@ -424,7 +424,7 @@ impl VirtioBlk {
     /// Its register address is notify_base + queue_notify_off * multiplier.
     /// The selected queue's offset and the capability multiplier come from
     /// the device. A zero multiplier uses the notification region's base.
-    pub fn kick(&self) {
+    fn kick(&self) {
         // Per-queue offset for this queue, as advertised by the device.
         let queue_notify_off = self.read_common_u16(COMMON_QUEUE_NOTIFY_OFF) as u64;
         let off = queue_notify_off * (self.notify_off_multiplier as u64);
@@ -450,14 +450,14 @@ impl crate::drivers::BlockDevice for VirtioBlk {
 // ============================================================
 
 /// virtio-blk operation types — the `type` field of `VirtioBlkReq`.
-pub const VIRTIO_BLK_T_IN: u32 = 0; // read
-pub const VIRTIO_BLK_T_OUT: u32 = 1; // write
-pub const VIRTIO_BLK_T_FLUSH: u32 = 4; // flush cache
+const VIRTIO_BLK_T_IN: u32 = 0; // read
+const VIRTIO_BLK_T_OUT: u32 = 1; // write
+const VIRTIO_BLK_T_FLUSH: u32 = 4; // flush cache
 
 /// virtio-blk status byte values — written by the device on completion.
-pub const VIRTIO_BLK_S_OK: u8 = 0;
-pub const VIRTIO_BLK_S_IOERR: u8 = 1;
-pub const VIRTIO_BLK_S_UNSUPP: u8 = 2;
+const VIRTIO_BLK_S_OK: u8 = 0;
+const VIRTIO_BLK_S_IOERR: u8 = 1;
+const VIRTIO_BLK_S_UNSUPP: u8 = 2;
 
 /// virtio-blk request header. Sent as the first buffer in every request.
 /// `repr(C)` so fields land at the spec-mandated offsets.
@@ -468,9 +468,9 @@ pub const VIRTIO_BLK_S_UNSUPP: u8 = 2;
 /// reads), and writes the status byte.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub struct VirtioBlkReq {
+struct VirtioBlkReq {
     /// Operation code (VIRTIO_BLK_T_IN, _OUT, _FLUSH).
-    pub type_: u32,
+    type_: u32,
     /// Reserved by the spec; driver must zero, device ignores.
     pub reserved: u32,
     /// Starting sector number (sectors are always 512 B for virtio-blk).
@@ -478,7 +478,7 @@ pub struct VirtioBlkReq {
 }
 
 impl VirtioBlkReq {
-    pub fn new_read(sector: u64) -> Self {
+    fn new_read(sector: u64) -> Self {
         Self {
             type_: VIRTIO_BLK_T_IN,
             reserved: 0,
@@ -491,11 +491,11 @@ impl VirtioBlkReq {
 /// Each uses one allocator frame so its physical address is directly available.
 /// The saved frame numbers support future reclamation; currently there is no
 /// Drop implementation, so every request retains its three frames.
-pub struct BlkBuffers {
+struct BlkBuffers {
     /// Virtual addresses — kernel-side access via the direct map.
     pub header_virt: u64,
-    pub data_virt: u64,
-    pub status_virt: u64,
+    data_virt: u64,
+    status_virt: u64,
 
     /// Physical addresses — written into descriptors for the device.
     pub header_phys: u64,
@@ -554,7 +554,7 @@ impl BlkBuffers {
 
     /// Write a `VirtioBlkReq` into the header buffer. Volatile so the
     /// compiler doesn't elide the store before the device reads it.
-    pub fn write_header(&self, req: &VirtioBlkReq) {
+    fn write_header(&self, req: &VirtioBlkReq) {
         // SAFETY: header_virt points at a 4096-byte buffer that we own.
         // VirtioBlkReq is 16 bytes, fits comfortably. repr(C) ensures
         // the on-the-wire layout matches.
@@ -574,7 +574,7 @@ impl BlkBuffers {
 
     /// Snapshot of the first N bytes of the data buffer, for verification.
     /// Returns a fresh Vec so the caller can compare/inspect at leisure.
-    pub fn read_data_prefix(&self, n: usize) -> alloc::vec::Vec<u8> {
+    fn read_data_prefix(&self, n: usize) -> alloc::vec::Vec<u8> {
         let mut v = alloc::vec::Vec::with_capacity(n);
         // SAFETY: data_virt points at a 4096-byte buffer; n is bounded
         // by the caller (we'll assert).

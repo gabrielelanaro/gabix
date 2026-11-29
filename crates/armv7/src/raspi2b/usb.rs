@@ -491,7 +491,7 @@ impl Dwc2 {
         )
     }
 
-    pub unsafe fn control_write_no_data(
+    unsafe fn control_write_no_data(
         &mut self,
         device: UsbDevice,
         request_type: u8,

@@ -11,7 +11,7 @@ extern "C" {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Outcome {
+enum Outcome {
     Running,
     Exited(u32),
     Fault {

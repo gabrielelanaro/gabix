@@ -13,7 +13,7 @@ use lazy_static::lazy_static;
 
 /// Maximum bytes kept for a process name. This is a fixed kernel-side
 /// display name, not a full path.
-pub const PROCESS_NAME_MAX: usize = 32;
+const PROCESS_NAME_MAX: usize = 32;
 
 // ============================================================
 // Pid

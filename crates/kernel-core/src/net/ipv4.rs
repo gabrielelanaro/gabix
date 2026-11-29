@@ -14,11 +14,11 @@ const VERSION: u8 = 4;
 const HEADER_WORDS_WITHOUT_OPTIONS: u8 = 5;
 const VERSION_SHIFT: u8 = 4;
 const HEADER_WORD_COUNT_MASK: u8 = 0x0f;
-pub const VERSION_IHL_NO_OPTIONS: u8 = (VERSION << VERSION_SHIFT) | HEADER_WORDS_WITHOUT_OPTIONS;
-pub const DEFAULT_TTL: u8 = 64;
-pub const FLAG_DONT_FRAGMENT: u16 = 0x4000;
-pub const FLAG_MORE_FRAGMENTS: u16 = 0x2000;
-pub const FRAGMENT_OFFSET_MASK: u16 = 0x1fff;
+const VERSION_IHL_NO_OPTIONS: u8 = (VERSION << VERSION_SHIFT) | HEADER_WORDS_WITHOUT_OPTIONS;
+const DEFAULT_TTL: u8 = 64;
+const FLAG_DONT_FRAGMENT: u16 = 0x4000;
+const FLAG_MORE_FRAGMENTS: u16 = 0x2000;
+const FRAGMENT_OFFSET_MASK: u16 = 0x1fff;
 pub const PROTOCOL_ICMP: u8 = 1;
 pub const PROTOCOL_TCP: u8 = 6;
 pub const PROTOCOL_UDP: u8 = 17;
@@ -26,8 +26,8 @@ pub const PROTOCOL_UDP: u8 = 17;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ipv4Header {
     pub total_len: u16,
-    pub identification: u16,
-    pub flags_fragment: u16,
+    identification: u16,
+    flags_fragment: u16,
     pub ttl: u8,
     pub protocol: u8,
     pub checksum: u16,

@@ -33,8 +33,8 @@ mod power {
     pub const STATE: u16 = 0x0004; // APS_FSMCO
     pub const AUTOLOAD_DONE: u16 = 1 << 1; // PFM_ALDN
     pub const REQUEST_MAC_POWER_ON: u16 = 1 << 8; // APFM_ONMAC
-    pub const HARDWARE_SUSPEND: u16 = 1 << 11; // AFSM_HSUS
-    pub const POWER_DOWN_ENABLED: u16 = 1 << 4; // PDN_EN
+    const HARDWARE_SUSPEND: u16 = 1 << 11; // AFSM_HSUS
+    const POWER_DOWN_ENABLED: u16 = 1 << 4; // PDN_EN
     pub const RUNNING_CONFIGURATION: u16 = HARDWARE_SUSPEND | POWER_DOWN_ENABLED | AUTOLOAD_DONE;
 
     pub const CONTROL_LOCK: u16 = 0x001c; // RSV_CTRL
@@ -53,15 +53,15 @@ mod power {
     pub const MAC_OFF_STATUS: u16 = 1 << 7; // OFF_STATUS
 
     pub const BLOCK_ENABLE: u16 = 0x0100; // CR
-    pub const USB_TRANSMIT_DMA: u16 = 1 << 0; // HCI_TXDMA_EN
-    pub const USB_RECEIVE_DMA: u16 = 1 << 1; // HCI_RXDMA_EN
-    pub const TRANSMIT_DMA: u16 = 1 << 2; // TXDMA_EN
-    pub const RECEIVE_DMA: u16 = 1 << 3; // RXDMA_EN
+    const USB_TRANSMIT_DMA: u16 = 1 << 0; // HCI_TXDMA_EN
+    const USB_RECEIVE_DMA: u16 = 1 << 1; // HCI_RXDMA_EN
+    const TRANSMIT_DMA: u16 = 1 << 2; // TXDMA_EN
+    const RECEIVE_DMA: u16 = 1 << 3; // RXDMA_EN
     pub const PROTOCOL: u16 = 1 << 4; // PROTOCOL_EN
-    pub const PACKET_SCHEDULER: u16 = 1 << 5; // SCHEDULE_EN
-    pub const MAC_TRANSMIT: u16 = 1 << 6; // MACTXEN
-    pub const MAC_RECEIVE: u16 = 1 << 7; // MACRXEN
-    pub const SECURITY: u16 = 1 << 9; // ENSEC
+    const PACKET_SCHEDULER: u16 = 1 << 5; // SCHEDULE_EN
+    const MAC_TRANSMIT: u16 = 1 << 6; // MACTXEN
+    const MAC_RECEIVE: u16 = 1 << 7; // MACRXEN
+    const SECURITY: u16 = 1 << 9; // ENSEC
     pub const REQUIRED_BLOCKS: u16 = USB_TRANSMIT_DMA
         | USB_RECEIVE_DMA
         | TRANSMIT_DMA
@@ -1215,7 +1215,7 @@ impl Rtl8188cu {
     }
 
     /// Diagnostic receive filter for observing 802.11 acknowledgement frames.
-    pub fn observe_acknowledgements(&mut self) -> Result<(), Error> {
+    fn observe_acknowledgements(&mut self) -> Result<(), Error> {
         self.update32(station::RECEIVE_CONFIG, 0, station::ACCEPT_CONTROL_FRAMES)?;
         self.write16(station::CONTROL_SUBTYPE_FILTER, station::ACK_SUBTYPE)
     }

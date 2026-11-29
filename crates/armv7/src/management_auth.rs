@@ -13,8 +13,8 @@ const SEQUENCE_FIELD: core::ops::Range<usize> = 12..20;
 // Different prefixes prevent a signed response from being reused as a request.
 const REQUEST_DOMAIN: &[u8] = b"request";
 const RESPONSE_DOMAIN: &[u8] = b"response";
-pub const OVERHEAD: usize = PREFIX_BYTES + TAG_BYTES;
-pub const MAX_REPLY: usize = MAX_COMMAND_REPLY_BYTES + OVERHEAD;
+const OVERHEAD: usize = PREFIX_BYTES + TAG_BYTES;
+const MAX_REPLY: usize = MAX_COMMAND_REPLY_BYTES + OVERHEAD;
 
 pub struct Authentication {
     pub boot: u64,

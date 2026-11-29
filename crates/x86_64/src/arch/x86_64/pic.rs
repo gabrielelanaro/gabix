@@ -11,7 +11,7 @@ use pic8259::ChainedPics;
 pub const PIC_1_OFFSET: u8 = 0x20;
 
 /// Offset for the slave PIC. IRQs 8-15 → CPU vectors 0x28-0x2F (40-47).
-pub const PIC_2_OFFSET: u8 = 0x28;
+const PIC_2_OFFSET: u8 = 0x28;
 
 const ALL_IRQS_MASKED: u8 = 0xff;
 const TIMER_IRQ_BIT: u8 = 1 << 0;

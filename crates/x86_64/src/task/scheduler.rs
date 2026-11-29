@@ -70,12 +70,12 @@ pub struct Task {
     /// jumps into `trampoline`, which looks this up and calls it after
     /// enabling interrupts. See `trampoline` for why. Unused for fork
     /// children (they go through `fork_trampoline` instead).
-    pub entry_fn: unsafe extern "C" fn(),
+    entry_fn: unsafe extern "C" fn(),
     /// Top of this task's ring-3 entry stack. Syscall entry and timer
     /// interrupts from user mode both land here. Per-task because shared
     /// entry stacks corrupt paused syscall frames during preemption.
     /// Updated into `KERNEL_RSP` by `yield_now` on every context switch.
-    pub entry_stack_top: u64,
+    entry_stack_top: u64,
 }
 
 impl Task {

@@ -10,9 +10,9 @@
 pub const MAX_NETWORK_NAME_BYTES: usize = 32;
 pub const MANAGEMENT_HEADER_BYTES: usize = 24;
 // First frame-control byte: type and subtype. The second byte holds flags.
-pub const ASSOCIATION_REQUEST: u8 = 0x00;
+const ASSOCIATION_REQUEST: u8 = 0x00;
 pub const ASSOCIATION_RESPONSE: u8 = 0x10;
-pub const BEACON: u8 = 0x80;
+const BEACON: u8 = 0x80;
 pub const DISASSOCIATION: u8 = 0xa0;
 pub const AUTHENTICATION: u8 = 0xb0;
 pub const DEAUTHENTICATION: u8 = 0xc0;

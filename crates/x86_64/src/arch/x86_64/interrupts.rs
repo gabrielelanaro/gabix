@@ -14,8 +14,8 @@ use x86_64::structures::idt::{
 /// can read it for periodic actions.
 pub static TICKS: AtomicUsize = AtomicUsize::new(0);
 pub static VIRTIO_BLK_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
-pub static VIRTIO_NET_RX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
-pub static VIRTIO_NET_TX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+static VIRTIO_NET_RX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+static VIRTIO_NET_TX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 
 /// Vector number for the timer (PIC IRQ 0, mapped to vector 0x20 = 32).
 /// Matches `super::pic::PIC_1_OFFSET`.

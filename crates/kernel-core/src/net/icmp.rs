@@ -6,10 +6,10 @@
 
 use super::checksum;
 
-pub const ECHO_REPLY: u8 = 0;
+const ECHO_REPLY: u8 = 0;
 pub const ECHO_REQUEST: u8 = 8;
 pub const ECHO_CODE: u8 = 0;
-pub const ECHO_HEADER_LEN: usize = 8;
+const ECHO_HEADER_LEN: usize = 8;
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct EchoMessage<'a> {
@@ -34,7 +34,7 @@ impl<'a> EchoMessage<'a> {
         })
     }
 
-    pub fn is_reply_to(&self, identifier: u16, sequence: u16, payload: &[u8]) -> bool {
+    fn is_reply_to(&self, identifier: u16, sequence: u16, payload: &[u8]) -> bool {
         self.message_type == ECHO_REPLY
             && self.code == ECHO_CODE
             && self.identifier == identifier
@@ -43,7 +43,7 @@ impl<'a> EchoMessage<'a> {
     }
 }
 
-pub fn write_echo_request(
+fn write_echo_request(
     out: &mut [u8],
     identifier: u16,
     sequence: u16,

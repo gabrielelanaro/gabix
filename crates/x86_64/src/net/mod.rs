@@ -13,8 +13,8 @@ use crate::irq_mutex::IrqMutex;
 
 // Default QEMU user-network addresses. Packet transmission reads CONFIG
 // through source_ip() and gateway_ip().
-pub const OUR_IP: [u8; 4] = [10, 0, 2, 15];
-pub const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
+const OUR_IP: [u8; 4] = [10, 0, 2, 15];
+const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NetworkConfig {
@@ -42,7 +42,7 @@ pub fn source_ip() -> [u8; 4] {
     config().map(|value| value.address).unwrap_or([0; 4])
 }
 
-pub fn gateway_ip() -> Option<[u8; 4]> {
+fn gateway_ip() -> Option<[u8; 4]> {
     config().map(|value| value.gateway)
 }
 

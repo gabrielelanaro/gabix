@@ -9,23 +9,23 @@
 //! addresses; tha/tpa are target hardware/protocol addresses.
 
 pub const ARP_PACKET_LEN: usize = 28;
-pub const HTYPE_ETHERNET: u16 = 1;
-pub const PTYPE_IPV4: u16 = 0x0800;
-pub const HLEN_ETHERNET: u8 = 6;
-pub const PLEN_IPV4: u8 = 4;
+const HTYPE_ETHERNET: u16 = 1;
+const PTYPE_IPV4: u16 = 0x0800;
+const HLEN_ETHERNET: u8 = 6;
+const PLEN_IPV4: u8 = 4;
 pub const OPER_REQUEST: u16 = 1;
-pub const OPER_REPLY: u16 = 2;
+const OPER_REPLY: u16 = 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ArpPacket {
-    pub htype: u16,
-    pub ptype: u16,
-    pub hlen: u8,
-    pub plen: u8,
+    htype: u16,
+    ptype: u16,
+    hlen: u8,
+    plen: u8,
     pub oper: u16,
     pub sha: [u8; 6],
     pub spa: [u8; 4],
-    pub tha: [u8; 6],
+    tha: [u8; 6],
     pub tpa: [u8; 4],
 }
 

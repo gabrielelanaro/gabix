@@ -187,7 +187,7 @@ impl NetworkInterface {
         )
     }
 
-    pub fn write_arp_request(&self, target_ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
+    fn write_arp_request(&self, target_ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
         let request = ArpPacket::request(self.mac, self.address, target_ip);
         self.write_ethernet(BROADCAST_MAC, ETHERTYPE_ARP, &request.to_bytes(), out)
     }

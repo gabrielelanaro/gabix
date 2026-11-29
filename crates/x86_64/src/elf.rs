@@ -56,17 +56,17 @@ mod program_offset {
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 
 /// `e_ident[EI_CLASS]` value for 64-bit binaries.
-pub const ELFCLASS64: u8 = 2;
+const ELFCLASS64: u8 = 2;
 /// `e_ident[EI_DATA]` value for little-endian (LSB) binaries.
-pub const ELFDATA2LSB: u8 = 1;
+const ELFDATA2LSB: u8 = 1;
 
 /// `e_type` value for executables (fixed addresses, no dynamic linker).
-pub const ET_EXEC: u16 = 2;
+const ET_EXEC: u16 = 2;
 /// `e_type` value for shared libraries and PIE executables.
-pub const ET_DYN: u16 = 3;
+const ET_DYN: u16 = 3;
 
 /// `e_machine` value for x86-64.
-pub const EM_X86_64: u16 = 0x3E;
+const EM_X86_64: u16 = 0x3E;
 
 /// The 64-byte ELF header (Elf64_Ehdr in the spec).
 ///
@@ -82,31 +82,31 @@ pub struct ElfHeader {
     /// `e_ident[EI_VERSION]` — expected to be 1; currently not validated.
     pub version: u8,
     /// `e_ident[EI_OSABI]` — 0 = System V, 3 = Linux. Currently not validated.
-    pub osabi: u8,
+    osabi: u8,
     /// `e_type` — what kind of ELF (executable, library, ...).
-    pub e_type: u16,
+    e_type: u16,
     /// `e_machine` — target architecture (0x3E = x86-64).
-    pub machine: u16,
+    machine: u16,
     /// `e_entry` — virtual address the CPU jumps to after loading.
     pub entry: u64,
     /// `e_phoff` — file offset of the Program Header Table.
     pub phoff: u64,
     /// `e_shoff` — file offset of the Section Header Table (we ignore).
-    pub shoff: u64,
+    shoff: u64,
     /// `e_flags` — architecture-specific flags (0 on x86-64).
     pub flags: u32,
     /// `e_ehsize` — size of this header (always 64 for ELF64).
-    pub ehsize: u16,
+    ehsize: u16,
     /// `e_phentsize` — size of one program-header entry (56 for ELF64).
     pub phentsize: u16,
     /// `e_phnum` — how many program-header entries.
     pub phnum: u16,
     /// `e_shentsize` — size of one section-header entry (we ignore).
-    pub shentsize: u16,
+    shentsize: u16,
     /// `e_shnum` — number of section-header entries (we ignore).
-    pub shnum: u16,
+    shnum: u16,
     /// `e_shstrndx` — section-name string-table index (we ignore).
-    pub shstrndx: u16,
+    shstrndx: u16,
 }
 
 impl ElfHeader {
@@ -218,21 +218,21 @@ impl ElfHeader {
 /// `p_type` values we recognize. Only PT_LOAD causes the loader to
 /// copy bytes into memory; the others are hints the kernel reads and
 /// discards. The values are part of the ELF spec, not Linux-specific.
-pub const PT_LOAD: u32 = 1; // Loadable segment — copy into memory.
-pub const PT_DYNAMIC: u32 = 2; // Dynamic linking info (for ld.so).
-pub const PT_INTERP: u32 = 3; // Path to the dynamic linker.
-pub const PT_NOTE: u32 = 4; // Metadata (build-id, ABI properties).
-pub const PT_PHDR: u32 = 6; // The PHT itself, as a segment.
+const PT_LOAD: u32 = 1; // Loadable segment — copy into memory.
+const PT_DYNAMIC: u32 = 2; // Dynamic linking info (for ld.so).
+const PT_INTERP: u32 = 3; // Path to the dynamic linker.
+const PT_NOTE: u32 = 4; // Metadata (build-id, ABI properties).
+const PT_PHDR: u32 = 6; // The PHT itself, as a segment.
 /// GNU stack-permission header in the OS-specific type range.
 /// The current loader ignores it when setting up the user stack.
-pub const PT_GNU_STACK: u32 = 0x6474E551;
+const PT_GNU_STACK: u32 = 0x6474E551;
 
 /// ELF permission bits for `p_flags`. `exec::map_segment` uses PF_W for
 /// writable pages. It currently maps all segments readable and executable,
 /// regardless of PF_R and PF_X.
-pub const PF_R: u32 = 0x4;
+const PF_R: u32 = 0x4;
 pub const PF_W: u32 = 0x2;
-pub const PF_X: u32 = 0x1;
+const PF_X: u32 = 0x1;
 
 /// The 56-byte program-header entry (Elf64_Phdr in the spec).
 ///
@@ -243,7 +243,7 @@ pub const PF_X: u32 = 0x1;
 pub struct ProgramHeader {
     /// `p_type` — what kind of segment this is. PT_LOAD = 1 means
     /// "copy these bytes into memory".
-    pub p_type: u32,
+    p_type: u32,
     /// `p_flags` — permission bits (PF_R | PF_W | PF_X).
     pub p_flags: u32,
     /// `p_offset` — file offset where this segment's bytes start.
@@ -251,7 +251,7 @@ pub struct ProgramHeader {
     /// `p_vaddr` — virtual address where these bytes should land.
     pub p_vaddr: u64,
     /// `p_paddr` — physical address (unused under Linux paging).
-    pub p_paddr: u64,
+    p_paddr: u64,
     /// `p_filesz` — how many bytes exist in the file.
     pub p_filesz: u64,
     /// `p_memsz` — how many bytes the segment occupies in memory.
@@ -260,7 +260,7 @@ pub struct ProgramHeader {
     pub p_memsz: u64,
     /// `p_align` — alignment of both p_offset and p_vaddr. Usually
     /// the page size (4096) for PT_LOAD.
-    pub p_align: u64,
+    p_align: u64,
 }
 
 impl ProgramHeader {
@@ -313,7 +313,7 @@ impl ProgramHeader {
     }
 
     /// Short label for `p_type` for printing.
-    pub fn type_str(&self) -> &'static str {
+    fn type_str(&self) -> &'static str {
         match self.p_type {
             PT_LOAD => "LOAD",
             PT_DYNAMIC => "DYN ",

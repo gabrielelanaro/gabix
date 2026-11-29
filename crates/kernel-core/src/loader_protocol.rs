@@ -3,8 +3,8 @@
 //! (version, payload byte count, CRC32), then exactly that many payload bytes.
 //! The receiver tracks framing and CRC; callers own storage and timeout timing.
 
-pub const UPLOAD_MARKER: &[u8; 9] = b"GABIXLOAD";
-pub const PROTOCOL_VERSION: u32 = 1;
+const UPLOAD_MARKER: &[u8; 9] = b"GABIXLOAD";
+const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_KERNEL_SIZE: u32 = 16 * 1024 * 1024;
 
 const HEADER_LEN: usize = 12;

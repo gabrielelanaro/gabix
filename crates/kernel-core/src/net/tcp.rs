@@ -3,7 +3,7 @@
 use super::checksum;
 
 pub const PROTOCOL_TCP: u8 = 6;
-pub const TCP_HEADER_LEN: usize = 20;
+const TCP_HEADER_LEN: usize = 20;
 pub const FLAG_FIN: u8 = 0x01;
 pub const FLAG_SYN: u8 = 0x02;
 pub const FLAG_RST: u8 = 0x04;

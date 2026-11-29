@@ -51,14 +51,14 @@ static NEXT_INO: AtomicU64 = AtomicU64::new(1);
 impl Inode {
     /// Allocate a fresh regular-file inode with the given initial bytes,
     /// register it, and return an `Arc` to it.
-    pub fn new_file(initial: &[u8]) -> Arc<Inode> {
+    fn new_file(initial: &[u8]) -> Arc<Inode> {
         Self::alloc(InodeKind::File, Vec::from(initial))
     }
 
     /// Allocate a fresh empty directory inode, register it, and return an
     /// `Arc` to it. The directory's bytes start empty — directory entries are
     /// added later by appending dirent records to `data`.
-    pub fn new_dir() -> Arc<Inode> {
+    fn new_dir() -> Arc<Inode> {
         Self::alloc(InodeKind::Dir, Vec::new())
     }
 
@@ -116,7 +116,7 @@ const DIRENT_FIXED_BYTES: usize = DIRENT_NAME_LENGTH_BYTES + DIRENT_INODE_BYTES;
 /// Encode a single directory entry as `[name_len: u8][name: N bytes][ino: u64 LE]`.
 ///
 /// Names longer than 255 bytes panic because the length occupies one byte.
-pub fn encode_dirent(name: &str, ino: u64) -> Vec<u8> {
+fn encode_dirent(name: &str, ino: u64) -> Vec<u8> {
     let name_bytes = name.as_bytes();
     assert!(
         name_bytes.len() <= u8::MAX as usize,
@@ -134,7 +134,7 @@ pub fn encode_dirent(name: &str, ino: u64) -> Vec<u8> {
 /// Walk `dir_bytes` looking for an entry whose name matches `name`. Returns
 /// the matching inode number on hit, `None` on miss, on empty input, or if
 /// `dir_bytes` is truncated mid-entry.
-pub fn lookup_in_dir(dir_bytes: &[u8], name: &str) -> Option<u64> {
+fn lookup_in_dir(dir_bytes: &[u8], name: &str) -> Option<u64> {
     let name_bytes = name.as_bytes();
     let mut entry_start = 0;
     while entry_start < dir_bytes.len() {
@@ -275,7 +275,7 @@ pub struct FdTable {
 }
 
 #[derive(Clone)]
-pub enum OpenObject {
+enum OpenObject {
     File(Arc<File>),
     Socket(Arc<crate::net::socket::UdpSocket>),
     TcpSocket(Arc<crate::net::tcp::TcpSocket>),
@@ -297,7 +297,7 @@ impl FdTable {
     }
 
     /// Count currently-open descriptors. Used for lifecycle log lines.
-    pub fn open_count(&self) -> usize {
+    fn open_count(&self) -> usize {
         self.table.iter().filter(|slot| slot.is_some()).count()
     }
 
