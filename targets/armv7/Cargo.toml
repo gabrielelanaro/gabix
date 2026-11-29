@@ -15,59 +15,59 @@ path = "src/pi2_loader.rs"
 
 [[bin]]
 name = "pi2-handoff-probe"
-path = "src/pi2_handoff_probe.rs"
+path = "probes/pi2_handoff_probe.rs"
 
 [[bin]]
 name = "pi2-svc-probe"
-path = "src/pi2_svc_probe.rs"
+path = "probes/pi2_svc_probe.rs"
 
 [[bin]]
 name = "pi2-bss-probe"
-path = "src/pi2_bss_probe.rs"
+path = "probes/pi2_bss_probe.rs"
 
 [[bin]]
 name = "pi2-allocator-probe"
-path = "src/pi2_allocator_probe.rs"
+path = "probes/pi2_allocator_probe.rs"
 
 [[bin]]
 name = "pi2-rust-probe"
-path = "src/pi2_rust_probe.rs"
+path = "probes/pi2_rust_probe.rs"
 
 [[bin]]
 name = "pi2-rust-bss-probe"
-path = "src/pi2_rust_bss_probe.rs"
+path = "probes/pi2_rust_bss_probe.rs"
 
 [[bin]]
 name = "pi2-allocator-init-probe"
-path = "src/pi2_allocator_init_probe.rs"
+path = "probes/pi2_allocator_init_probe.rs"
 
 [[bin]]
 name = "pi2-large-bss-probe"
-path = "src/pi2_large_bss_probe.rs"
+path = "probes/pi2_large_bss_probe.rs"
 
 [[bin]]
 name = "pi2-atomic-probe"
-path = "src/pi2_atomic_probe.rs"
+path = "probes/pi2_atomic_probe.rs"
 
 [[bin]]
 name = "pi2-mmu-atomic-probe"
-path = "src/pi2_mmu_atomic_probe.rs"
+path = "probes/pi2_mmu_atomic_probe.rs"
 
 [[bin]]
 name = "pi2-usb-enumeration-probe"
-path = "src/pi2_usb_enumeration_probe.rs"
+path = "probes/pi2_usb_enumeration_probe.rs"
 
 [[bin]]
 name = "pi2-lan9512-configure-probe"
-path = "src/pi2_lan9512_configure_probe.rs"
+path = "probes/pi2_lan9512_configure_probe.rs"
 
 [[bin]]
 name = "pi2-lan9512-transmit-probe"
-path = "src/pi2_lan9512_transmit_probe.rs"
+path = "probes/pi2_lan9512_transmit_probe.rs"
 
 [[bin]]
 name = "pi2-lan9512-receive-probe"
-path = "src/pi2_lan9512_receive_probe.rs"
+path = "probes/pi2_lan9512_receive_probe.rs"
 
 [dependencies]
 gabix-kernel = { path = "../../crates/kernel-core", default-features = false }

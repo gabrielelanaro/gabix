@@ -1,26 +1,23 @@
 #![no_std]
 #![no_main]
-#![feature(alloc_error_handler)]
 
-extern crate alloc;
-
+#[path = "../src/allocator.rs"]
 mod allocator;
+#[path = "../src/memory.rs"]
 mod memory;
 
-use alloc::boxed::Box;
-use core::alloc::Layout;
 use core::panic::PanicInfo;
 
-core::arch::global_asm!(include_str!("pi2_allocator_probe.S"));
+core::arch::global_asm!(include_str!("pi2_allocator_init_probe.S"));
 
 const UART_BASE: usize = 0x3f20_1000;
 const UART_FLAGS: usize = UART_BASE + 0x18;
 const UART_TX_FULL: u32 = 1 << 5;
 
-// S/M/I/A report SMP-bit readback, identity-map probe, allocator initialization and one
-// Box value. The infinite loop retains the Box; deallocation is not tested.
+// S/M/I report SMP-bit readback, identity-map probe and return from allocator
+// initialization. This probe makes no allocation.
 #[no_mangle]
-extern "C" fn pi2_allocator_probe_main() -> ! {
+extern "C" fn pi2_allocator_init_probe_main() -> ! {
     let smp_enabled = unsafe { memory::enable_smp() };
     write_byte(if smp_enabled { b'S' } else { b'E' });
     if !smp_enabled {
@@ -41,8 +38,6 @@ extern "C" fn pi2_allocator_probe_main() -> ! {
         allocator::init();
     }
     write_byte(b'I');
-    let value = Box::new(42u32);
-    write_byte(if *value == 42 { b'A' } else { b'E' });
     loop {
         core::hint::spin_loop();
     }
@@ -52,14 +47,6 @@ fn write_byte(byte: u8) {
     unsafe {
         while core::ptr::read_volatile(UART_FLAGS as *const u32) & UART_TX_FULL != 0 {}
         core::ptr::write_volatile(UART_BASE as *mut u32, byte as u32);
-    }
-}
-
-#[alloc_error_handler]
-fn allocation_error(_: Layout) -> ! {
-    write_byte(b'E');
-    loop {
-        core::hint::spin_loop();
     }
 }
 

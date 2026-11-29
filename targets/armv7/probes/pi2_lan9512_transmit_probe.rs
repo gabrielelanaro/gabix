@@ -4,16 +4,18 @@
 
 extern crate alloc;
 
+#[path = "../src/allocator.rs"]
 mod allocator;
-#[path = "raspi2b/lan9512.rs"]
+#[path = "../src/raspi2b/lan9512.rs"]
 mod lan9512;
-#[path = "raspi2b/mailbox.rs"]
+#[path = "../src/raspi2b/mailbox.rs"]
 mod mailbox;
+#[path = "../src/memory.rs"]
 mod memory;
 #[cfg(feature = "pi-network-dhcp-packet-probe")]
-#[path = "network.rs"]
+#[path = "../src/network.rs"]
 mod network_protocol;
-#[path = "raspi2b/usb.rs"]
+#[path = "../src/raspi2b/usb.rs"]
 mod usb;
 
 use core::alloc::Layout;
