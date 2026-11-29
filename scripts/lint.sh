@@ -2,6 +2,11 @@
 set -eu
 
 repo_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+if [ "${1:-}" = "--visibility" ]; then
+    shift
+    exec python3 "$repo_root/scripts/lint-rust-visibility.py" "$@"
+fi
+
 docs_paths=$(git -C "$repo_root" ls-files --cached --others --exclude-standard -- ':(top,literal)docs')
 
 if [ -n "$docs_paths" ]; then

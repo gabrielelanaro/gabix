@@ -59,6 +59,11 @@ The builder needs `mkfs.ext2` and `debugfs`. Homebrew installs them under the
 Run `sh scripts/lint.sh` to check repository paths without building a kernel.
 The test runner starts with the same check.
 
+Run `sh scripts/lint.sh --visibility` to find Rust declarations that may expose
+more than their workspace callers need. Install `tree-sitter==0.21.3` and
+`tree-sitter-languages==1.10.2` for this check. Add `--json` for the full report
+as structured data.
+
 QEMU provides the x86-64 and ARM emulators. Homebrew installs
 `qemu-system-arm` on the `PATH`; set `QEMU_SYSTEM_ARM` explicitly if another
 ARM QEMU binary should run the tests:
