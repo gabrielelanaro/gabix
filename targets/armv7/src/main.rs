@@ -147,342 +147,363 @@ extern "C" fn arm_kernel_entry() {
         write_line(&mut console, b"gabix raspi2b development watchdog armed");
     }
 
+    #[cfg(feature = "virt")]
+    unsafe {
+        boot_virt(&mut console);
+    }
     #[cfg(feature = "raspi2b")]
     unsafe {
-        if memory::enable_smp() {
-            write_line(&mut console, b"gabix raspi2b smp enabled");
-        } else {
-            write_line(&mut console, b"gabix raspi2b smp unavailable");
-        }
-        if memory::enable_identity_mapping() {
-            write_line(&mut console, b"gabix raspi2b memory mapped");
-        }
-        allocator::init();
-        #[cfg(feature = "pi-sd-transfer")]
-        {
-            raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-            let receiver = sd_transfer::Receiver::initialize();
-            let ready = receiver.is_some();
-            PI_SD_TRANSFER = receiver;
-            release_boot_test_watchdog();
-            if ready {
-                write_line(&mut console, b"gabix SD transfer region ready");
-                flush_diagnostics(true);
-            } else {
-                write_line(&mut console, b"gabix SD transfer unavailable: card or region check failed");
+        initialize_pi_memory(&mut console);
+        boot_pi(&mut console);
+    }
+}
+
+#[cfg(feature = "virt")]
+unsafe fn boot_virt(console: &mut Pl011) {
+    allocator::init();
+    let mut disk_user_entry = None;
+    if memory::frame_is_reused() {
+        write_line(console, b"gabix arm virt frame reused");
+    }
+    if memory::enable_identity_mapping() {
+        write_line(console, b"gabix arm virt memory mapped");
+    }
+    let boxed = alloc::boxed::Box::new(40u32);
+    let mut values = alloc::vec::Vec::new();
+    values.extend_from_slice(&[1u32, 1]);
+    if *boxed + values.iter().sum::<u32>() == 42 {
+        write_line(console, b"gabix arm virt heap allocated");
+    }
+    if scheduler::task_resumes() {
+        write_line(console, b"gabix arm virt task resumed");
+    }
+    virt::timer::init();
+    verify_timer_preemption(console);
+    verify_process_isolation(console);
+    if let Some(mut block) = virt::block::VirtioBlock::probe() {
+        if let Some(sector) = block.try_read_sector(1) {
+            if sector.starts_with(b"GABIXARM") {
+                write_line(console, b"gabix arm virt block read");
             }
+        }
+        if let Some(file) = gabix_kernel::fs::ext2::read_file(&mut block, b"/known-block.bin") {
+            if file.starts_with(b"gabix-known-disk-data\n") {
+                write_line(console, b"gabix arm virt file read");
+            }
+        }
+        if let Some(image) = gabix_kernel::fs::ext2::read_file(&mut block, b"/init.elf") {
+            disk_user_entry = user::load_elf(&image);
         }
     }
-
-    #[cfg(feature = "virt")]
-    unsafe {
-        allocator::init();
-    }
-
-    #[cfg(feature = "virt")]
-    unsafe {
-        let mut disk_user_entry = None;
-        if memory::frame_is_reused() {
-            write_line(&mut console, b"gabix arm virt frame reused");
-        }
-        if memory::enable_identity_mapping() {
-            write_line(&mut console, b"gabix arm virt memory mapped");
-        }
-        let boxed = alloc::boxed::Box::new(40u32);
-        let mut values = alloc::vec::Vec::new();
-        values.extend_from_slice(&[1u32, 1]);
-        if *boxed + values.iter().sum::<u32>() == 42 {
-            write_line(&mut console, b"gabix arm virt heap allocated");
-        }
-        if scheduler::task_resumes() {
-            write_line(&mut console, b"gabix arm virt task resumed");
-        }
-        virt::timer::init();
-        verify_timer_preemption(&mut console);
-        verify_process_isolation(&mut console);
-        if let Some(mut block) = virt::block::VirtioBlock::probe() {
-            if let Some(sector) = block.try_read_sector(1) {
-                if sector.starts_with(b"GABIXARM") {
-                    write_line(&mut console, b"gabix arm virt block read");
+    if let Some(mut network) = virt::network::VirtioNet::probe() {
+        let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
+        let mut frame = [0u8; 29];
+        frame[..6].fill(0xff);
+        frame[6..12].copy_from_slice(&network.mac_address());
+        frame[12..14].copy_from_slice(&0x88b5u16.to_be_bytes());
+        frame[14..].copy_from_slice(b"gabix-arm-frame");
+        network.transmit(&frame);
+        session.send_discover(&mut network);
+        let deadline = virt::timer::ticks() + 10;
+        while virt::timer::ticks() < deadline {
+            if let Some(received) = network.receive() {
+                let bytes = received.bytes();
+                if bytes.len() >= 30 && bytes[14..].starts_with(b"gabix-host-frame") {
+                    write_line(console, b"gabix arm virt frame received");
+                }
+                if matches!(
+                    session.handle_frame(&mut network, bytes),
+                    NetworkEvent::Configured
+                ) {
+                    write_line(console, b"gabix arm virt dhcp configured");
                 }
             }
-            if let Some(file) = gabix_kernel::fs::ext2::read_file(&mut block, b"/known-block.bin") {
-                if file.starts_with(b"gabix-known-disk-data\n") {
-                    write_line(&mut console, b"gabix arm virt file read");
-                }
-            }
-            if let Some(image) = gabix_kernel::fs::ext2::read_file(&mut block, b"/init.elf") {
-                disk_user_entry = user::load_elf(&image);
-            }
-        }
-        if let Some(mut network) = virt::network::VirtioNet::probe() {
-            let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
-            let mut frame = [0u8; 29];
-            frame[..6].fill(0xff);
-            frame[6..12].copy_from_slice(&network.mac_address());
-            frame[12..14].copy_from_slice(&0x88b5u16.to_be_bytes());
-            frame[14..].copy_from_slice(b"gabix-arm-frame");
-            network.transmit(&frame);
-            session.send_discover(&mut network);
-            let deadline = virt::timer::ticks() + 10;
-            while virt::timer::ticks() < deadline {
-                if let Some(received) = network.receive() {
-                    let bytes = received.bytes();
-                    if bytes.len() >= 30 && bytes[14..].starts_with(b"gabix-host-frame") {
-                        write_line(&mut console, b"gabix arm virt frame received");
-                    }
-                    if matches!(
-                        session.handle_frame(&mut network, bytes),
-                        NetworkEvent::Configured
-                    ) {
-                        write_line(&mut console, b"gabix arm virt dhcp configured");
-                    }
-                }
-                asm!("wfi");
-            }
-        }
-        while virt::timer::ticks() < 2 {
             asm!("wfi");
         }
-        write_line(&mut console, b"gabix arm virt timer advanced");
+    }
+    while virt::timer::ticks() < 2 {
+        asm!("wfi");
+    }
+    write_line(console, b"gabix arm virt timer advanced");
 
-        if let Some(entry) = disk_user_entry.or_else(user::loaded_entry) {
-            memory::allow_user_section(entry);
-            memory::allow_user_section(user::USER_STACK_TOP - 1);
-            user::enter(entry, user::USER_STACK_TOP);
+    if let Some(entry) = disk_user_entry.or_else(user::loaded_entry) {
+        memory::allow_user_section(entry);
+        memory::allow_user_section(user::USER_STACK_TOP - 1);
+        user::enter(entry, user::USER_STACK_TOP);
+    }
+}
+
+#[cfg(feature = "raspi2b")]
+unsafe fn initialize_pi_memory(console: &mut Pl011) {
+    if memory::enable_smp() {
+        write_line(console, b"gabix raspi2b smp enabled");
+    } else {
+        write_line(console, b"gabix raspi2b smp unavailable");
+    }
+    if memory::enable_identity_mapping() {
+        write_line(console, b"gabix raspi2b memory mapped");
+    }
+    allocator::init();
+    #[cfg(feature = "pi-sd-transfer")]
+    {
+        raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+        let receiver = sd_transfer::Receiver::initialize();
+        let ready = receiver.is_some();
+        PI_SD_TRANSFER = receiver;
+        release_boot_test_watchdog();
+        if ready {
+            write_line(console, b"gabix SD transfer region ready");
+            flush_diagnostics(true);
+        } else {
+            write_line(console, b"gabix SD transfer unavailable: card or region check failed");
         }
     }
+}
 
-    #[cfg(feature = "raspi2b")]
-    unsafe {
-        #[cfg(not(feature = "pi-uart-user"))]
-        let mut disk_user_entry = None;
-        let boxed = alloc::boxed::Box::new(40u32);
-        let values = alloc::vec![1u32, 1];
-        if *boxed + values.iter().sum::<u32>() == 42 {
-            write_line(&mut console, b"gabix raspi2b heap allocated");
-        }
-        #[cfg(feature = "pi-hardware")]
-        raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-        if scheduler::task_resumes() {
-            // Persistent builds release the boot-test watchdog. Diagnostic
-            // builds keep their watchdog armed through device initialization.
-            #[cfg(all(feature = "pi-hardware", not(any(
-                feature = "pi-network-dev",
-                feature = "pi-network-pre-timer-probe",
-                feature = "pi-network-no-irq-dev"
-            ))))]
-            release_boot_test_watchdog();
-            write_line(&mut console, b"gabix arm scheduler trace 10 20 11 21 12 22");
-            write_line(&mut console, b"gabix arm scheduler tasks finished");
-        }
-        #[cfg(not(feature = "pi-uart-user"))]
-        if let Some(mut card) = raspi2b::sdhci::SdCard::initialize() {
-            if let Some(sector) = card.try_read_sector(1) {
-                if sector.starts_with(b"GABIXPI2") {
-                    write_line(&mut console, b"gabix raspi2b block read");
-                }
-            }
-            let root_start =
-                gabix_kernel::fs::partition::mbr_partition_start(&mut card, LINUX_PARTITION_TYPE).unwrap_or(0);
-            let mut root =
-                gabix_kernel::fs::partition::OffsetBlockDevice::new(&mut card, root_start);
-            if let Some(file) = gabix_kernel::fs::ext2::read_file(&mut root, b"/known-block.bin") {
-                if file.starts_with(b"gabix-known-disk-data\n") {
-                    write_line(&mut console, b"gabix raspi2b file read");
-                }
-            }
-            #[cfg(not(feature = "pi-uart-user"))]
-            if let Some(image) = gabix_kernel::fs::ext2::read_file(&mut root, b"/init.elf") {
-                disk_user_entry = user::load_elf(&image);
-            }
-        }
-        #[cfg(not(any(
+#[cfg(feature = "raspi2b")]
+unsafe fn boot_pi(console: &mut Pl011) {
+    #[cfg(not(feature = "pi-uart-user"))]
+    let mut disk_user_entry = None;
+    let boxed = alloc::boxed::Box::new(40u32);
+    let values = alloc::vec![1u32, 1];
+    if *boxed + values.iter().sum::<u32>() == 42 {
+        write_line(console, b"gabix raspi2b heap allocated");
+    }
+    #[cfg(feature = "pi-hardware")]
+    raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    if scheduler::task_resumes() {
+        // Persistent builds release the boot-test watchdog. Diagnostic
+        // builds keep their watchdog armed through device initialization.
+        #[cfg(all(feature = "pi-hardware", not(any(
+            feature = "pi-network-dev",
             feature = "pi-network-pre-timer-probe",
             feature = "pi-network-no-irq-dev"
-        )))]
-        {
-            raspi2b::timer::init();
-            #[cfg(feature = "pi-sd-transfer")]
-            flush_diagnostics(true);
-            verify_timer_preemption(&mut console);
-            #[cfg(feature = "pi-sd-transfer")]
-            flush_diagnostics(true);
-            verify_process_isolation(&mut console);
-            #[cfg(feature = "pi-sd-transfer")]
-            flush_diagnostics(true);
-        }
-        #[cfg(feature = "pi-network-dev")]
-        // Each isolation case arms its own watchdog before running. Start a
-        // full diagnostic budget here for USB setup and Ethernet negotiation.
-        raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-        #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
-        if let Some(mut usb) = raspi2b::usb::Dwc2::initialize() {
-            if let Some(device) = usb.enumerate_root() {
-                write_line(&mut console, b"gabix raspi2b usb enumerated");
-                let network_device = if device.device_class == USB_HUB_DEVICE_CLASS {
-                    #[cfg(feature = "pi-wifi")]
-                    {
-                        let mut wireless = None;
-                        let mut wired = None;
-                        let _ = usb.visit_hub_children(device, |_, child| {
-                            if (child.vendor_id, child.product_id) == SUPPORTED_WIFI_USB_ID {
-                                wireless = Some(child);
-                            } else if gabix_kernel::net::smsc95xx::is_lan9512(child.vendor_id, child.product_id) {
-                                wired = Some(child);
-                            }
-                            true
-                        });
-                        // Prefer Wi-Fi when discovered; enumeration errors are ignored
-                        // here, and already discovered devices remain candidates.
-                        wireless.or(wired)
-                    }
-                    #[cfg(not(feature = "pi-wifi"))]
-                    usb.enumerate_hub_child(device)
-                } else {
-                    Some(device)
-                };
-                if let Some(mut network) = network_device
-                    .and_then(|device| raspi2b::ethernet::UsbEthernet::configure(usb, device))
-                {
-                    write_line(&mut console, b"gabix raspi2b usb network configured");
-                    #[cfg(feature = "pi-hardware")]
-                    if !network.is_wifi() {
-                        match network.link_up() {
-                            Some(true) => write_line(&mut console, b"gabix raspi2b ethernet link up"),
-                            Some(false) => write_line(&mut console, b"gabix raspi2b ethernet link down"),
-                            None => write_line(&mut console, b"gabix raspi2b ethernet link unknown"),
-                        }
-                        write_line(&mut console, b"gabix raspi2b waiting for ethernet link");
-                        raspi2b::timer::delay_us(ETHERNET_SETTLE_MICROS);
-                        match network.link_up() {
-                            Some(true) => write_line(&mut console, b"gabix raspi2b ethernet link up"),
-                            Some(false) => write_line(&mut console, b"gabix raspi2b ethernet link down"),
-                            None => write_line(&mut console, b"gabix raspi2b ethernet link unknown"),
-                        }
-                    }
-                    #[cfg(feature = "pi-network-pre-timer-probe")]
-                    {
-                        let session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
-                        let mut transmitted = 0usize;
-                        for _ in 0..PRE_TIMER_DISCOVER_COUNT {
-                            if session.send_discover(&mut network) {
-                                transmitted += 1;
-                            }
-                        }
-                        if transmitted == PRE_TIMER_DISCOVER_COUNT {
-                            write_line(&mut console, b"gabix raspi2b pre-timer dhcp tx 16");
-                        } else {
-                            write_line(&mut console, b"gabix raspi2b pre-timer dhcp tx incomplete");
-                        }
-                        loop {
-                            core::hint::spin_loop();
-                        }
-                    }
-                    // Initial network work is bounded by the timer window below. The
-                    // persistent service keeps the session even if DHCP is unfinished.
-                    let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
-                    #[cfg(not(feature = "pi-managed"))]
-                    let mut next_discover = raspi2b::timer::ticks();
-                    #[cfg(all(feature = "pi-hardware", not(feature = "pi-managed")))]
-                    let mut discover_count = 0usize;
-                    #[cfg(not(feature = "pi-hardware"))]
-                    let deadline = raspi2b::timer::ticks() + BOOT_NETWORK_WINDOW_TICKS;
-                    #[cfg(feature = "pi-hardware")]
-                    let deadline = raspi2b::timer::ticks() + BOOT_NETWORK_WINDOW_TICKS;
-                    while raspi2b::timer::ticks() < deadline {
-                        #[cfg(not(feature = "pi-managed"))]
-                        let now = raspi2b::timer::ticks();
-                        #[cfg(feature = "pi-managed")]
-                        {
-                            let link = network.link_up() != Some(false);
-                            session.poll(&mut network, raspi2b::timer::uptime_millis()/1000, link);
-                            session.poll_discovery(&mut network, raspi2b::timer::uptime_millis());
-                            record_network_progress(&session);
-                            boot_trial::refresh();
-                            flush_diagnostics(false);
-                        }
-                        #[cfg(not(feature = "pi-managed"))]
-                        if !session.is_configured() && now >= next_discover {
-                            write_line(&mut console, b"gabix raspi2b dhcp discover");
-                            if session.send_discover(&mut network) {
-                                write_line(&mut console, b"gabix raspi2b dhcp tx ok");
-                            } else {
-                                write_line(&mut console, b"gabix raspi2b dhcp tx failed");
-                            }
-                            #[cfg(feature = "pi-hardware")]
-                            {
-                                discover_count += 1;
-                            }
-                            #[cfg(feature = "pi-sd-transfer")]
-                            boot_trial::refresh();
-                            next_discover = now + 100;
-                        }
-                        #[cfg(all(feature = "pi-hardware", not(feature = "pi-managed")))]
-                        let poll_receive = discover_count >= 2;
-                        #[cfg(feature = "pi-managed")]
-                        let poll_receive = true;
-                        #[cfg(not(feature = "pi-hardware"))]
-                        let poll_receive = true;
-                        if poll_receive {
-                            if let Some(frame) = network.receive() {
-                                match session.handle_frame(&mut network, frame.bytes()) {
-                                    NetworkEvent::Configured => {
-                                        write_line(&mut console, b"gabix raspi2b dhcp configured");
-                                        #[cfg(any(feature = "pi-network-dev", feature = "pi-network-no-irq-dev"))]
-                                        raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-                                        #[cfg(feature = "pi-uart-user")]
-                                        break;
-                                    }
-                                    NetworkEvent::ReplyTransmitted(true) => {
-                                        write_line(&mut console, b"gabix raspi2b network reply tx ok");
-                                    }
-                                    NetworkEvent::ReplyTransmitted(false) => {
-                                        write_line(&mut console, b"gabix raspi2b network reply tx failed");
-                                    }
-                                    NetworkEvent::None => {}
-                                }
-                            }
-                        }
-                        #[cfg(feature = "pi-network-no-irq-dev")]
-                        core::hint::spin_loop();
-                        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
-                        if let Some(event) = network.take_wifi_event() {
-                            diagnostics::event(format_args!("wifi {event:?}"));
-                        }
-                        #[cfg(not(feature = "pi-network-no-irq-dev"))]
-                        asm!("wfi");
-                    }
-                    #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
-                    {
-                        PI_NETWORK = Some(network);
-                        PI_DHCP = Some(session);
-                    }
-                } else {
-                    write_line(&mut console, b"gabix ethernet device configuration FAILED");
-                }
-            } else {
-                write_line(&mut console, b"gabix USB root enumeration FAILED");
+        ))))]
+        release_boot_test_watchdog();
+        write_line(console, b"gabix arm scheduler trace 10 20 11 21 12 22");
+        write_line(console, b"gabix arm scheduler tasks finished");
+    }
+    #[cfg(not(feature = "pi-uart-user"))]
+    if let Some(mut card) = raspi2b::sdhci::SdCard::initialize() {
+        if let Some(sector) = card.try_read_sector(1) {
+            if sector.starts_with(b"GABIXPI2") {
+                write_line(console, b"gabix raspi2b block read");
             }
-        } else {
-            write_line(&mut console, b"gabix USB host initialization FAILED");
         }
-        while raspi2b::timer::ticks() < 2 {
-            #[cfg(feature = "pi-network-no-irq-dev")]
-            core::hint::spin_loop();
-            #[cfg(not(feature = "pi-network-no-irq-dev"))]
-            asm!("wfi");
+        let root_start =
+            gabix_kernel::fs::partition::mbr_partition_start(&mut card, LINUX_PARTITION_TYPE).unwrap_or(0);
+        let mut root =
+            gabix_kernel::fs::partition::OffsetBlockDevice::new(&mut card, root_start);
+        if let Some(file) = gabix_kernel::fs::ext2::read_file(&mut root, b"/known-block.bin") {
+            if file.starts_with(b"gabix-known-disk-data\n") {
+                write_line(console, b"gabix raspi2b file read");
+            }
         }
-        write_line(&mut console, b"gabix raspi2b timer advanced");
-        #[cfg(feature = "pi-uart-user")]
-        user_upload::serve_uart_uploads_and_ethernet(&mut console);
         #[cfg(not(feature = "pi-uart-user"))]
-        if let Some(entry) = disk_user_entry {
-            memory::allow_user_section(entry);
-            memory::allow_user_section(user::USER_STACK_TOP - 1);
-            user::enter(entry, user::USER_STACK_TOP);
+        if let Some(image) = gabix_kernel::fs::ext2::read_file(&mut root, b"/init.elf") {
+            disk_user_entry = user::load_elf(&image);
         }
     }
+    #[cfg(not(any(
+        feature = "pi-network-pre-timer-probe",
+        feature = "pi-network-no-irq-dev"
+    )))]
+    {
+        raspi2b::timer::init();
+        #[cfg(feature = "pi-sd-transfer")]
+        flush_diagnostics(true);
+        verify_timer_preemption(console);
+        #[cfg(feature = "pi-sd-transfer")]
+        flush_diagnostics(true);
+        verify_process_isolation(console);
+        #[cfg(feature = "pi-sd-transfer")]
+        flush_diagnostics(true);
+    }
+    #[cfg(feature = "pi-network-dev")]
+    // Each isolation case arms its own watchdog before running. Start a
+    // full diagnostic budget here for USB setup and Ethernet negotiation.
+    raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
+    initialize_pi_network(console);
+    while raspi2b::timer::ticks() < 2 {
+        #[cfg(feature = "pi-network-no-irq-dev")]
+        core::hint::spin_loop();
+        #[cfg(not(feature = "pi-network-no-irq-dev"))]
+        asm!("wfi");
+    }
+    write_line(console, b"gabix raspi2b timer advanced");
+    #[cfg(feature = "pi-uart-user")]
+    user_upload::serve_uart_uploads_and_ethernet(console);
+    #[cfg(not(feature = "pi-uart-user"))]
+    if let Some(entry) = disk_user_entry {
+        memory::allow_user_section(entry);
+        memory::allow_user_section(user::USER_STACK_TOP - 1);
+        user::enter(entry, user::USER_STACK_TOP);
+    }
+}
+
+#[cfg(all(feature = "raspi2b", any(not(feature = "pi-uart-user"), feature = "pi-hardware")))]
+unsafe fn initialize_pi_network(console: &mut Pl011) {
+    if let Some(mut usb) = raspi2b::usb::Dwc2::initialize() {
+        if let Some(device) = usb.enumerate_root() {
+            write_line(console, b"gabix raspi2b usb enumerated");
+            let network_device = if device.device_class == USB_HUB_DEVICE_CLASS {
+                #[cfg(feature = "pi-wifi")]
+                {
+                    let mut wireless = None;
+                    let mut wired = None;
+                    let _ = usb.visit_hub_children(device, |_, child| {
+                        if (child.vendor_id, child.product_id) == SUPPORTED_WIFI_USB_ID {
+                            wireless = Some(child);
+                        } else if gabix_kernel::net::smsc95xx::is_lan9512(child.vendor_id, child.product_id) {
+                            wired = Some(child);
+                        }
+                        true
+                    });
+                    // Prefer Wi-Fi when discovered; enumeration errors are ignored
+                    // here, and already discovered devices remain candidates.
+                    wireless.or(wired)
+                }
+                #[cfg(not(feature = "pi-wifi"))]
+                usb.enumerate_hub_child(device)
+            } else {
+                Some(device)
+            };
+            if let Some(network) = network_device
+                .and_then(|device| raspi2b::ethernet::UsbEthernet::configure(usb, device))
+            {
+                write_line(console, b"gabix raspi2b usb network configured");
+                start_pi_network(console, network);
+            } else {
+                write_line(console, b"gabix ethernet device configuration FAILED");
+            }
+        } else {
+            write_line(console, b"gabix USB root enumeration FAILED");
+        }
+    } else {
+        write_line(console, b"gabix USB host initialization FAILED");
+    }
+}
+
+#[cfg(all(feature = "raspi2b", any(not(feature = "pi-uart-user"), feature = "pi-hardware")))]
+unsafe fn start_pi_network(console: &mut Pl011, mut network: raspi2b::ethernet::UsbEthernet) {
+    #[cfg(feature = "pi-hardware")]
+    if !network.is_wifi() {
+        match network.link_up() {
+            Some(true) => write_line(console, b"gabix raspi2b ethernet link up"),
+            Some(false) => write_line(console, b"gabix raspi2b ethernet link down"),
+            None => write_line(console, b"gabix raspi2b ethernet link unknown"),
+        }
+        write_line(console, b"gabix raspi2b waiting for ethernet link");
+        raspi2b::timer::delay_us(ETHERNET_SETTLE_MICROS);
+        match network.link_up() {
+            Some(true) => write_line(console, b"gabix raspi2b ethernet link up"),
+            Some(false) => write_line(console, b"gabix raspi2b ethernet link down"),
+            None => write_line(console, b"gabix raspi2b ethernet link unknown"),
+        }
+    }
+    #[cfg(feature = "pi-network-pre-timer-probe")]
+    {
+        let session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
+        let mut transmitted = 0usize;
+        for _ in 0..PRE_TIMER_DISCOVER_COUNT {
+            if session.send_discover(&mut network) {
+                transmitted += 1;
+            }
+        }
+        if transmitted == PRE_TIMER_DISCOVER_COUNT {
+            write_line(console, b"gabix raspi2b pre-timer dhcp tx 16");
+        } else {
+            write_line(console, b"gabix raspi2b pre-timer dhcp tx incomplete");
+        }
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    let session = poll_pi_boot_network(console, &mut network);
+    #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
+    {
+        PI_NETWORK = Some(network);
+        PI_DHCP = Some(session);
+    }
+    #[cfg(not(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user")))]
+    let _ = session;
+}
+
+#[cfg(all(feature = "raspi2b", any(not(feature = "pi-uart-user"), feature = "pi-hardware")))]
+unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut raspi2b::ethernet::UsbEthernet) -> DhcpSession {
+    // Initial network work is bounded by the timer window below. The
+    // persistent service keeps the session even if DHCP is unfinished.
+    let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
+    #[cfg(not(feature = "pi-managed"))]
+    let mut next_discover = raspi2b::timer::ticks();
+    #[cfg(all(feature = "pi-hardware", not(feature = "pi-managed")))]
+    let mut discover_count = 0usize;
+    let deadline = raspi2b::timer::ticks() + BOOT_NETWORK_WINDOW_TICKS;
+    while raspi2b::timer::ticks() < deadline {
+        #[cfg(not(feature = "pi-managed"))]
+        let now = raspi2b::timer::ticks();
+        #[cfg(feature = "pi-managed")]
+        {
+            let link = network.link_up() != Some(false);
+            session.poll(network, raspi2b::timer::uptime_millis()/1000, link);
+            session.poll_discovery(network, raspi2b::timer::uptime_millis());
+            record_network_progress(&session);
+            boot_trial::refresh();
+            flush_diagnostics(false);
+        }
+        #[cfg(not(feature = "pi-managed"))]
+        if !session.is_configured() && now >= next_discover {
+            write_line(console, b"gabix raspi2b dhcp discover");
+            if session.send_discover(network) {
+                write_line(console, b"gabix raspi2b dhcp tx ok");
+            } else {
+                write_line(console, b"gabix raspi2b dhcp tx failed");
+            }
+            #[cfg(feature = "pi-hardware")]
+            {
+                discover_count += 1;
+            }
+            #[cfg(feature = "pi-sd-transfer")]
+            boot_trial::refresh();
+            next_discover = now + 100;
+        }
+        #[cfg(all(feature = "pi-hardware", not(feature = "pi-managed")))]
+        let poll_receive = discover_count >= 2;
+        #[cfg(feature = "pi-managed")]
+        let poll_receive = true;
+        #[cfg(not(feature = "pi-hardware"))]
+        let poll_receive = true;
+        if poll_receive {
+            if let Some(frame) = network.receive() {
+                match session.handle_frame(network, frame.bytes()) {
+                    NetworkEvent::Configured => {
+                        write_line(console, b"gabix raspi2b dhcp configured");
+                        #[cfg(any(feature = "pi-network-dev", feature = "pi-network-no-irq-dev"))]
+                        raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+                        #[cfg(feature = "pi-uart-user")]
+                        break;
+                    }
+                    NetworkEvent::ReplyTransmitted(true) => {
+                        write_line(console, b"gabix raspi2b network reply tx ok");
+                    }
+                    NetworkEvent::ReplyTransmitted(false) => {
+                        write_line(console, b"gabix raspi2b network reply tx failed");
+                    }
+                    NetworkEvent::None => {}
+                }
+            }
+        }
+        #[cfg(feature = "pi-network-no-irq-dev")]
+        core::hint::spin_loop();
+        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+        if let Some(event) = network.take_wifi_event() {
+            diagnostics::event(format_args!("wifi {event:?}"));
+        }
+        #[cfg(not(feature = "pi-network-no-irq-dev"))]
+        asm!("wfi");
+    }
+    session
 }
 
 /// Service DHCP and at most one received frame from the UART service's idle loop.

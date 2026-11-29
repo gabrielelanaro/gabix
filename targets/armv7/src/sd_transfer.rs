@@ -92,6 +92,14 @@ mod status_field {
     pub const LEASE_REMAINING_SECONDS: core::ops::Range<usize> = 64..72;
 }
 
+struct StorageCommand<'a> {
+    operation: u32,
+    session: u32,
+    argument: u32,
+    value: u32,
+    data: &'a [u8],
+}
+
 pub struct Receiver {
     #[cfg(feature = "pi-ram-probes")]
     probe: crate::ram_probe::Runner,
@@ -289,23 +297,69 @@ impl Receiver {
             return Some(HEADER_LEN);
         }
         let data = &packet[HEADER_LEN..];
-        let mut status = INVALID;
-        let mut reply_data_len = 0;
         #[cfg(feature = "pi-ram-probes")]
         let probe_reply = self.probe.command(
             operation, session, argument, value, data, &mut reply[HEADER_LEN..],
         );
         #[cfg(not(feature = "pi-ram-probes"))]
         let probe_reply: Option<Result<usize, u32>> = None;
-        if let Some(result) = probe_reply {
-            match result {
-                Ok(length) => {
-                    reply_data_len = length;
-                    status = OK;
-                }
-                Err(error) => status = error,
+        let result = match probe_reply {
+            Some(Ok(length)) => (OK, length),
+            Some(Err(error)) => (error, 0),
+            None => self.handle_storage_command(
+                peer,
+                StorageCommand { operation, session, argument, value, data },
+                reply,
+            ),
+        };
+        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+        let result = match crate::user_upload::wifi::command(
+            operation, session, argument, value, data, &mut reply[HEADER_LEN..],
+        ) {
+            Some(Ok(length)) => (OK, length),
+            Some(Err(error)) => (error, result.1),
+            None => result,
+        };
+        let (status, reply_data_len) = result;
+        if status != OK {
+            if self.last_error != (operation, status) {
+                self.repeated_errors = 0;
             }
-        } else if operation == STATUS && data.is_empty() {
+            self.last_error = (operation, status);
+            self.repeated_errors = self.repeated_errors.saturating_add(1);
+            if self.repeated_errors.is_power_of_two() {
+                crate::diagnostics::event(format_args!(
+                    "management operation={} offset={} failure={} count={}",
+                    operation, argument, status, self.repeated_errors
+                ));
+                self.maintenance(status == IO_ERROR);
+            }
+        }
+        if status == IO_ERROR {
+            self.failed = true;
+        }
+        reply[..4].copy_from_slice(WIRE_MAGIC);
+        for (offset, value) in [
+            (wire_field::OPERATION, operation | REPLY_OPERATION_BIT),
+            (wire_field::SESSION, session),
+            (wire_field::ARGUMENT, argument),
+            (wire_field::VALUE_OR_STATUS, status),
+        ] {
+            reply[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        Some(HEADER_LEN + reply_data_len)
+    }
+
+    fn handle_storage_command(
+        &mut self,
+        peer: ([u8; 4], u16),
+        command: StorageCommand<'_>,
+        reply: &mut [u8; 532],
+    ) -> (u32, usize) {
+        let StorageCommand { operation, session, argument, value, data } = command;
+        let mut status = INVALID;
+        let mut reply_data_len = 0;
+        if operation == STATUS && data.is_empty() {
             self.fill_storage_status();
             reply[HEADER_LEN..HEADER_LEN + status_field::BYTES].copy_from_slice(&self.status);
             reply_data_len = status_field::BYTES;
@@ -361,182 +415,169 @@ impl Receiver {
                     MAX_BYTES
                 }
         {
-            // Repeated BEGIN with the same peer/session must match its metadata.
-            // A different peer/session can replace the in-progress transfer.
-            if self.peer == Some(peer) && self.session == session {
-                status = if self.length == argument
-                    && self.expected_crc == value
-                    && self.kernel_target.is_some() == (operation == BEGIN_KERNEL)
+            status = self.begin_transfer(peer, session, operation == BEGIN_KERNEL, argument, value);
+        } else if self.peer == Some(peer) && self.session == session {
+            return self.handle_active_transfer(operation, argument, value, data, reply);
+        }
+        (status, reply_data_len)
+    }
+
+    fn handle_active_transfer(
+        &mut self,
+        operation: u32,
+        argument: u32,
+        value: u32,
+        data: &[u8],
+        reply: &mut [u8; 532],
+    ) -> (u32, usize) {
+        let mut status = INVALID;
+        let mut reply_data_len = 0;
+        match operation {
+            DATA if argument % SECTOR_BYTES == 0 && argument < self.length => {
+                status = self.store_data(argument, value, data);
+            }
+            INSTALL if data.is_empty() && self.verified && self.kernel_target.is_none() => {
+                status = if crate::sd_install::apply(&mut self.card, DATA_SECTOR, self.length)
+                    .is_some()
                 {
                     OK
                 } else {
                     INVALID
                 };
-            } else {
-                let target = if operation == BEGIN_KERNEL {
-                    self.inactive_kernel(argument)
-                } else {
-                    Some((DATA_SECTOR, None))
+            }
+            // Verify exactly length bytes from SD, then publish metadata.
+            // Repeated FINISH rechecks the bytes but skips metadata rewrites
+            // once this receiver has marked the upload verified.
+            FINISH if data.is_empty() && self.next == self.length => {
+                status = self.finish_transfer();
+            }
+            READ if data.is_empty()
+                && self.verified
+                && argument % SECTOR_BYTES == 0
+                && argument < self.length =>
+            {
+                status = match unsafe {
+                    self.card.try_read_sector(
+                        self.data_sector + argument as u64 / SECTOR_BYTES as u64,
+                    )
+                } {
+                    Some(sector) => {
+                        reply_data_len = (self.length - argument).min(SECTOR_BYTES) as usize;
+                        reply[HEADER_LEN..HEADER_LEN + reply_data_len]
+                            .copy_from_slice(&sector[..reply_data_len]);
+                        OK
+                    }
+                    None => IO_ERROR,
                 };
-                if let Some((data_sector, kernel_target)) = target {
-                    self.data_sector = data_sector;
-                    self.kernel_target = kernel_target;
-                    self.peer = Some(peer);
-                    self.session = session;
-                    self.length = argument;
-                    self.expected_crc = value;
-                    self.next = 0;
-                    self.verified = false;
-                    crate::diagnostics::line(if operation == BEGIN_KERNEL {
-                        b"kernel update started"
-                    } else {
-                        b"staging upload started"
-                    });
-                    self.maintenance(true);
-                    status = if self.persist_upload_state(false) {
-                        OK
-                    } else {
-                        IO_ERROR
-                    };
-                }
             }
-        } else if self.peer == Some(peer) && self.session == session {
-            match operation {
-                DATA if argument % SECTOR_BYTES == 0 && argument < self.length => {
-                    let expected_len = (self.length - argument).min(SECTOR_BYTES) as usize;
-                    if data.len() == expected_len && crc32(data) == value {
-                        if argument > self.next {
-                            status = ORDER;
-                        } else if argument < self.next {
-                            // A lost ACK must not cause another flash write.
-                            status = match unsafe {
-                                self.card.try_read_sector(
-                                    self.data_sector + argument as u64 / SECTOR_BYTES as u64,
-                                )
-                            } {
-                                Some(stored) if stored[..data.len()] == *data => OK,
-                                Some(_) => CHECKSUM,
-                                None => IO_ERROR,
-                            };
-                        } else if !self.verified {
-                            // Pad the final partial sector with zeroes and verify
-                            // the whole sector before advancing the next offset.
-                            let mut sector = [0; 512];
-                            sector[..data.len()].copy_from_slice(data);
-                            let lba = self.data_sector + argument as u64 / SECTOR_BYTES as u64;
-                            status = if self.card.write_sector(lba, &sector).is_ok()
-                                && unsafe { self.card.try_read_sector(lba) } == Some(sector)
-                            {
-                                self.next += data.len() as u32;
-                                OK
-                            } else {
-                                IO_ERROR
-                            };
-                        }
-                    } else {
-                        status = CHECKSUM;
-                    }
-                }
-                INSTALL if data.is_empty() && self.verified && self.kernel_target.is_none() => {
-                    status = if crate::sd_install::apply(&mut self.card, DATA_SECTOR, self.length)
-                        .is_some()
-                    {
-                        OK
-                    } else {
-                        INVALID
-                    };
-                }
-                // Verify exactly length bytes from SD, then publish metadata.
-                // Repeated FINISH rechecks the bytes but skips metadata rewrites
-                // once this receiver has marked the upload verified.
-                FINISH if data.is_empty() && self.next == self.length => {
-                    let mut crc = !0;
-                    status = OK;
-                    for offset in (0..self.length).step_by(SECTOR_BYTES as usize) {
-                        if let Some(sector) = unsafe {
-                            self.card.try_read_sector(
-                                self.data_sector + offset as u64 / SECTOR_BYTES as u64,
-                            )
-                        } {
-                            crc = update_crc(
-                                crc,
-                                &sector[..(self.length - offset).min(SECTOR_BYTES) as usize],
-                            );
-                        } else {
-                            status = IO_ERROR;
-                            break;
-                        }
-                    }
-                    if status == OK {
-                        if !crc != self.expected_crc {
-                            status = CHECKSUM;
-                        } else if !self.verified && !self.persist_upload_state(true) {
-                            status = IO_ERROR;
-                        } else {
-                            self.verified = true;
-                            crate::diagnostics::line(b"upload verified and committed");
-                            self.maintenance(true);
-                        }
-                    }
-                }
-                READ if data.is_empty()
-                    && self.verified
-                    && argument % SECTOR_BYTES == 0
-                    && argument < self.length =>
-                {
-                    status = match unsafe {
-                        self.card.try_read_sector(
-                            self.data_sector + argument as u64 / SECTOR_BYTES as u64,
-                        )
-                    } {
-                        Some(sector) => {
-                            reply_data_len = (self.length - argument).min(SECTOR_BYTES) as usize;
-                            reply[HEADER_LEN..HEADER_LEN + reply_data_len]
-                                .copy_from_slice(&sector[..reply_data_len]);
-                            OK
-                        }
-                        None => IO_ERROR,
-                    };
-                }
-                _ => {}
+            _ => {}
+        }
+        (status, reply_data_len)
+    }
+
+    fn begin_transfer(
+        &mut self,
+        peer: ([u8; 4], u16),
+        session: u32,
+        kernel: bool,
+        argument: u32,
+        value: u32,
+    ) -> u32 {
+        let mut status = INVALID;
+        // Repeated BEGIN with the same peer/session must match its metadata.
+        // A different peer/session can replace the in-progress transfer.
+        if self.peer == Some(peer) && self.session == session {
+            status = if self.length == argument
+                && self.expected_crc == value
+                && self.kernel_target.is_some() == kernel
+            {
+                OK
+            } else {
+                INVALID
+            };
+        } else {
+            let target = if kernel {
+                self.inactive_kernel(argument)
+            } else {
+                Some((DATA_SECTOR, None))
+            };
+            if let Some((data_sector, kernel_target)) = target {
+                self.data_sector = data_sector;
+                self.kernel_target = kernel_target;
+                self.peer = Some(peer);
+                self.session = session;
+                self.length = argument;
+                self.expected_crc = value;
+                self.next = 0;
+                self.verified = false;
+                crate::diagnostics::line(if kernel {
+                    b"kernel update started"
+                } else {
+                    b"staging upload started"
+                });
+                self.maintenance(true);
+                status = if self.persist_upload_state(false) {
+                    OK
+                } else {
+                    IO_ERROR
+                };
             }
         }
-        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
-        if let Some(result) = crate::user_upload::wifi::command(
-            operation, session, argument, value, data, &mut reply[HEADER_LEN..],
-        ) {
-            match result {
-                Ok(length) => { reply_data_len = length; status = OK; }
-                Err(error) => status = error,
-            }
+        status
+    }
+
+    fn store_data(&mut self, argument: u32, value: u32, data: &[u8]) -> u32 {
+        let expected_len = (self.length - argument).min(SECTOR_BYTES) as usize;
+        if data.len() != expected_len || crc32(data) != value {
+            return CHECKSUM;
         }
-        if status != OK {
-            if self.last_error != (operation, status) {
-                self.repeated_errors = 0;
-            }
-            self.last_error = (operation, status);
-            self.repeated_errors = self.repeated_errors.saturating_add(1);
-            if self.repeated_errors.is_power_of_two() {
-                crate::diagnostics::event(format_args!(
-                    "management operation={} offset={} failure={} count={}",
-                    operation, argument, status, self.repeated_errors
-                ));
-                self.maintenance(status == IO_ERROR);
-            }
+        if argument > self.next {
+            return ORDER;
         }
-        if status == IO_ERROR {
-            self.failed = true;
+        let lba = self.data_sector + argument as u64 / SECTOR_BYTES as u64;
+        if argument < self.next {
+            // A lost ACK must not cause another flash write.
+            return match unsafe { self.card.try_read_sector(lba) } {
+                Some(stored) if stored[..data.len()] == *data => OK,
+                Some(_) => CHECKSUM,
+                None => IO_ERROR,
+            };
         }
-        reply[..4].copy_from_slice(WIRE_MAGIC);
-        for (offset, value) in [
-            (wire_field::OPERATION, operation | REPLY_OPERATION_BIT),
-            (wire_field::SESSION, session),
-            (wire_field::ARGUMENT, argument),
-            (wire_field::VALUE_OR_STATUS, status),
-        ] {
-            reply[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        if self.verified {
+            return INVALID;
         }
-        Some(HEADER_LEN + reply_data_len)
+        // Pad the final partial sector with zeroes and verify the whole sector
+        // before advancing the next offset.
+        let mut sector = [0; 512];
+        sector[..data.len()].copy_from_slice(data);
+        if self.card.write_sector(lba, &sector).is_err()
+            || unsafe { self.card.try_read_sector(lba) } != Some(sector)
+        {
+            return IO_ERROR;
+        }
+        self.next += data.len() as u32;
+        OK
+    }
+
+    fn finish_transfer(&mut self) -> u32 {
+        let mut crc = !0;
+        for offset in (0..self.length).step_by(SECTOR_BYTES as usize) {
+            let lba = self.data_sector + offset as u64 / SECTOR_BYTES as u64;
+            let Some(sector) = (unsafe { self.card.try_read_sector(lba) }) else {
+                return IO_ERROR;
+            };
+            crc = update_crc(crc, &sector[..(self.length - offset).min(SECTOR_BYTES) as usize]);
+        }
+        if !crc != self.expected_crc {
+            return CHECKSUM;
+        }
+        if !self.verified && !self.persist_upload_state(true) {
+            return IO_ERROR;
+        }
+        self.verified = true;
+        crate::diagnostics::line(b"upload verified and committed");
+        self.maintenance(true);
+        OK
     }
 
     pub fn maintenance(&mut self, critical: bool) {
