@@ -256,52 +256,56 @@ impl DhcpSession {
             {
                 self.restart("server rejected lease");
             } else if message.message_type == ACK && server_matches && message.lease_seconds > 0 {
-                let expected = if self.state == LeaseState::Requesting {
-                    self.offer.map(|o| o.address)
-                } else if matches!(self.state, LeaseState::Renewing | LeaseState::Rebinding) {
-                    Some(self.address())
-                } else {
-                    None
-                };
-                let address = if message.address == UNSPECIFIED_IP {
-                    self.address()
-                } else {
-                    message.address
-                };
-                if expected != Some(address) || !usable_address(address) {
-                    self.rejected_dhcp += 1;
-                    return NetworkEvent::None;
-                }
-                let mut lease = message;
-                lease.address = address;
-                let duration = lease.lease_seconds as u64;
-                // RFC 2131: T1 starts renewal halfway through the lease;
-                // T2 starts rebinding at seven eighths. Preserve the existing
-                // one-second minimum for this client's short-lease handling.
-                let default_t1 = (duration / 2).max(1);
-                let default_t2 = (duration * 7 / 8).max(default_t1);
-                let (t1, t2) = if lease.renewal_seconds > 0
-                    && lease.renewal_seconds < lease.rebinding_seconds
-                    && lease.rebinding_seconds < lease.lease_seconds
-                {
-                    (lease.renewal_seconds as u64, lease.rebinding_seconds as u64)
-                } else {
-                    (default_t1, default_t2)
-                };
-                self.renew_at = self.now + t1;
-                self.rebind_at = self.now + t2;
-                self.expires_at = self.now + duration;
-                self.server_mac = datagram.source_mac;
-                self.interface.configure(address);
-                self.lease = Some(lease);
-                self.offer = None;
-                self.state = LeaseState::Bound;
-                return NetworkEvent::Configured;
+                return self.accept_lease(message, datagram.source_mac);
             } else {
                 self.rejected_dhcp = self.rejected_dhcp.saturating_add(1);
             }
         }
         NetworkEvent::None
+    }
+
+    fn accept_lease(&mut self, message: DhcpReply, server_mac: [u8; 6]) -> NetworkEvent {
+        let expected = if self.state == LeaseState::Requesting {
+            self.offer.map(|o| o.address)
+        } else if matches!(self.state, LeaseState::Renewing | LeaseState::Rebinding) {
+            Some(self.address())
+        } else {
+            None
+        };
+        let address = if message.address == UNSPECIFIED_IP {
+            self.address()
+        } else {
+            message.address
+        };
+        if expected != Some(address) || !usable_address(address) {
+            self.rejected_dhcp += 1;
+            return NetworkEvent::None;
+        }
+        let mut lease = message;
+        lease.address = address;
+        let duration = lease.lease_seconds as u64;
+        // RFC 2131: T1 starts renewal halfway through the lease;
+        // T2 starts rebinding at seven eighths. Preserve the existing
+        // one-second minimum for this client's short-lease handling.
+        let default_t1 = (duration / 2).max(1);
+        let default_t2 = (duration * 7 / 8).max(default_t1);
+        let (t1, t2) = if lease.renewal_seconds > 0
+            && lease.renewal_seconds < lease.rebinding_seconds
+            && lease.rebinding_seconds < lease.lease_seconds
+        {
+            (lease.renewal_seconds as u64, lease.rebinding_seconds as u64)
+        } else {
+            (default_t1, default_t2)
+        };
+        self.renew_at = self.now + t1;
+        self.rebind_at = self.now + t2;
+        self.expires_at = self.now + duration;
+        self.server_mac = server_mac;
+        self.interface.configure(address);
+        self.lease = Some(lease);
+        self.offer = None;
+        self.state = LeaseState::Bound;
+        NetworkEvent::Configured
     }
 
     #[cfg(feature = "pi-sd-transfer")]
