@@ -89,7 +89,7 @@ frames, not a separate pool.
 **`#[global_allocator]`**:
 Rust attribute that registers a static as the allocator for all `Box`,
 `Vec`, `String`, `Arc`, etc. in the crate. In mini-os this is
-`ALLOCATOR: LockedHeap` in `src/allocator.rs`. Without this attribute
+`ALLOCATOR: LockedHeap` in `crates/x86_64/src/allocator.rs`. Without this attribute
 and an `init(start, size)` call, `Box::new` panics.
 
 **Direct map (physical_memory_offset)**:

@@ -395,7 +395,7 @@ debugfs -w disk.img -R <span class="s">"write /tmp/hello.txt hello.txt"</span></
     <div class="step-title"><span class="step-num">14.4</span>Mount at boot + verify</div>
     <div class="step-detail">
       <p>
-        In <code>src/main.rs</code>, after the existing ext2 setup:
+        In <code>crates/x86_64/src/main.rs</code>, after the existing ext2 setup:
       </p>
 <pre><span class="c">// Move ownership of virtio_dev into Ext2 struct, then mount it</span>
 <span class="k">let</span> ext2 = ext2::<span class="t">Ext2</span>::new(virtio_dev);

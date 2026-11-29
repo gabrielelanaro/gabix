@@ -47,7 +47,7 @@
 <div class="component "><b>Memory</b><span>texture image</span></div></div>
 <p>The shader can receive the texture result through special register r4. For the Gabix solid-color shader the color comes directly from its instruction. Which of these two paths would you expect to see in its code?</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=39">Broadcom guide · p. 39</a></small>
 </figure>
-<p class="src">Rust supplies the default gold constant for the shader · <a href="../../../targets/armv7/probes/v3d.rs#L237">v3d.rs, line 237</a></p>
+<p class="src">Rust supplies the default gold constant for the shader · <a href="../../../crates/armv7/probes/v3d.rs#L237">v3d.rs, line 237</a></p>
 <pre><code>let color = if len == 9 {
     input.add(5).cast::&lt;u32&gt;().read_unaligned()
 } else {
@@ -55,7 +55,7 @@
 };
 addr_of_mut!(fragment_color).write(color);</code></pre>
 <p>The ARM pointer and a V3D bus address can refer to the same RAM. Our driver forms the bus address for its command list with the operation below. This changes the address used to reach the data. The bytes stay in place.</p>
-<p class="src">Gabix address conversion for these buffers · <a href="../../../targets/armv7/probes/v3d.rs#L45">v3d.rs, line 45</a></p>
+<p class="src">Gabix address conversion for these buffers · <a href="../../../crates/armv7/probes/v3d.rs#L45">v3d.rs, line 45</a></p>
 <pre><code>fn bus(address: *const u8) -&gt; u32 {
     address as u32 | 0xc0000000
 }</code></pre>

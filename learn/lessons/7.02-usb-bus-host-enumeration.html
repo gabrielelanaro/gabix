@@ -65,7 +65,7 @@
 <p>Once the host controller's hardware has detected a connect — the electrical pull-up from section 1, not a packet from the device — the host runs a fixed sequence to bring the device online. This is <em>enumeration</em>, and gabix's <code>enumerate_device</code> is a textbook version of it, in three control transfers:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>targets/armv7/src/raspi2b/usb.rs</span> · <span class="what">enumeration, trimmed to its three steps</span></div>
+<div class="snip-meta"><span>crates/armv7/src/raspi2b/usb.rs</span> · <span class="what">enumeration, trimmed to its three steps</span></div>
 <pre><code><span class="c">// Step 1: read the first 8 bytes of the device descriptor, at address 0.</span>
 <span class="c">//        Endpoint 0, control transfer, "GET_DESCRIPTOR" (request 6).</span>
 <span class="c">//        The host assumes a 64-byte packet for this first read, because it</span>
@@ -144,6 +144,6 @@ self.control_in(1, max_packet_size, SetupPacket::new(0x80, 6, 0x0100, 0, 18), &a
 <p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-draw the control-transfer handshake, walk a real descriptor byte by byte, or explain why the host reads only eight bytes before it knows the packet size.</p>
 
 </div><footer class="lesson-footer">
-<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://www.usb.org/document-library/usb-20-specification">USB 2.0 Specification (ch. 9)</a> · gabix: <code>targets/armv7/src/raspi2b/usb.rs</code></p></div>
+<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://www.usb.org/document-library/usb-20-specification">USB 2.0 Specification (ch. 9)</a> · gabix: <code>crates/armv7/src/raspi2b/usb.rs</code></p></div>
 <nav class="lesson-nav"><a href="7.01-pi2b-interrupt-controllers.html">← 7.01 Pi interrupts</a><a href="../reference/modules.html#m7">Module 7 ↑</a></nav>
 </footer></article></body></html>

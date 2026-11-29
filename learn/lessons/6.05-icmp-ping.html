@@ -173,7 +173,7 @@
       The implementation keeps ICMP responsible for its wire format and matching rule. The device driver owns DMA and virtqueues. IPv4 supplies protocol number <code>1</code> and the payload boundary. The ring-3 fixture asks for a ping through syscall <code>902</code>.
     </p>
 
-<pre><code><span class="c">// src/net/icmp.rs — implemented public boundary</span>
+<pre><code><span class="c">// crates/x86_64/src/net/icmp.rs — implemented public boundary</span>
 <span class="k">pub const</span> <span class="m">ECHO_REQUEST</span>: <span class="t">u8</span> = <span class="n">8</span>;
 <span class="k">pub const</span> <span class="m">ECHO_REPLY</span>: <span class="t">u8</span> = <span class="n">0</span>;
 
@@ -192,7 +192,7 @@
 
     <h2>Build sequence</h2>
     <div class="recipe">
-      <div class="recipe-step"><div class="recipe-num">24.1</div><div class="recipe-body"><strong>Landed.</strong> <code>src/net/icmp.rs</code> builds and parses echo messages, verifies checksums, and rejects a corrupted byte.</div></div>
+      <div class="recipe-step"><div class="recipe-num">24.1</div><div class="recipe-body"><strong>Landed.</strong> <code>crates/x86_64/src/net/icmp.rs</code> builds and parses echo messages, verifies checksums, and rejects a corrupted byte.</div></div>
       <div class="recipe-step"><div class="recipe-num">24.2</div><div class="recipe-body"><strong>Landed.</strong> Syscall <code>902</code> builds a request to <code>GATEWAY_IP</code> with identifier <code>0x2400</code>, sequence <code>7</code>, and payload <code>mini-os</code>.</div></div>
       <div class="recipe-step"><div class="recipe-num">24.3</div><div class="recipe-body"><strong>Landed.</strong> RX preserves the IPv4 payload for ICMP, then accepts only the matching reply from <code>10.0.2.2</code>. The QEMU proof completes four sequential requests with sequences <code>7..10</code>.</div></div>
       <div class="recipe-step"><div class="recipe-num">24.4</div><div class="recipe-body"><strong>Landed.</strong> An inbound type <code>8</code> request to <code>OUR_IP</code> is rebuilt as type <code>0</code> with the original identifier, sequence, and payload.</div></div>

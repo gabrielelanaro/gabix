@@ -57,13 +57,13 @@
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">17.1</span><span class="tour-step-title">Add the process table module</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/process.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/process.rs</code></div>
     <p>
       <code>Pid</code> becomes a newtype instead of a raw <code>u64</code>.
       <code>Process</code> owns process identity and resources. <code>ProcessTable</code>
       owns allocation and lookup.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/process.rs</span><span class="snippet-what">stable PID allocation</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/process.rs</span><span class="snippet-what">stable PID allocation</span></div>
 <pre><span class="k">pub struct</span> <span class="t">Pid</span>(<span class="k">pub</span> <span class="t">u64</span>);
 
 <span class="k">pub struct</span> <span class="t">ProcessName</span> {
@@ -89,13 +89,13 @@
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">17.2</span><span class="tour-step-title">Trim Task to scheduler state</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/task.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/task.rs</code></div>
     <p>
       <code>Task</code> now describes how to resume execution: saved context,
       kernel stack, entry function, scheduler state, and the per-task ring-3
       entry stack. Its only process link is <code>pid</code>.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/task.rs</span><span class="snippet-what">scheduler-side task shape</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">scheduler-side task shape</span></div>
 <pre><span class="k">pub struct</span> <span class="t">Task</span> {
     <span class="k">pub</span> pid: <span class="t">Pid</span>,
     <span class="k">pub</span> state: <span class="t">TaskState</span>,
@@ -113,14 +113,14 @@
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">17.3</span><span class="tour-step-title">Fork allocates Process first, Task second</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/task.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/task.rs</code></div>
     <p>
       <code>spawn_fork_child</code> needs the child PID before it can place stacks.
       The function allocates a child process with a temporary address space,
       computes PID-based stack locations, deep-clones the real address space,
       writes it back into the process table, then pushes the scheduler task.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/task.rs</span><span class="snippet-what">ordering inside spawn_fork_child</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">ordering inside spawn_fork_child</span></div>
 <pre><span class="k">let</span> pid = {
     <span class="k">let mut</span> table = <span class="t">PROCESS_TABLE</span>.lock();
     table.allocate(<span class="t">Process</span>::new(
@@ -149,13 +149,13 @@ table.get_mut(parent_pid).unwrap().children.push(pid);</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">17.4</span><span class="tour-step-title">Accessors read ProcessTable after dropping Scheduler</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>src/task.rs</code>, <code>src/syscall.rs</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/task.rs</code>, <code>crates/x86_64/src/syscall.rs</code></div>
     <p>
       Public helpers now grab the current PID from <code>SCHEDULER</code>, drop
       that lock, then look up process state in <code>PROCESS_TABLE</code>. The
       whole operation still runs with interrupts disabled.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/task.rs</span><span class="snippet-what">fd-table access pattern</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">fd-table access pattern</span></div>
 <pre><span class="k">pub fn</span> with_current_fd_table&lt;<span class="t">F</span>, <span class="t">R</span>&gt;(f: <span class="t">F</span>) -&gt; <span class="t">R</span>
 <span class="k">where</span>
     <span class="t">F</span>: <span class="t">FnOnce</span>(&amp;<span class="k">mut</span> crate::fs::<span class="t">FdTable</span>) -&gt; <span class="t">R</span>,
@@ -177,13 +177,13 @@ table.get_mut(parent_pid).unwrap().children.push(pid);</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">17.5</span><span class="tour-step-title">Wait reaps the process table slot</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/task.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/task.rs</code></div>
     <p>
       <code>wait_for_zombie_child</code> now snapshots zombie task PIDs, finds
       the child relationship in <code>PROCESS_TABLE</code>, removes the child
       process slot, then marks the scheduler task dead.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/task.rs</span><span class="snippet-what">wait result now carries Pid</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">wait result now carries Pid</span></div>
 <pre><span class="k">pub enum</span> <span class="t">WaitResult</span> {
     <span class="t">Reaped</span> { child_pid: <span class="t">Pid</span>, exit_status: <span class="t">i64</span> },
     <span class="t">NoChildren</span>,
@@ -223,7 +223,7 @@ table.get_mut(parent_pid).unwrap().children.push(pid);</pre>
       <h4>Practice</h4>
       <p style="margin:0;">
         From memory, list the three places that changed from raw <code>u64</code>
-        IDs to <code>Pid</code>. Then check <code>src/task.rs</code> and ask the
+        IDs to <code>Pid</code>. Then check <code>crates/x86_64/src/task.rs</code> and ask the
         agent about any step that still feels hand-wavy.
       </p>
     </div>

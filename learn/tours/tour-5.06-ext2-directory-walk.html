@@ -331,14 +331,14 @@
       <span class="tour-step-num">13.5</span>
       <span class="tour-step-title">Test: assert the 3 mkfs-default entries</span>
     </h2>
-    <div class="tour-files"><strong>Files:</strong> <code>src/main.rs</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/main.rs</code></div>
 
     <p>
       The test verifies exactly what a fresh mkfs produces. Three
       entries, all directories, all pointing at the expected inodes:
     </p>
 
-    <div class="snippet-meta"><span class="snippet-file">src/main.rs</span><span class="snippet-what">— assertions on the walked entries</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/main.rs</span><span class="snippet-what">— assertions on the walked entries</span></div>
 <pre><span class="k">assert_eq!</span>(entries.len(), <span class="n">3</span>, <span class="s">"expected 3 entries"</span>);
 
 <span class="k">let</span> dot = entries.iter().find(|e| e.name == <span class="s">b"."</span>).unwrap();
@@ -368,7 +368,7 @@
     <li>Constants <code>EXT_FT_UNKNOWN</code>/<code>REG_FILE</code>/<code>DIR</code>/<code>CHRDEV</code>/<code>BLKDEV</code>/<code>FIFO</code>/<code>SOCK</code>/<code>SYMLINK</code></li>
   </ul>
 
-  <p><strong><code>src/main.rs</code></strong> (+27 lines): test block walking the root directory and verifying the 3 entries' inodes/types/names.</p>
+  <p><strong><code>crates/x86_64/src/main.rs</code></strong> (+27 lines): test block walking the root directory and verifying the 3 entries' inodes/types/names.</p>
 
   <h2>Commit</h2>
   <ul>

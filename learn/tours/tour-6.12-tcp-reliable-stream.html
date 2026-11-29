@@ -14,7 +14,7 @@
     <h1 class="lesson-title">TCP reliable stream</h1>
     <p class="lesson-subtitle">Retain sent bytes, advance a cumulative acknowledgment, and retransmit the oldest expired segment.</p>
     <div class="lesson-meta">
-      <span><strong>Core</strong> <code>src/net/tcp.rs</code></span>
+      <span><strong>Core</strong> <code>crates/x86_64/src/net/tcp.rs</code></span>
       <span><strong>Timer owner</strong> <code>net-rx</code></span>
       <span><strong>Proof</strong> <code>tests/test_tcp_reliable_stream.sh</code></span>
     </div>
@@ -26,7 +26,7 @@
     <section class="step">
       <h2><span class="tag">32.1</span>Each retained entry contains everything required to rebuild a segment</h2>
       <p><code>RetransmitEntry</code> owns the payload because the user buffer may change after the syscall returns. <code>sequence_end</code> computes the first sequence number after the entry. SYN and FIN each consume one sequence number; payload consumes one sequence number per byte.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/net/tcp.rs</span><span class="snippet-what">— retained outbound segment</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/tcp.rs</span><span class="snippet-what">— retained outbound segment</span></div>
 <pre data-lang="rust"><code>#[derive(Clone)]
 struct RetransmitEntry {
     sequence: u32,
@@ -49,7 +49,7 @@ impl RetransmitEntry {
     <section class="step">
       <h2><span class="tag">32.2</span>The send loop stays inside two byte limits</h2>
       <p><code>send_data</code> subtracts current in-flight bytes from the smaller of the peer's advertised window and mini-os's fixed four-segment congestion limit. It splits the accepted prefix at the Maximum Segment Size (MSS), retains each chunk, advances <code>send_next</code>, and returns all segments to the syscall.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/net/tcp.rs</span><span class="snippet-what">— sliding-window send calculation</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/tcp.rs</span><span class="snippet-what">— sliding-window send calculation</span></div>
 <pre data-lang="rust"><code>let in_flight = tcb.send_next.wrapping_sub(tcb.send_unacked) as usize;
 let window = core::cmp::min(
     tcb.send_window as usize,
@@ -70,7 +70,7 @@ for chunk in payload[..allowed].chunks(SEND_MSS) {
     <section class="step">
       <h2><span class="tag">32.3</span>A cumulative ACK removes every covered entry</h2>
       <p>An acknowledgment number names the next byte the peer expects. <code>acknowledge</code> removes every entry whose ending sequence is at or below that number, assigns the number to <code>send_unacked</code>, and reports the remaining queue length.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/net/tcp.rs</span><span class="snippet-what">— cumulative acknowledgment</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/tcp.rs</span><span class="snippet-what">— cumulative acknowledgment</span></div>
 <pre data-lang="rust"><code>tcb.retransmit_queue.retain(|entry| {
     if entry.sequence_end() &lt;= acknowledgment {
         if entry.retransmitted {
@@ -90,7 +90,7 @@ tcb.send_unacked = acknowledgment;</code></pre>
     <section class="step">
       <h2><span class="tag">32.4</span>The estimator converts samples into a retransmission timeout</h2>
       <p><code>RttEstimator</code> stores smoothed round-trip time (SRTT), round-trip-time variation (RTTVAR), and the current RTO in 100 Hz timer ticks. The first sample initializes SRTT and RTTVAR. Later samples apply the integer form of the RFC 6298 weighted averages. mini-os clamps the RTO to a 1-second minimum and a 60-second maximum.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/net/tcp.rs</span><span class="snippet-what">— RFC 6298 update</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/tcp.rs</span><span class="snippet-what">— RFC 6298 update</span></div>
 <pre data-lang="rust"><code>let deviation = old_srtt.abs_diff(sample);
 self.rttvar_ticks = (3 * self.rttvar_ticks + deviation) / 4;
 self.srtt_ticks = Some((7 * old_srtt + sample) / 8);
@@ -122,7 +122,7 @@ if let Some(outbound) =
     <section class="step">
       <h2><span class="tag">32.6</span>The end-to-end test removes one segment before device transmission</h2>
       <p>The test-only branch returns success for the first data segment without passing it to virtio-net. The second and third segments reach slirp first. Slirp keeps them out of order and waits for the missing sequence range.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/syscall.rs</span><span class="snippet-what">— deterministic loss injection</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/syscall.rs</span><span class="snippet-what">— deterministic loss injection</span></div>
 <pre data-lang="rust"><code>if outbound.flags &amp; net::tcp::FLAG_PSH != 0
     &amp;&amp; DROPPED_FIRST_DATA.compare_exchange(
         false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()

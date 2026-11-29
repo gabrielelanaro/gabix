@@ -22,7 +22,7 @@
 <p class="caption">The picture reconstructs the geometry checked on boot 32. Of 4,096 pixels, 1,152 turned gold. To find out why one neighbor stayed blue, zoom into the left edge below.</p><span class="src"><a href="../../tests/test_v3d_renders_triangle.py#L74">How the Mac checked every pixel</a></span>
 </div></div>
 </figure>
-<p>The driver supplies screen coordinates for the top corner (32, 8), lower left (8, 56), and lower right (56, 56). Screen y increases downward. The left edge therefore moves half a pixel to the left for every row you move down. <a href="../../targets/armv7/probes/v3d_lists.S#L52">Three vertex records</a></p>
+<p>The driver supplies screen coordinates for the top corner (32, 8), lower left (8, 56), and lower right (56, 56). Screen y increases downward. The left edge therefore moves half a pixel to the left for every row you move down. <a href="../../crates/armv7/probes/v3d_lists.S#L52">Three vertex records</a></p>
 <figure class="stepper" data-stepper>
 <figcaption>Which pixel center is inside the edge?</figcaption>
 <div class="stepper-controls"><button type="button" data-step-previous disabled>Back</button><span class="stepper-meter">Step <span data-step-index>1</span> of 3</span><button type="button" data-step-next>Next</button></div>
@@ -40,8 +40,8 @@
 </div></div>
 </figure>
 <h2>What the hardware calculates</h2>
-<p>V3D’s rasterizer takes a triangle and computes coverage at sample positions. Coverage lets the GPU apply the fragment color only where the triangle overlaps those samples. The three vertices in this draw are already in screen space. For this single-sample target, the Mac checks coverage at each pixel center. <a href="../../targets/armv7/probes/v3d_lists.S#L20">Screen-space draw</a> · <a href="../../tests/test_v3d_renders_triangle.py#L77">Pixel-center test</a></p>
-<section class="hardware"><h2>Read the top vertex</h2><figure class="tour-snippet"><figcaption><a href="../../targets/armv7/probes/v3d_lists.S#L51">targets/armv7/probes/v3d_lists.S · line 51</a> · Instructions used in this draw</figcaption><pre><code>vertices:
+<p>V3D’s rasterizer takes a triangle and computes coverage at sample positions. Coverage lets the GPU apply the fragment color only where the triangle overlaps those samples. The three vertices in this draw are already in screen space. For this single-sample target, the Mac checks coverage at each pixel center. <a href="../../crates/armv7/probes/v3d_lists.S#L20">Screen-space draw</a> · <a href="../../tests/test_v3d_renders_triangle.py#L77">Pixel-center test</a></p>
+<section class="hardware"><h2>Read the top vertex</h2><figure class="tour-snippet"><figcaption><a href="../../crates/armv7/probes/v3d_lists.S#L51">crates/armv7/probes/v3d_lists.S · line 51</a> · Instructions used in this draw</figcaption><pre><code>vertices:
     .short 32*16, 8*16
     .word 0x3f800000, 0x3f800000, 0x3e200000, 0x3f4e0000, 0x3f800000    <span class="c">// Z, reciprocal W, and three varying values</span></code></pre></figure><p>The first four bytes are <code>00 02 80 00</code>. Split them into two little-endian halfwords. They encode 512 and 128. Four fractional bits put the corner at (32, 8).</p><p class="readings"><a href="../reference/pi2-v3d-registers.html#vertices">Pi 2B hardware reference</a></p></section>
 <section class="practice"><h3 style="margin:0 0 .35rem">Try explaining it</h3><p>If you change gold to red and leave the three vertices alone, which centers on row 32 change from outside to inside?</p><details><summary>Check your explanation</summary><p>The covered centers stay the same. Pixel (20, 32) changes color and (19, 32) keeps its background. Moving a vertex would change the edge test.</p></details></section>

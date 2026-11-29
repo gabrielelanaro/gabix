@@ -66,7 +66,7 @@ ring 3 receives success</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">1</span><span class="tour-step-title">Ring 3 owns the intent</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <code>tests/fixtures/icmp_ping.rs</code>, <code>src/syscall.rs</code></div>
+      <div class="tour-files"><strong>Files:</strong> <code>tests/fixtures/icmp_ping.rs</code>, <code>crates/x86_64/src/syscall.rs</code></div>
       <p>The user program contains no network-driver code. It asks for a ping series through syscall <code>902</code>. The kernel owns the virtio queues, DMA buffers, and receive polling.</p>
       <div class="snippet-meta"><span class="snippet-file">tests/fixtures/icmp_ping.rs</span><span class="snippet-what">the user-visible action</span></div>
 <pre data-lang="rust">const SYS_NET_ICMP_PING: u64 = 902;
@@ -83,9 +83,9 @@ pub extern "C" fn _start() -&gt; ! {
 
     <section class="tour-step">
       <h2><span class="tour-step-num">2</span><span class="tour-step-title">ICMP owns eight header bytes</span></h2>
-      <div class="tour-files"><strong>File:</strong> <code>src/net/icmp.rs</code></div>
+      <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/icmp.rs</code></div>
       <p>This module writes and reads the ICMP format. It receives a byte slice whose end is already known from IPv4. The checksum covers the complete slice.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/net/icmp.rs</span><span class="snippet-what">write the request, then checksum the whole ICMP message</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/icmp.rs</span><span class="snippet-what">write the request, then checksum the whole ICMP message</span></div>
 <pre data-lang="rust">fn write_echo(/* ... */) -&gt; Option&lt;usize&gt; {
     let message_len = ECHO_HEADER_LEN.checked_add(payload.len())?;
     out[0] = message_type;       // 8 for request, 0 for reply
@@ -103,9 +103,9 @@ pub extern "C" fn _start() -&gt; ! {
 
     <section class="tour-step">
       <h2><span class="tour-step-num">3</span><span class="tour-step-title">The syscall gives ICMP bytes to the existing IPv4 path</span></h2>
-      <div class="tour-files"><strong>File:</strong> <code>src/syscall.rs</code></div>
+      <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/syscall.rs</code></div>
       <p>The syscall selects IPv4 protocol <code>1</code>, the QEMU gateway, and the exact ICMP byte slice. Lesson 23 then builds IPv4, resolves ARP, creates Ethernet, and submits to virtio.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/syscall.rs</span><span class="snippet-what">request values and handoff to IPv4</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/syscall.rs</span><span class="snippet-what">request values and handoff to IPv4</span></div>
 <pre data-lang="rust">const IDENTIFIER: u16 = 0x2400;
 const FIRST_SEQUENCE: u16 = 7;
 const REQUEST_COUNT: u16 = 4;
@@ -147,9 +147,9 @@ payload[..payload_len].copy_from_slice(ip_payload);</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">5</span><span class="tour-step-title">A reply earns success through matching</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <code>src/net/icmp.rs</code>, <code>src/syscall.rs</code></div>
+      <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/net/icmp.rs</code>, <code>crates/x86_64/src/syscall.rs</code></div>
       <p>Parsing rejects a short message or a bad checksum. The matching rule then checks reply type, code, identifier, sequence, and payload. The syscall separately requires IPv4 protocol <code>1</code> and source address <code>10.0.2.2</code>. It completes each sequence before sending the next.</p>
-      <div class="snippet-meta"><span class="snippet-file">src/net/icmp.rs</span><span class="snippet-what">parse and match the pending request</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/icmp.rs</span><span class="snippet-what">parse and match the pending request</span></div>
 <pre data-lang="rust">pub fn parse(bytes: &amp;[u8]) -&gt; Option&lt;EchoMessage&gt; {
     if bytes.len() &lt; ECHO_HEADER_LEN { return None; }
     if checksum::internet_checksum(bytes) != 0 { return None; }
@@ -171,7 +171,7 @@ pub fn is_reply_to(&amp;self, id: u16, seq: u16, payload: &amp;[u8]) -&gt; bool 
 
     <section class="tour-step">
       <h2><span class="tour-step-num">6</span><span class="tour-step-title">The receive path can answer an echo request too</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <code>src/virtio.rs</code>, <code>src/net/icmp.rs</code></div>
+      <div class="tour-files"><strong>Files:</strong> <code>src/virtio.rs</code>, <code>crates/x86_64/src/net/icmp.rs</code></div>
       <p>When an ICMP type-8 request arrives for mini-os, the IPv4 handler rebuilds a type-0 reply with the same conversation fields and sends it to the original IPv4 source.</p>
       <div class="snippet-meta"><span class="snippet-file">src/virtio.rs</span><span class="snippet-what">inbound echo-request branch</span></div>
 <pre data-lang="rust">if request.message_type == net::icmp::ECHO_REQUEST

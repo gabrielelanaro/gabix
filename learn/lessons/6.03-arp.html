@@ -510,7 +510,7 @@
     Slirp's guest address is fixed at <code>10.0.2.15</code> — it's
     baked into slirp's design. Hard-coding it as a kernel constant is
     therefore an accurate statement of how slirp works. The constant
-    lives in <code>src/net/mod.rs</code> as
+    lives in <code>crates/x86_64/src/net/mod.rs</code> as
     <code>pub const OUR_IP: [u8; 4] = [10, 0, 2, 15];</code>. The
     gateway IP is the same shape:
     <code>pub const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];</code>.
@@ -525,7 +525,7 @@
   <h2>The build — four steps</h2>
 
   <p>
-    The packet and cache pieces live in <code>src/net/arp.rs</code>.
+    The packet and cache pieces live in <code>crates/x86_64/src/net/arp.rs</code>.
     The wire-facing resolver lives on <code>NetDevice</code> as
     <code>resolve_arp(ip)</code>, because it needs to transmit a
     request and poll the RX queue. Lesson 23's IPv4 path will call

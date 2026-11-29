@@ -45,7 +45,7 @@
     <h1 class="lesson-title">Code Tour - First Frames on the Wire</h1>
     <p class="lesson-subtitle">Build one ARP request, send it through TX queue 1, read slirp's ARP reply from RX queue 0, and put the filled RX buffer back into service.</p>
     <div class="lesson-meta">
-      <span><strong>Files</strong> <code>src/net/ethernet.rs</code>, <code>src/virtio.rs</code>, <code>src/main.rs</code></span>
+      <span><strong>Files</strong> <code>crates/x86_64/src/net/ethernet.rs</code>, <code>src/virtio.rs</code>, <code>crates/x86_64/src/main.rs</code></span>
       <span><strong>Test</strong> <code>tests/test_virtio_net_frames.sh</code></span>
     </div>
   </header>
@@ -69,13 +69,13 @@ the RX descriptor goes back into the avail ring</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">21.1</span><span class="tour-step-title">Add the Ethernet header helper</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/net/ethernet.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/ethernet.rs</code></div>
     <p>
       Ethernet starts with 14 bytes: destination MAC, source MAC, and
       EtherType. The helper keeps byte order in one place. EtherType uses
       big-endian bytes on the wire, so ARP appears as <code>08 06</code>.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/net/ethernet.rs</span><span class="snippet-what">parse and build</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ethernet.rs</span><span class="snippet-what">parse and build</span></div>
 <pre><span class="k">let</span> ethertype = <span class="t">u16</span>::from_be_bytes([buf[12], buf[13]]);
 
 out[0..6].copy_from_slice(&amp;self.dst);
@@ -110,7 +110,7 @@ out[12..14].copy_from_slice(&amp;self.ethertype.to_be_bytes());</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">21.3</span><span class="tour-step-title">Send the ARP request</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>src/virtio.rs</code>, <code>src/main.rs</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>src/virtio.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
     <p>
       The request asks the virtual gateway, <code>10.0.2.2</code>, for its
       MAC address. The destination MAC is broadcast because the kernel

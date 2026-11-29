@@ -120,7 +120,7 @@
     The <a href="../lessons/5.03-inodes-and-paths.html">lesson</a> explains the
     <em>design</em> — why byte-format directories, why length-prefix, why inode numbers.
     This page is the <em>code</em> — what each step actually added to <code>src/fs.rs</code>
-    and <code>src/main.rs</code>, with the serial output that proved it worked. Every
+    and <code>crates/x86_64/src/main.rs</code>, with the serial output that proved it worked. Every
     snippet is labeled with the file it came from.
   </p>
 
@@ -299,7 +299,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">3.2</span><span class="tour-step-title">Dirent byte format: encode and decode helpers</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>src/main.rs</code> (test)</div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>crates/x86_64/src/main.rs</code> (test)</div>
 
     <p>
       Step 3.1 made inodes addressable by number; step 3.2 makes the
@@ -393,7 +393,7 @@
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/main.rs</span>
+      <span class="snippet-file">crates/x86_64/src/main.rs</span>
       <span class="snippet-what">— Dirent encode/decode boot test (inside kernel_main)</span>
     </div>
 <pre><span class="k">println!</span>(<span class="s">"[test] dirent encode/decode"</span>);
@@ -452,7 +452,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">3.3</span><span class="tour-step-title">Root directory inode with one entry</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>src/main.rs</code> (test)</div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>crates/x86_64/src/main.rs</code> (test)</div>
 
     <p>
       Steps 3.1 and 3.2 gave us the type system and the dirent byte format.
@@ -569,7 +569,7 @@
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/main.rs</span>
+      <span class="snippet-file">crates/x86_64/src/main.rs</span>
       <span class="snippet-what">— Filesystem setup boot test (inside kernel_main)</span>
     </div>
 <pre><span class="k">println!</span>(<span class="s">"[test] filesystem setup (3.3)"</span>);
@@ -632,7 +632,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">3.4</span><span class="tour-step-title">Path resolution in <code>sys_open</code></span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>src/syscall.rs</code>, <code>src/main.rs</code> (test)</div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>crates/x86_64/src/syscall.rs</code>, <code>crates/x86_64/src/main.rs</code> (test)</div>
 
     <p>
       The Lesson 2 <code>sys_open</code> ignored its path argument and returned
@@ -692,7 +692,7 @@
     <h3>Reading the path from user memory</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/syscall/user.rs:24</span>
+      <span class="snippet-file">crates/x86_64/src/syscall/user.rs:24</span>
       <span class="snippet-what">— read_user_path helper</span>
     </div>
 <pre><code>pub(super) fn read_user_path(ptr: u64) -&gt; Option&lt;alloc::string::String&gt; {
@@ -717,7 +717,7 @@
       entire 256-byte window is readable. The range check does not establish page
       presence or user permissions, so constructing and reading this slice remains
       an unchecked requirement that can fault in the kernel. Source:
-      <code>src/syscall/user.rs:20–41</code>.</p>
+      <code>crates/x86_64/src/syscall/user.rs:20–41</code>.</p>
 
     <p>
       The <em>in-range-but-unmapped</em> case (e.g., user passes
@@ -730,7 +730,7 @@
     <h3>The new sys_open</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/syscall.rs</span>
+      <span class="snippet-file">crates/x86_64/src/syscall.rs</span>
       <span class="snippet-what">— sys_open (replaces Lesson 2 stub)</span>
     </div>
 <pre><span class="k">fn</span> <span class="f">sys_open</span>(name_ptr: <span class="t">u64</span>) -&gt; <span class="t">u64</span> {
@@ -770,7 +770,7 @@
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/main.rs</span>
+      <span class="snippet-file">crates/x86_64/src/main.rs</span>
       <span class="snippet-what">— resolve_path boot test</span>
     </div>
 <pre><span class="k">let</span> root = <span class="f">resolve_path</span>(<span class="s">"/"</span>);                       <span class="c">// root itself</span>
@@ -928,7 +928,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">3.6</span><span class="tour-step-title">Second file <code>secret.txt</code> proves resolution distinguishes files</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>src/main.rs</code> (test), <code>src/user.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>crates/x86_64/src/main.rs</code> (test), <code>src/user.rs</code></div>
 
     <p>
       The load-bearing test for Lesson 3. Without a second file, the
@@ -973,7 +973,7 @@
     <h3>The kernel-internal proof</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/main.rs</span>
+      <span class="snippet-file">crates/x86_64/src/main.rs</span>
       <span class="snippet-what">— Multiple-files boot test</span>
     </div>
 <pre><span class="k">let</span> hello = <span class="f">resolve_path</span>(<span class="s">"/hello.txt"</span>).expect(<span class="s">"hello.txt should resolve"</span>);

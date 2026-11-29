@@ -26,7 +26,18 @@ Install Rust with `rustup`, then enter the repository. The
 rustup target add x86_64-unknown-none --toolchain nightly-2026-04-30
 ```
 
-Build the Raspberry Pi 2B image:
+Build a kernel from the repository root:
+
+```sh
+cargo build-x86       # x86-64
+cargo build-arm-virt  # QEMU ARM virt
+cargo build-pi2       # Raspberry Pi 2B direct boot
+```
+
+Add `--release` for an optimized build. These commands produce kernel ELF
+files under `target/x86/`, `target/arm-virt/`, and `target/pi2b/`.
+
+To assemble a bootable Raspberry Pi 2B SD image, run:
 
 ```sh
 sh scripts/make-pi2-sd-image.sh

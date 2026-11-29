@@ -47,7 +47,7 @@ extern "C" fn virtio_net_rx_inner() {
     crate::apic::end_of_interrupt();
 }</pre></section>
 
-    <section class="step"><h2><span class="tag">29.2</span>The deferred task blocks between drains</h2><p class="files"><a href="../../src/main.rs">src/main.rs</a> · <a href="../../src/virtio.rs">src/virtio.rs</a> · <a href="../../src/task.rs">src/task.rs</a></p><p><code>main</code> installs the device, spawns <code>net-rx</code>, and publishes its PID. The task disables interrupts around “drain until empty, then Blocked,” closing the empty-ring/lost-wakeup race. <code>try_lock</code> returns immediately if NET_DEVICE is held, so the task does not wait with interrupts disabled.</p><pre data-lang="rust">loop {
+    <section class="step"><h2><span class="tag">29.2</span>The deferred task blocks between drains</h2><p class="files"><a href="../../crates/x86_64/src/main.rs">crates/x86_64/src/main.rs</a> · <a href="../../src/virtio.rs">src/virtio.rs</a> · <a href="../../crates/x86_64/src/task.rs">crates/x86_64/src/task.rs</a></p><p><code>main</code> installs the device, spawns <code>net-rx</code>, and publishes its PID. The task disables interrupts around “drain until empty, then Blocked,” closing the empty-ring/lost-wakeup race. <code>try_lock</code> returns immediately if NET_DEVICE is held, so the task does not wait with interrupts disabled.</p><pre data-lang="rust">loop {
     without_interrupts(|| {
         if try_with_net_device(|device| while device.poll_rx().is_some() {}).is_some() {
             crate::task::block_current();
@@ -60,13 +60,13 @@ extern "C" fn virtio_net_rx_inner() {
     crate::task::wake(pid);
 }</pre></section>
 
-    <section class="step"><h2><span class="tag">29.4</span>Delivery crosses from driver state to socket state</h2><p class="files"><a href="../../src/virtio.rs">src/virtio.rs</a> · <a href="../../src/net/socket.rs">src/net/socket.rs</a></p><p><code>poll_rx</code> recycles the descriptor after copying bounded packet data. The dispatcher validates Ethernet, IPv4, and UDP, then calls <code>socket::deliver</code>. <code>socket::deliver</code> pushes the payload onto the socket receive queue, reads the receiver PID, releases the socket lock, and calls <code>task::wake(pid)</code>.</p><pre data-lang="rust">crate::net::socket::deliver(
+    <section class="step"><h2><span class="tag">29.4</span>Delivery crosses from driver state to socket state</h2><p class="files"><a href="../../src/virtio.rs">src/virtio.rs</a> · <a href="../../crates/x86_64/src/net/socket.rs">crates/x86_64/src/net/socket.rs</a></p><p><code>poll_rx</code> recycles the descriptor after copying bounded packet data. The dispatcher validates Ethernet, IPv4, and UDP, then calls <code>socket::deliver</code>. <code>socket::deliver</code> pushes the payload onto the socket receive queue, reads the receiver PID, releases the socket lock, and calls <code>task::wake(pid)</code>.</p><pre data-lang="rust">crate::net::socket::deliver(
     udp_packet.header.dst_port,
     Endpoint { ip: udp_packet.ip_header.src_ip, port: udp_packet.header.src_port },
     udp_packet.payload(),
 );</pre></section>
 
-    <section class="step"><h2><span class="tag">29.5</span>Blocking receive registers the waiter and blocks the task under one lock</h2><p class="files"><a href="../../src/syscall.rs">src/syscall.rs</a> · <a href="../../src/task.rs">src/task.rs</a></p><p><code>block_current_if</code> passes the current PID to the closure, which calls <code>socket::register_waiter_if_empty</code>. If the closure returns true, <code>block_current_if</code> marks the scheduler entry Blocked under the same lock. Interrupts stay disabled through the <code>yield_now</code> call, so a timer cannot preempt the syscall between the waiter registration and the context switch.</p><pre data-lang="rust">interrupts::disable();
+    <section class="step"><h2><span class="tag">29.5</span>Blocking receive registers the waiter and blocks the task under one lock</h2><p class="files"><a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a> · <a href="../../crates/x86_64/src/task.rs">crates/x86_64/src/task.rs</a></p><p><code>block_current_if</code> passes the current PID to the closure, which calls <code>socket::register_waiter_if_empty</code>. If the closure returns true, <code>block_current_if</code> marks the scheduler entry Blocked under the same lock. Interrupts stay disabled through the <code>yield_now</code> call, so a timer cannot preempt the syscall between the waiter registration and the context switch.</p><pre data-lang="rust">interrupts::disable();
 let should_block = task::block_current_if(|pid| socket.register_waiter_if_empty(pid));
 if should_block { task::yield_now(); } else { interrupts::enable(); }</pre></section>
 

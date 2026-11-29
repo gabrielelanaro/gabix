@@ -107,8 +107,8 @@
     walks through the virtio handshake design &mdash; capability list,
     common config region, status byte bits, the four-phase sequence.
     This page is the <em>code</em> &mdash; what each step added to
-    <code>src/virtio.rs</code>, <code>src/memory.rs</code>,
-    <code>src/pci.rs</code>, and <code>src/main.rs</code>, with the
+    <code>src/virtio.rs</code>, <code>crates/x86_64/src/memory.rs</code>,
+    <code>src/pci.rs</code>, and <code>crates/x86_64/src/main.rs</code>, with the
     serial output that proved it.
   </p>
 
@@ -119,7 +119,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">6.1</span><span class="tour-step-title">Parse the PCI capability list</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/virtio.rs</code> (new), <code>src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/virtio.rs</code> (new), <code>crates/x86_64/src/main.rs</code></div>
 
     <p>
       New <code>src/virtio.rs</code> module. The PCI capability list is
@@ -202,7 +202,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">6.2</span><span class="tour-step-title">Map MMIO + reset/ACK/DRIVER</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/memory.rs</code>, <code>src/pci.rs</code>, <code>src/virtio.rs</code>, <code>src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>crates/x86_64/src/memory.rs</code>, <code>src/pci.rs</code>, <code>src/virtio.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
 
     <p>
       Three new pieces: a way to map MMIO regions into kernel memory,
@@ -213,7 +213,7 @@
     <h3>MMIO mapping helper</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">src/memory.rs</span>
+      <span class="snippet-file">crates/x86_64/src/memory.rs</span>
       <span class="snippet-what">— map_mmio: ensure an MMIO region is reachable</span>
     </div>
 <pre><span class="k">pub fn</span> <span class="f">map_mmio</span>(phys_start: <span class="t">u64</span>, size: <span class="t">u64</span>) -&gt; <span class="t">u64</span> {
@@ -354,7 +354,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">6.3</span><span class="tour-step-title">Feature negotiation — FEATURES_OK</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/virtio.rs</code>, <code>src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/virtio.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
 
     <p>
       The most interesting phase. Device advertises what it can do;
@@ -430,7 +430,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">6.4</span><span class="tour-step-title">DRIVER_OK — device is live</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/virtio.rs</code>, <code>src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/virtio.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
 
     <p>
       The final "go" bit. After DRIVER_OK, the device is in operational

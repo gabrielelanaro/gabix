@@ -7,7 +7,7 @@
 
 <h2>1. Kernel configuration state</h2>
 <p><code>NetworkConfig</code> stores the address, subnet mask, gateway, DNS server, and lease duration. <code>source_ip()</code> returns <code>0.0.0.0</code> while this state is empty.</p>
-<div class="snippet-meta"><span class="snippet-file">src/net/mod.rs</span><span class="snippet-what"> — runtime configuration</span></div><pre><code>static CONFIG: IrqMutex&lt;Option&lt;NetworkConfig&gt;&gt; = IrqMutex::new(None);
+<div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/mod.rs</span><span class="snippet-what"> — runtime configuration</span></div><pre><code>static CONFIG: IrqMutex&lt;Option&lt;NetworkConfig&gt;&gt; = IrqMutex::new(None);
 
 pub fn source_ip() -&gt; [u8; 4] {
     config().map(|value| value.address).unwrap_or([0; 4])
@@ -35,7 +35,7 @@ net_configure(ack);</code></pre>
 
 <h2>4. Syscall boundary</h2>
 <p>Syscall 904 operation 0 returns the MAC address. Operation 1 validates the required address and mask fields, copies the lease into kernel state, and prints the installed values.</p>
-<div class="snippet-meta"><span class="snippet-file">src/syscall.rs</span><span class="snippet-what"> — configuration installation</span></div><pre><code>net::configure(net::NetworkConfig {
+<div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/syscall.rs</span><span class="snippet-what"> — configuration installation</span></div><pre><code>net::configure(net::NetworkConfig {
     address: config.address,
     subnet_mask: config.subnet_mask,
     gateway: config.gateway,

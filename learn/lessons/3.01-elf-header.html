@@ -1332,12 +1332,12 @@ rm -f <span class="s">"$HELLO_ELF_SRC"</span> <span class="s">"$HELLO_ELF"</span
     <div class="step-title"><span class="step-num">15.2</span>ElfHeader struct + parse + validate</div>
     <div class="step-detail">
       <p>
-        Create <code>src/elf.rs</code>. Define an <code>ElfHeader</code>
+        Create <code>crates/x86_64/src/elf.rs</code>. Define an <code>ElfHeader</code>
         struct holding the load-bearing fields. Parse from
         <code>&amp;[u8]</code> with <code>from_le_bytes</code> at fixed
         offsets.
       </p>
-<pre><span class="c">// src/elf.rs — Lesson 15</span>
+<pre><span class="c">// crates/x86_64/src/elf.rs — Lesson 15</span>
 <span class="k">use</span> alloc::string::String;
 
 <span class="k">pub const</span> ELF_MAGIC: [<span class="t">u8</span>; <span class="n">4</span>] = [<span class="n">0x7F</span>, <span class="n">0x45</span>, <span class="n">0x4C</span>, <span class="n">0x46</span>]; <span class="c">// 0x7F 'E' 'L' 'F'</span>
@@ -1401,7 +1401,7 @@ rm -f <span class="s">"$HELLO_ELF_SRC"</span> <span class="s">"$HELLO_ELF"</span
 }</pre>
       <p>
         Don't forget to declare <code>mod elf;</code> in
-        <code>src/main.rs</code> and <code>extern crate alloc;</code>
+        <code>crates/x86_64/src/main.rs</code> and <code>extern crate alloc;</code>
         at the top of <code>elf.rs</code> if you use
         <code>String</code> / <code>Vec</code>.
       </p>
@@ -1412,7 +1412,7 @@ rm -f <span class="s">"$HELLO_ELF_SRC"</span> <span class="s">"$HELLO_ELF"</span
     <div class="step-title"><span class="step-num">15.3</span>ProgramHeader struct + parse</div>
     <div class="step-detail">
       <p>
-        Same file <code>src/elf.rs</code>. Add the program-header
+        Same file <code>crates/x86_64/src/elf.rs</code>. Add the program-header
         struct and constants for the <code>p_type</code> values we
         recognize.
       </p>
@@ -1480,7 +1480,7 @@ rm -f <span class="s">"$HELLO_ELF_SRC"</span> <span class="s">"$HELLO_ELF"</span
     <div class="step-title"><span class="step-num">15.4</span>Read ELF via VFS, parse, validate, print</div>
     <div class="step-detail">
       <p>
-        In <code>src/main.rs</code>, after the Lesson 14 mount block,
+        In <code>crates/x86_64/src/main.rs</code>, after the Lesson 14 mount block,
         add a Lesson 15 verification block. The bytes come from VFS —
         the ELF parser doesn't know or care that they came from ext2
         over virtio-blk.

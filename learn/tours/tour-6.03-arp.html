@@ -45,7 +45,7 @@
     <h1 class="lesson-title">Code Tour - ARP Resolution</h1>
     <p class="lesson-subtitle">Turn the 28-byte ARP payload into fields, learn slirp's gateway MAC, cache it, and build the reply path for requests aimed at mini-os.</p>
     <div class="lesson-meta">
-      <span><strong>Files</strong> <code>src/net/arp.rs</code>, <code>src/net/mod.rs</code>, <code>src/virtio.rs</code></span>
+      <span><strong>Files</strong> <code>crates/x86_64/src/net/arp.rs</code>, <code>crates/x86_64/src/net/mod.rs</code>, <code>src/virtio.rs</code></span>
       <span><strong>Test</strong> <code>tests/test_arp.sh</code></span>
     </div>
   </header>
@@ -59,7 +59,7 @@
 
   <div class="plain-map">
 <pre>ArpPacket parses 28 bytes
-OUR_IP and GATEWAY_IP live in src/net/mod.rs
+OUR_IP and GATEWAY_IP live in crates/x86_64/src/net/mod.rs
 resolve_arp checks cache first
 cache miss broadcasts an ARP request
 slirp replies as 10.0.2.2
@@ -69,26 +69,26 @@ second resolve returns from cache</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">22.1</span><span class="tour-step-title">Name the local addresses</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/net/mod.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/mod.rs</code></div>
     <p>
       QEMU user-mode networking gives the guest a fixed IP and gateway.
       Those addresses are protocol state, so they sit in the network module
       beside Ethernet and ARP.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/net/mod.rs</span><span class="snippet-what">slirp constants</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/mod.rs</span><span class="snippet-what">slirp constants</span></div>
 <pre><span class="k">pub const</span> <span class="t">OUR_IP</span>: [<span class="t">u8</span>; 4] = [10, 0, 2, 15];
 <span class="k">pub const</span> <span class="t">GATEWAY_IP</span>: [<span class="t">u8</span>; 4] = [10, 0, 2, 2];</pre>
   </div>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">22.2</span><span class="tour-step-title">Parse the ARP packet</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/net/arp.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/arp.rs</code></div>
     <p>
       <code>ArpPacket</code> is the 28-byte RFC 826 shape as Rust fields.
       Multi-byte fields use big-endian conversion, matching Ethernet and
       IP header convention.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/net/arp.rs</span><span class="snippet-what">packet shape</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/arp.rs</span><span class="snippet-what">packet shape</span></div>
 <pre><span class="k">pub struct</span> <span class="t">ArpPacket</span> {
     htype: <span class="t">u16</span>, ptype: <span class="t">u16</span>,
     hlen: <span class="t">u8</span>, plen: <span class="t">u8</span>, oper: <span class="t">u16</span>,
@@ -103,26 +103,26 @@ second resolve returns from cache</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">22.3</span><span class="tour-step-title">Build requests and replies</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/net/arp.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/arp.rs</code></div>
     <p>
       The request asks for a target IP with an unknown target MAC. The reply
       rotates the request sender into the target fields and fills mini-os's
       own MAC/IP as the sender.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/net/arp.rs</span><span class="snippet-what">builders</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/arp.rs</span><span class="snippet-what">builders</span></div>
 <pre><span class="t">ArpPacket</span>::request(our_mac, <span class="t">OUR_IP</span>, <span class="t">GATEWAY_IP</span>)
 <span class="t">ArpPacket</span>::reply_to(&amp;request, our_mac, <span class="t">OUR_IP</span>)</pre>
   </div>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">22.4</span><span class="tour-step-title">Merge into the cache</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>src/net/arp.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/arp.rs</code></div>
     <p>
       The cache is a small <code>BTreeMap</code> protected by a spin mutex.
       Every valid ARP packet teaches the sender mapping:
       <code>spa -&gt; sha</code>.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">src/net/arp.rs</span><span class="snippet-what">cache update</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/arp.rs</span><span class="snippet-what">cache update</span></div>
 <pre><span class="t">ARP_CACHE</span>.lock().insert(packet.spa, packet.sha);</pre>
     <p>
       The first slirp reply stores

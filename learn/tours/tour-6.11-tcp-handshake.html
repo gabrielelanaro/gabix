@@ -95,7 +95,7 @@ let first_response_byte = tcp_recv();</pre>
 [tcp-client] received and ACKed first response byte</pre>
 
 <h3>Context: the complete active-open function</h3>
-<p>The earlier summary names the important assignments. This is the complete <code>active_open</code> function from <code>src/net/tcp.rs</code>. It constructs the TCB before sending anything, builds the SYN from that same state, records the TCB in the global slot, and returns the segment to the syscall layer.</p>
+<p>The earlier summary names the important assignments. This is the complete <code>active_open</code> function from <code>crates/x86_64/src/net/tcp.rs</code>. It constructs the TCB before sending anything, builds the SYN from that same state, records the TCB in the global slot, and returns the segment to the syscall layer.</p>
 <pre data-lang="rust"><code>pub fn active_open(endpoints: Endpoints, isn: u32) -&gt; Option&lt;Outbound&gt; {
     let tcb = TcpControlBlock {
         endpoints,
@@ -178,7 +178,7 @@ let first_response_byte = tcp_recv();</pre>
 
 <h2 id="quiz">Quiz</h2>
 <div id="questions"></div>
-<p class="foot">Generated from the implementation in <code>src/net/tcp.rs</code>, the ring-3 fixture, and the Lesson 31 networking path. Output date: 2026-07-19.</p>
+<p class="foot">Generated from the implementation in <code>crates/x86_64/src/net/tcp.rs</code>, the ring-3 fixture, and the Lesson 31 networking path. Output date: 2026-07-19.</p>
 <script>
 const qs=[
  {q:'Why is the server’s acknowledgment of the client SYN x + 1?',a:['A SYN carries one payload byte','A SYN consumes one sequence number','The server adds the MSS option length','ACK numbers count packets'],c:1,e:'SYN consumes one sequence number, even without payload.'},
