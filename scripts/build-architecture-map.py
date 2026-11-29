@@ -10,10 +10,6 @@ OUTPUT = ROOT / "target/architecture-map.html"
 # One count per reviewed design issue. All anchors must still match in order.
 # Re-review the evidence when either implementation changes.
 CHECKS = [
-    ("Filesystem", "x86 truncates reads at sparse holes", "The x86 direct-block reader stops at a hole. The shared ARM reader zero-fills it and continues. Put direct-block reading in kernel-core.", "crates/x86_64/src/fs/ext2.rs",
-     ["pub fn read_file_data(dev:", "if block_n == 0 {", "break;"]),
-    ("Filesystem", "Mounted inode lookup always uses group zero", "The x86 mount passes its cached group-zero descriptor for every inode. The shared reader calculates the group from the inode number.", "crates/x86_64/src/fs/ext2.rs",
-     ["self.with_dev(|dev| read_inode(dev, &self.sb, &self.bgd0, inode_num))"]),
     ("TCP", "Accepted sends bypass flow control and retry tracking", "The x86 server advances its send sequence for each outgoing chunk. The Pi sender retains pending data and limits writes to the advertised window.", "crates/x86_64/src/net/tcp.rs",
      ["pub fn send(&self, payload:", "for chunk in payload.chunks(SEND_MSS)", "connection.send_next = connection.send_next.wrapping_add(chunk.len() as u32)"]),
     ("Descriptors", "Fixed descriptor numbers for Pi sockets", "The Pi listener and stream have global descriptor numbers. x86 resolves socket handles through the calling process’s table.", "crates/armv7/src/user_upload/tcp.rs",

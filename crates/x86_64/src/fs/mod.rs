@@ -8,8 +8,6 @@
 //! contents in RAM; writes through file syscalls update that cache only.
 //! Arc shares ownership, while IrqMutex serializes access to mutable data.
 
-pub mod ext2;
-
 use crate::irq_mutex::IrqMutex;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -17,20 +15,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
-
-// ============================================================
-// InodeKind — what kind of bytes an inode holds
-// ============================================================
-
-/// The two inode kinds represented by this VFS. The ext2 adapter converts
-/// supported on-disk mode values to these variants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InodeKind {
-    /// A regular file. Bytes are the file's contents.
-    File,
-    /// A directory. Bytes are a sequence of directory entries (dirents).
-    Dir,
-}
+use gabix_kernel::fs::filesystem::{Filesystem, InodeKind};
 
 // ============================================================
 // Inode — the file itself
@@ -207,7 +192,7 @@ pub fn resolve_path(path: &str) -> Option<Arc<Inode>> {
     // before any disk operation that may sleep waiting for an interrupt.
     let fs = MOUNTED_FS.lock().as_ref()?.clone();
 
-    let mut current_ino = ROOT_INO;
+    let mut current_ino = fs.root_inode();
 
     for component in path.split('/').filter(|c| !c.is_empty()) {
         // Current must be a directory.
@@ -384,47 +369,6 @@ impl FdTable {
         }
         false
     }
-}
-
-// ============================================================
-// The filesystem itself — root directory and its initial contents
-// ============================================================
-
-/// Reserved inode number for the root directory. ext2 uses inode 2.
-/// (Lesson 1-3 used inode 1 for the old in-memory ROOT_INODE; that
-/// was replaced by ext2 mount in Lesson 14.)
-pub const ROOT_INO: u64 = 2;
-
-// ============================================================
-// Filesystem trait — VFS becomes filesystem-agnostic (Lesson 14)
-// ============================================================
-
-/// A filesystem is anything that can answer these four questions.
-///
-/// VFS calls trait methods; specific filesystems (ext2 now, future
-/// ones later) implement them. This is the same pattern Linux uses
-/// with `struct super_operations` + `struct inode_operations`
-/// + `struct file_operations` (we collapse them into one for
-/// simplicity).
-///
-/// The current VFS assumes ROOT_INO=2 and caches by inode number alone.
-/// Additional filesystem implementations must satisfy that root convention.
-/// This interface supplies reads and lookups; it has no disk-write operation.
-pub trait Filesystem {
-    /// What kind of thing is inode N? Returns `None` if it doesn't exist.
-    fn inode_kind(&self, ino: u64) -> Option<InodeKind>;
-
-    /// Find a child by name in a directory. Returns the child's
-    /// inode number, or `None` if not found.
-    fn lookup(&self, dir_ino: u64, name: &str) -> Option<u64>;
-
-    /// List a directory's entries as (name, inode_number) pairs.
-    /// Used by VFS to cache translated dirents.
-    fn list_dir(&self, dir_ino: u64) -> Option<Vec<(String, u64)>>;
-
-    /// Read a regular file's bytes. Returns `None` on I/O error
-    /// or if `ino` isn't a regular file.
-    fn read_file(&self, ino: u64) -> Option<Vec<u8>>;
 }
 
 /// The currently-mounted filesystem. One at a time (Linux supports

@@ -1,10 +1,14 @@
-//! Small read-only ext2 reader for the boot filesystem.
+//! Read-only ext2 filesystem for the kernel and boot paths.
 //! Directory entries map names to inode numbers. Inodes supply file type, size,
 //! and block pointers; this reader follows only the twelve direct pointers.
 //! Disk layouts: Linux fs/ext2/ext2.h, ext2_super_block/ext2_inode/ext2_dir_entry_2.
 
+use super::filesystem::{Filesystem, InodeKind};
 use crate::device::BlockDevice;
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::ops::ControlFlow;
+use spin::Mutex;
 
 const EXT2_MAGIC: u16 = 0xef53;
 const ROOT_INODE: u32 = 2;
@@ -22,13 +26,18 @@ const BLOCK_POINTER_BYTES: usize = 4;
 const GROUP_DESCRIPTOR_BYTES: usize = 32;
 const GROUP_INODE_TABLE_OFFSET: usize = 8;
 const BASE_INODE_BYTES: usize = 128;
+const FILE_TYPE_INCOMPAT_FEATURE: u32 = 0x0002;
 
 mod superblock_field {
+    pub const INODES_COUNT: usize = 0;
+    pub const BLOCKS_COUNT: usize = 4;
     pub const FIRST_DATA_BLOCK: usize = 20;
     pub const LOG_BLOCK_SIZE: usize = 24;
     pub const INODES_PER_GROUP: usize = 40;
     pub const MAGIC: usize = 56;
+    pub const REVISION: usize = 76;
     pub const INODE_SIZE: usize = 88;
+    pub const INCOMPAT_FEATURES: usize = 96;
 }
 
 mod inode_field {
@@ -44,6 +53,8 @@ mod directory_entry {
 }
 
 struct Superblock {
+    inodes_count: u32,
+    blocks_count: u32,
     first_data_block: u32,
     block_size: u32,
     inodes_per_group: u32,
@@ -66,36 +77,90 @@ impl Inode {
     }
 }
 
-/// Resolve an absolute path and return its bytes from an ext2 block device.
-///
-/// The reader supports direct block pointers, which covers Gabix's small boot
-/// filesystem and user programs up to 12 filesystem blocks. Larger files
-/// currently return only that prefix; indirect blocks are not followed.
-/// This assumes the image format produced by our disk-building scripts and
-/// does not fully validate arbitrary or corrupt ext2 images.
-pub fn read_file(device: &mut dyn BlockDevice, path: &[u8]) -> Option<Vec<u8>> {
-    let superblock = read_superblock(device)?;
-    let mut inode_number = ROOT_INODE;
-
-    for component in path.split(|byte| *byte == b'/') {
-        if component.is_empty() {
-            continue;
-        }
-        let directory = read_inode(device, &superblock, inode_number)?;
-        if !directory.is_directory() {
-            return None;
-        }
-        inode_number = lookup(device, &superblock, &directory, component)?;
-    }
-
-    let inode = read_inode(device, &superblock, inode_number)?;
-    if !inode.is_regular() {
-        return None;
-    }
-    Some(read_inode_data(device, &superblock, &inode))
+/// A mounted read-only ext2 filesystem. The device starts at the volume.
+pub struct Ext2<D> {
+    device: Mutex<D>,
+    superblock: Superblock,
 }
 
-fn read_superblock(device: &mut dyn BlockDevice) -> Option<Superblock> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ext2Error {
+    InvalidSuperblock,
+    UnsupportedLayout,
+}
+
+impl<D: BlockDevice> Ext2<D> {
+    /// Validate the superblock and take ownership of the volume's block device.
+    pub fn mount(mut device: D) -> Result<Self, Ext2Error> {
+        let superblock = read_superblock(&mut device)?;
+        Ok(Self {
+            device: Mutex::new(device),
+            superblock,
+        })
+    }
+}
+
+impl<D: BlockDevice> Filesystem for Ext2<D> {
+    fn root_inode(&self) -> u64 {
+        u64::from(ROOT_INODE)
+    }
+
+    fn inode_kind(&self, ino: u64) -> Option<InodeKind> {
+        let inode = read_inode(
+            &mut *self.device.lock(),
+            &self.superblock,
+            u32::try_from(ino).ok()?,
+        )?;
+        match inode.mode & TYPE_MASK {
+            DIRECTORY_TYPE => Some(InodeKind::Dir),
+            REGULAR_TYPE => Some(InodeKind::File),
+            _ => None,
+        }
+    }
+
+    fn lookup(&self, dir_ino: u64, name: &str) -> Option<u64> {
+        let mut device = self.device.lock();
+        let directory = read_inode(&mut *device, &self.superblock, u32::try_from(dir_ino).ok()?)?;
+        let outcome = scan_directory(&mut *device, &self.superblock, &directory, |ino, entry| {
+            if entry == name.as_bytes() {
+                ControlFlow::Break(u64::from(ino))
+            } else {
+                ControlFlow::Continue(())
+            }
+        })?;
+        outcome.break_value()
+    }
+
+    fn list_dir(&self, dir_ino: u64) -> Option<Vec<(String, u64)>> {
+        let mut device = self.device.lock();
+        let directory = read_inode(&mut *device, &self.superblock, u32::try_from(dir_ino).ok()?)?;
+        let mut entries = Vec::new();
+        let outcome = scan_directory(&mut *device, &self.superblock, &directory, |ino, name| {
+            if name != b"." && name != b".." {
+                let Ok(name) = core::str::from_utf8(name) else {
+                    return ControlFlow::Break(());
+                };
+                entries.push((String::from(name), u64::from(ino)));
+            }
+            ControlFlow::Continue(())
+        })?;
+        match outcome {
+            ControlFlow::Continue(()) => Some(entries),
+            ControlFlow::Break(()) => None,
+        }
+    }
+
+    fn read_file(&self, ino: u64) -> Option<Vec<u8>> {
+        let mut device = self.device.lock();
+        let inode = read_inode(&mut *device, &self.superblock, u32::try_from(ino).ok()?)?;
+        if !inode.is_regular() {
+            return None;
+        }
+        read_inode_data(&mut *device, &self.superblock, &inode)
+    }
+}
+
+fn read_superblock(device: &mut dyn BlockDevice) -> Result<Superblock, Ext2Error> {
     let first = device.read_sector(SUPERBLOCK_FIRST_SECTOR);
     let second = device.read_sector(SUPERBLOCK_FIRST_SECTOR + 1);
     let mut bytes = [0u8; SUPERBLOCK_BYTES];
@@ -103,14 +168,42 @@ fn read_superblock(device: &mut dyn BlockDevice) -> Option<Superblock> {
     bytes[SECTOR_BYTES..].copy_from_slice(&second);
 
     if read_u16(&bytes, superblock_field::MAGIC) != EXT2_MAGIC {
-        return None;
+        return Err(Ext2Error::InvalidSuperblock);
     }
 
-    Some(Superblock {
-        first_data_block: read_u32(&bytes, superblock_field::FIRST_DATA_BLOCK),
-        block_size: MIN_BLOCK_BYTES << read_u32(&bytes, superblock_field::LOG_BLOCK_SIZE),
-        inodes_per_group: read_u32(&bytes, superblock_field::INODES_PER_GROUP),
-        inode_size: read_u16(&bytes, superblock_field::INODE_SIZE),
+    let log_block_size = read_u32(&bytes, superblock_field::LOG_BLOCK_SIZE);
+    let incompatible = read_u32(&bytes, superblock_field::INCOMPAT_FEATURES);
+    if log_block_size > 2 || incompatible & !FILE_TYPE_INCOMPAT_FEATURE != 0 {
+        return Err(Ext2Error::UnsupportedLayout);
+    }
+    let block_size = MIN_BLOCK_BYTES << log_block_size;
+    let first_data_block = read_u32(&bytes, superblock_field::FIRST_DATA_BLOCK);
+    let inodes_count = read_u32(&bytes, superblock_field::INODES_COUNT);
+    let blocks_count = read_u32(&bytes, superblock_field::BLOCKS_COUNT);
+    let inodes_per_group = read_u32(&bytes, superblock_field::INODES_PER_GROUP);
+    let inode_size = if read_u32(&bytes, superblock_field::REVISION) == 0 {
+        BASE_INODE_BYTES as u16
+    } else {
+        read_u16(&bytes, superblock_field::INODE_SIZE)
+    };
+    if first_data_block != u32::from(block_size == MIN_BLOCK_BYTES)
+        || blocks_count <= first_data_block + 1
+        || inodes_count < ROOT_INODE
+        || inodes_per_group == 0
+        || (inode_size as usize) < BASE_INODE_BYTES
+        || !inode_size.is_power_of_two()
+        || u32::from(inode_size) > block_size
+    {
+        return Err(Ext2Error::InvalidSuperblock);
+    }
+
+    Ok(Superblock {
+        inodes_count,
+        blocks_count,
+        first_data_block,
+        block_size,
+        inodes_per_group,
+        inode_size,
     })
 }
 
@@ -119,7 +212,7 @@ fn read_inode(
     superblock: &Superblock,
     inode_number: u32,
 ) -> Option<Inode> {
-    if inode_number == 0 || superblock.inodes_per_group == 0 {
+    if inode_number == 0 || inode_number > superblock.inodes_count {
         return None;
     }
 
@@ -130,11 +223,21 @@ fn read_inode(
     // superblock; each descriptor identifies its group's inode-table block.
     let descriptor_offset = (superblock.first_data_block + 1) as u64 * superblock.block_size as u64
         + group as u64 * GROUP_DESCRIPTOR_BYTES as u64;
+    let volume_bytes = u64::from(superblock.blocks_count) * u64::from(superblock.block_size);
+    if descriptor_offset + GROUP_DESCRIPTOR_BYTES as u64 > volume_bytes {
+        return None;
+    }
     let descriptor = read_bytes(device, descriptor_offset, GROUP_DESCRIPTOR_BYTES);
     let inode_table = read_u32(&descriptor, GROUP_INODE_TABLE_OFFSET);
+    if inode_table == 0 || inode_table >= superblock.blocks_count {
+        return None;
+    }
 
     let inode_offset = inode_table as u64 * superblock.block_size as u64
         + local_index as u64 * superblock.inode_size as u64;
+    if inode_offset + BASE_INODE_BYTES as u64 > volume_bytes {
+        return None;
+    }
     let bytes = read_bytes(device, inode_offset, BASE_INODE_BYTES);
 
     let mut blocks = [0u32; INODE_BLOCK_POINTER_COUNT];
@@ -151,66 +254,92 @@ fn read_inode(
     })
 }
 
-fn lookup(
+fn scan_directory<T>(
     device: &mut dyn BlockDevice,
     superblock: &Superblock,
     directory: &Inode,
-    name: &[u8],
-) -> Option<u32> {
-    for &block_number in directory.blocks.iter().take(DIRECT_BLOCK_COUNT) {
+    mut visit: impl FnMut(u32, &[u8]) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
+    let block_size = superblock.block_size as usize;
+    let length = directory.size as usize;
+    if !directory.is_directory() || length > DIRECT_BLOCK_COUNT * block_size {
+        return None;
+    }
+    for (&block_number, offset) in directory.blocks.iter().zip((0..length).step_by(block_size)) {
         if block_number == 0 {
             continue;
         }
-        let block = read_block(device, superblock, block_number);
+        let block = read_block(device, superblock, block_number)?;
+        let block = &block[..block_size.min(length - offset)];
         let mut offset = 0usize;
         while offset + directory_entry::HEADER_BYTES <= block.len() {
-            let inode = read_u32(&block, offset);
-            let record_len = read_u16(&block, offset + directory_entry::RECORD_LENGTH) as usize;
+            let inode = read_u32(block, offset);
+            let record_len = read_u16(block, offset + directory_entry::RECORD_LENGTH) as usize;
             let name_len = block[offset + directory_entry::NAME_LENGTH] as usize;
-            if record_len < directory_entry::HEADER_BYTES || offset + record_len > block.len() {
-                break;
+            if record_len < directory_entry::HEADER_BYTES
+                || offset + record_len > block.len()
+                || name_len > record_len - directory_entry::HEADER_BYTES
+            {
+                return None;
             }
             let name_start = offset + directory_entry::HEADER_BYTES;
-            let available_name_bytes = record_len - directory_entry::HEADER_BYTES;
-            let entry_name = &block[name_start..name_start + name_len.min(available_name_bytes)];
-            if inode != 0 && bytes_equal(entry_name, name) {
-                return Some(inode);
+            if inode != 0 {
+                let entry_name = &block[name_start..name_start + name_len];
+                if inode > superblock.inodes_count {
+                    return None;
+                }
+                if let stop @ ControlFlow::Break(_) = visit(inode, entry_name) {
+                    return Some(stop);
+                }
             }
             // Records include padding; advance by record length, not name length.
             offset += record_len;
         }
     }
-    None
+    Some(ControlFlow::Continue(()))
 }
 
 fn read_inode_data(
     device: &mut dyn BlockDevice,
     superblock: &Superblock,
     inode: &Inode,
-) -> Vec<u8> {
-    let mut data = Vec::new();
+) -> Option<Vec<u8>> {
+    let block_size = superblock.block_size as usize;
+    let length = inode.size as usize;
+    // Never return a truncated file when indirect blocks are needed.
+    if length > DIRECT_BLOCK_COUNT * block_size {
+        return None;
+    }
+    let mut data = Vec::with_capacity(length);
     for &block_number in inode.blocks.iter().take(DIRECT_BLOCK_COUNT) {
-        if data.len() >= inode.size as usize {
+        if data.len() == length {
             break;
         }
+        let count = (length - data.len()).min(block_size);
         if block_number == 0 {
             // A zero direct pointer represents a hole: return zero-filled bytes.
-            data.resize(data.len() + superblock.block_size as usize, 0);
+            data.resize(data.len() + count, 0);
             continue;
         }
-        let block = read_block(device, superblock, block_number);
-        data.extend_from_slice(&block);
+        let block = read_block(device, superblock, block_number)?;
+        data.extend_from_slice(&block[..count]);
     }
-    data.truncate(inode.size as usize);
-    data
+    Some(data)
 }
 
-fn read_block(device: &mut dyn BlockDevice, superblock: &Superblock, block_number: u32) -> Vec<u8> {
-    read_bytes(
+fn read_block(
+    device: &mut dyn BlockDevice,
+    superblock: &Superblock,
+    block_number: u32,
+) -> Option<Vec<u8>> {
+    if block_number >= superblock.blocks_count {
+        return None;
+    }
+    Some(read_bytes(
         device,
         block_number as u64 * superblock.block_size as u64,
         superblock.block_size as usize,
-    )
+    ))
 }
 
 fn read_bytes(device: &mut dyn BlockDevice, offset: u64, len: usize) -> Vec<u8> {
@@ -244,8 +373,4 @@ fn read_u32(bytes: &[u8], offset: usize) -> u32 {
         bytes[offset + 2],
         bytes[offset + 3],
     ])
-}
-
-fn bytes_equal(left: &[u8], right: &[u8]) -> bool {
-    left.len() == right.len() && left.iter().zip(right).all(|(left, right)| left == right)
 }
