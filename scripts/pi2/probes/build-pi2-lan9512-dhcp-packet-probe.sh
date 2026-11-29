@@ -2,7 +2,7 @@
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
+repo_root=$(CDPATH= cd -- "$script_dir/../../.." && pwd)
 output=${1:-"$repo_root/target/pi2-lan9512-dhcp-packet-probe.img"}
 mkdir -p "$(dirname -- "$output")"
 

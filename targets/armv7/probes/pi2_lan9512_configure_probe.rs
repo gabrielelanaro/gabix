@@ -4,13 +4,15 @@
 
 extern crate alloc;
 
+#[path = "../src/allocator.rs"]
 mod allocator;
-#[path = "raspi2b/lan9512.rs"]
+#[path = "../src/raspi2b/lan9512.rs"]
 mod lan9512;
-#[path = "raspi2b/mailbox.rs"]
+#[path = "../src/raspi2b/mailbox.rs"]
 mod mailbox;
+#[path = "../src/memory.rs"]
 mod memory;
-#[path = "raspi2b/usb.rs"]
+#[path = "../src/raspi2b/usb.rs"]
 mod usb;
 
 use core::alloc::Layout;

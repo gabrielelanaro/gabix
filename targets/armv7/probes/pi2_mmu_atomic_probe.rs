@@ -1,21 +1,26 @@
 #![no_std]
 #![no_main]
 
-mod allocator;
+// This single-core probe attempts one 0 -> 1 compare/exchange. L means success;
+// E means failure or panic. It does not test contention or multi-core ordering.
+// The assembly entry arms a five-second watchdog and inherits UART setup.
+#[path = "../src/memory.rs"]
 mod memory;
 
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicU32, Ordering};
 
-core::arch::global_asm!(include_str!("pi2_allocator_init_probe.S"));
+core::arch::global_asm!(include_str!("pi2_mmu_atomic_probe.S"));
 
 const UART_BASE: usize = 0x3f20_1000;
 const UART_FLAGS: usize = UART_BASE + 0x18;
 const UART_TX_FULL: u32 = 1 << 5;
 
-// S/M/I report SMP-bit readback, identity-map probe and return from allocator
-// initialization. This probe makes no allocation.
+static ATOMIC_PROBE: AtomicU32 = AtomicU32::new(0);
+
 #[no_mangle]
-extern "C" fn pi2_allocator_init_probe_main() -> ! {
+extern "C" fn pi2_mmu_atomic_probe_main() -> ! {
+    // S reports the SMP control-bit readback, M the identity-map probe, L the CAS.
     let smp_enabled = unsafe { memory::enable_smp() };
     write_byte(if smp_enabled { b'S' } else { b'E' });
     if !smp_enabled {
@@ -26,16 +31,12 @@ extern "C" fn pi2_allocator_init_probe_main() -> ! {
 
     let mapped = unsafe { memory::enable_identity_mapping() };
     write_byte(if mapped { b'M' } else { b'E' });
-    if !mapped {
-        loop {
-            core::hint::spin_loop();
-        }
+    if mapped {
+        let exchanged = ATOMIC_PROBE
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        write_byte(if exchanged { b'L' } else { b'E' });
     }
-
-    unsafe {
-        allocator::init();
-    }
-    write_byte(b'I');
     loop {
         core::hint::spin_loop();
     }
