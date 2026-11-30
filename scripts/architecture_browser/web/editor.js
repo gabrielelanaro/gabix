@@ -41,7 +41,7 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
   const contextExpanded = new Set();
   const camera = createCamera(viewport, world, {
     zoom: $("zoom"), zoomIn: $("zoom-in"), zoomOut: $("zoom-out"), fit: $("fit")
-  }, fitTree, onCamera);
+  }, fitTree, () => onCamera(viewport));
   let positions = new Map();
   let changedPaths = new Map();
   let relatedPaths = new Set();
@@ -274,6 +274,9 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
     link.hidden = !trait;
     link.textContent = trait ? "Go to " + trait.name : "";
     link.onclick = trait ? () => goToNode(trait) : null;
+    camera.setScene([...positions.values()].map(({ x, y, node }) => ({
+      x, y, width: nodeWidth, height: nodeHeight, active: node === selected
+    })));
   }
 
   function closestContainer(path) {
@@ -618,5 +621,32 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
     return !isFolder(node) && node.kind !== "repository" ? node.path : null;
   }
 
-  return { load, highlight, visibleNode, searchBox, fitTree, filePath, resetContext: () => contextExpanded.clear() };
+  function snapshot() {
+    return {
+      selected: selected.path, expanded: [...expanded], context: [...contextExpanded],
+      measure: measure.value, filter: symbolFilter.value, heat: $("heat-style").value,
+      camera: camera.snapshot()
+    };
+  }
+
+  function restore(state) {
+    expanded.clear();
+    for (const path of state.expanded) expanded.add(path);
+    contextExpanded.clear();
+    for (const path of state.context) contextExpanded.add(path);
+    measure.value = state.measure;
+    symbolFilter.value = state.filter;
+    symbolFilter.hidden = scope.hidden = measure.value === "layout";
+    $("heat-style").value = state.heat;
+    viewport.dataset.heatStyle = state.heat;
+    $("heat-legend").hidden = state.heat === "off";
+    results.hidden = true;
+    search.value = "";
+    select(index.get(state.selected) || root);
+    render();
+    camera.restore(state.camera);
+  }
+
+  return { load, highlight, visibleNode, searchBox, fitTree, filePath, snapshot, restore,
+    resetContext: () => contextExpanded.clear() };
 }

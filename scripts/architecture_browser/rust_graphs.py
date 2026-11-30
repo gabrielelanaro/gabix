@@ -1,15 +1,67 @@
 """Extract Rust type and direct-call graphs for the Architecture Browser."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 import re
 import tomllib
 
-from .symbols import rust_parser, rust_use_items
+from .symbols import rust_callable_shape, rust_parser, rust_use_items
 
 
 PATH = re.compile(r"(?:r#)?\w+(?:::(?:r#)?\w+)*")
 TYPE_LABELS = {"Struct", "Enum", "Union", "Trait", "Type alias"}
+
+
+def entrypoint_names(syntax):
+    names = {"main", "_start"}
+    for item in syntax.named_children:
+        if item.type == "expression_statement" and item.named_child_count == 1:
+            item = item.named_children[0]
+        if item.type != "macro_invocation":
+            continue
+        macro = text(field(item, "macro")).split("::")[-1]
+        if macro == "entry_point":
+            match = re.search(r"!\s*\(\s*(\w+)\s*[,)]", text(item))
+        elif macro == "global_asm":
+            # Gabix's boot assembly names the Rust handoff separately from the interrupt handlers.
+            match = re.search(r"\brust_entry\s*=\s*sym\s+(\w+)\b", text(item))
+        else:
+            continue
+        if match:
+            names.add(match[1])
+    return names
+
+
+def order_calls(graph):
+    """Visit callers outward from the executable entry points by shortest call distance."""
+    outgoing = defaultdict(set)
+    incoming = set()
+    for edge in graph["edges"]:
+        outgoing[edge["from"]].add(edge["to"])
+        incoming.add(edge["to"])
+    nodes = {node["id"]: node for node in graph["nodes"]}
+
+    def key(node_id):
+        node = nodes[node_id]
+        return node["package"], node["name"].casefold(), node["path"], node["line"]
+
+    ordered = []
+    visited = set()
+
+    def traverse(roots):
+        queue = deque(sorted(roots, key=key))
+        visited.update(queue)
+        while queue:
+            node_id = queue.popleft()
+            ordered.append(nodes[node_id])
+            children = sorted(outgoing[node_id] - visited, key=key)
+            visited.update(children)
+            queue.extend(children)
+
+    traverse(node_id for node_id, node in nodes.items() if node.get("entrypoint"))
+    traverse(nodes.keys() - incoming - visited)
+    ordered.extend(nodes[node_id] for node_id in sorted(nodes.keys() - visited, key=key))
+    graph["nodes"] = ordered
 
 
 def text(node):
@@ -84,7 +136,8 @@ def calls_in(body, module, aliases):
             parts = path_parts(text(function)) if function is not None and function.type in {
                 "identifier", "scoped_identifier"
             } else ()
-            yield parts, aliases, item.start_point[0] + 1
+            row, column = item.start_point
+            yield parts, aliases, row + 1, column + 1
         stack.extend(reversed(item.named_children))
 
 
@@ -167,7 +220,7 @@ def graph_inventory(inventory, read):
         local = (*module, *parts)
         return local if local in candidates else parts if parts[0] in packages.values() else ()
 
-    def visit_scope(scope, module, path, owner=(), trait_impl=False, imports=None):
+    def visit_scope(scope, module, path, owner=(), trait_impl=False, imports=None, entrypoints=()):
         aliases = {**(imports or {}), **collect_imports(scope, module)}
         for item in scope.named_children:
             body = field(item, "body")
@@ -197,9 +250,13 @@ def graph_inventory(inventory, read):
                 node_id = f"{path}:{line}:{name}"
                 node = {"id": node_id, "name": "::".join(qualified[len(module):] or (name,))
                         if qualified[:len(module)] == module else "::".join(qualified),
+                        "qualified_name": "::".join(qualified[1:]),
+                        "module": list(module[1:]),
                         "path": path, "line": line, "package": package_names[module[0]],
-                        "kind": "Method" if owner else "Function",
+                        "kind": "Method" if owner else "Function", "compact": [rust_callable_shape(item)],
                         "signature": " ".join(item.text[:body.start_byte - item.start_byte].decode().split())}
+                if name in entrypoints:
+                    node["entrypoint"] = True
                 calls["nodes"].append(node)
                 if not trait_impl:
                     callable_ids[qualified].append(node_id)
@@ -225,11 +282,14 @@ def graph_inventory(inventory, read):
             graph_id = f"{path}:{entry['line']}:{entry['name']}"
             type_ids[identity].append(graph_id)
             known_types.add(identity)
+            members = [member for member in node["exports"] if member.get("owner") == entry["name"]]
             types["nodes"].append({
                 "id": graph_id, "name": entry["name"], "kind": entry["label"], "path": path,
+                "qualified_name": "::".join(identity[1:]),
+                "module": list(identity[1:-1]),
                 "line": entry["line"], "signature": entry["signature"], "package": package_names[module[0]],
-                "members": [member["signature"] for member in node["exports"]
-                            if member.get("owner") == entry["name"]],
+                "members": [member["signature"] for member in members],
+                "compact": [member.get("compact", member["name"].rsplit("::", 1)[-1]) for member in members],
             })
 
     collect(inventory["root"])
@@ -243,7 +303,8 @@ def graph_inventory(inventory, read):
         scanned += 1
         if syntax.has_error:
             partial.append(path)
-        visit_scope(syntax, module, path)
+        entrypoints = entrypoint_names(syntax) if len(module) == 1 and Path(path).name == "main.rs" else ()
+        visit_scope(syntax, module, path, entrypoints=entrypoints)
 
     for owner, trait, module, aliases, path, line, relationship in type_references:
         target = target_for(trait, module, aliases, (), type_ids)
@@ -254,17 +315,19 @@ def graph_inventory(inventory, read):
     for node, module, owner, bindings, sites in call_sites:
         resolved = defaultdict(set)
         skipped = 0
-        for parts, aliases, line in sites:
+        for parts, aliases, line, column in sites:
             target = () if len(parts) == 1 and parts[0] in bindings else target_for(
                 parts, module, aliases, owner, callable_ids)
             matches = callable_ids.get(target, ())
             if len(matches) == 1:
-                resolved[matches[0]].add(line)
+                resolved[matches[0]].add((line, column))
             else:
                 skipped += 1
-        for target, lines in sorted(resolved.items()):
+        for target, locations in sorted(resolved.items()):
             calls["edges"].append({"from": node["id"], "to": target, "label": "calls",
-                                   "path": node["path"], "lines": sorted(lines)})
+                                   "path": node["path"], "lines": sorted({line for line, _ in locations}),
+                                   "first_column": min(locations)[1]})
         if skipped:
             node["unresolved_calls"] = skipped
+    order_calls(calls)
     return {"types": types, "calls": calls, "scanned_files": scanned, "partial_files": partial}

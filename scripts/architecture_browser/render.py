@@ -9,10 +9,12 @@ WEB = Path(__file__).resolve().parent / "web"
 ASSETS = {
     "CANVAS_CSS": "canvas.css",
     "MODEL_JS": "model.js",
+    "MINIMAP_JS": "minimap.js",
     "CAMERA_JS": "camera.js",
     "EDITOR_JS": "editor.js",
     "GRAPH_LAYOUT_JS": "graph-layout.js",
     "GRAPHS_JS": "graphs.js",
+    "NAVIGATION_JS": "navigation.js",
     "APP_JS": "app.js",
 }
 PLACEHOLDER = re.compile(r"<!-- ([A-Z_]+) -->")
