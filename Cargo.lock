@@ -125,6 +125,7 @@ name = "gabix-armv7"
 version = "0.1.0"
 dependencies = [
  "gabix-kernel",
+ "gabix-pl011",
  "linked_list_allocator",
  "spin",
 ]
@@ -145,8 +146,16 @@ version = "0.1.0"
 dependencies = [
  "gabix-armv7",
  "gabix-kernel",
+ "gabix-pl011",
  "hmac",
  "sha2",
+]
+
+[[package]]
+name = "gabix-pl011"
+version = "0.1.0"
+dependencies = [
+ "gabix-kernel",
 ]
 
 [[package]]

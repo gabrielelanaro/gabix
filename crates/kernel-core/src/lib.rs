@@ -21,7 +21,6 @@ pub mod memory;
 pub mod net;
 
 /// Byte-oriented console supplied by a platform adapter.
-#[cfg(feature = "kernel")]
 pub trait BootConsole {
     /// Submit one byte. Completion timing and delivery guarantees belong to the
     /// platform adapter; this interface has no error or flush operation.

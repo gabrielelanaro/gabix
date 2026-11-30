@@ -3,6 +3,7 @@
 
 use core::arch::asm;
 use core::panic::PanicInfo;
+use gabix_pl011::Pl011;
 #[cfg(feature = "pi-sd-loader")]
 #[path = "../../drivers/mailbox.rs"]
 mod mailbox;
@@ -29,12 +30,6 @@ use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 core::arch::global_asm!(include_str!("start.S"));
 
 const UART_BASE: usize = 0x3f20_1000;
-const UART_DATA: usize = 0x00;
-const UART_FLAGS: usize = 0x18;
-const UART_RX_EMPTY: u32 = 1 << 4;
-const UART_TX_FULL: u32 = 1 << 5;
-const UART_BUSY: u32 = 1 << 3;
-
 const SYSTEM_TIMER_LOW: usize = 0x3f00_3004;
 const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
@@ -50,26 +45,26 @@ const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
 #[no_mangle]
 extern "C" fn main() -> ! {
     clear_boot_handoff();
-    let uart = Uart;
+    let mut uart = Pl011::new(UART_BASE);
     let mut receiver = UploadReceiver::new();
     uart.write(b"GABIX LOADER READY\r\n");
     #[cfg(feature = "pi-sd-loader")]
     {
         // Starting a UART upload within this window takes priority over SD boot.
-        if let Some(byte) = uart.read_with_timeout(UART_OVERRIDE_WINDOW_MICROSECONDS) {
-            handle_event(&uart, receiver.push(byte));
+        if let Some(byte) = read_with_timeout(&mut uart, UART_OVERRIDE_WINDOW_MICROSECONDS) {
+            handle_event(&mut uart, receiver.push(byte));
         } else {
-            try_sd_boot(&uart);
+            try_sd_boot(&mut uart);
             uart.write(b"GABIX LOADER READY\r\n");
         }
     }
 
     loop {
         let byte = if receiver.is_receiving_payload() {
-            match uart.read_with_timeout(UPLOAD_TIMEOUT_MICROSECONDS) {
+            match read_with_timeout(&mut uart, UPLOAD_TIMEOUT_MICROSECONDS) {
                 Some(byte) => byte,
                 None => {
-                    handle_event(&uart, receiver.timeout());
+                    handle_event(&mut uart, receiver.timeout());
                     continue;
                 }
             }
@@ -77,11 +72,11 @@ extern "C" fn main() -> ! {
             uart.read_blocking()
         };
 
-        handle_event(&uart, receiver.push(byte));
+        handle_event(&mut uart, receiver.push(byte));
     }
 }
 
-fn handle_event(uart: &Uart, event: UploadEvent) {
+fn handle_event(uart: &mut Pl011, event: UploadEvent) {
     match event {
         UploadEvent::Waiting => {}
         UploadEvent::Payload { offset, byte } => write_kernel_byte(offset, byte),
@@ -90,15 +85,15 @@ fn handle_event(uart: &Uart, event: UploadEvent) {
             uart.write(b"UPLOAD CRC OK\r\n");
             uart.write(b"UPLOAD OK\r\n");
             uart.write(b"HANDOFF ADDRESS ");
-            uart.write_hex32(DEVELOPMENT_KERNEL_ADDRESS as u32);
+            write_hex32(uart, DEVELOPMENT_KERNEL_ADDRESS as u32);
             uart.write(b"\r\nHANDOFF LENGTH ");
-            uart.write_hex32(offset + 1);
+            write_hex32(uart, offset + 1);
             uart.write(b"\r\nHANDOFF FIRST WORD ");
-            uart.write_hex32(unsafe { read32(DEVELOPMENT_KERNEL_ADDRESS) });
+            write_hex32(uart, unsafe { read32(DEVELOPMENT_KERNEL_ADDRESS) });
             uart.write(b"\r\nHANDOFF SCTLR ");
-            uart.write_hex32(read_sctlr());
+            write_hex32(uart, read_sctlr());
             uart.write(b"\r\nHANDOFF CPSR ");
-            uart.write_hex32(read_cpsr());
+            write_hex32(uart, read_cpsr());
             uart.write(b"\r\nHANDOFF BRANCH\r\n");
             uart.flush();
             clear_boot_handoff();
@@ -123,7 +118,7 @@ fn handle_event(uart: &Uart, event: UploadEvent) {
 // Read/validate the partition and boot record, then try its selected copies.
 // Record I/O failure returns to UART immediately; an image read/CRC failure
 // advances to the next copy. Confirmation is done later by the running kernel.
-fn try_sd_boot(uart: &Uart) {
+fn try_sd_boot(uart: &mut Pl011) {
     use gabix_kernel::boot_record::{
         find_partition, update_crc, BootHandoff, BootRecord, HANDOFF_ADDRESS,
     };
@@ -145,7 +140,7 @@ fn try_sd_boot(uart: &Uart) {
                 return None;
             }
             uart.write(b"GABIX SD TRY ");
-            uart.write_hex32(index);
+            write_hex32(uart, index);
             uart.write(b"\r\n");
             if selected.image_bytes > MAX_KERNEL_SIZE {
                 continue;
@@ -248,71 +243,25 @@ fn read_cpsr() -> u32 {
     value
 }
 
-struct Uart;
-
-impl Uart {
-    fn read_blocking(&self) -> u8 {
-        loop {
-            if let Some(byte) = self.try_read() {
-                return byte;
-            }
-            core::hint::spin_loop();
+// The Pi system timer sets the upload deadline. A queued byte wins at the deadline.
+fn read_with_timeout(uart: &mut Pl011, timeout_microseconds: u32) -> Option<u8> {
+    let started = timer_low();
+    loop {
+        if let Some(byte) = uart.try_read_byte() {
+            return Some(byte);
         }
+        if timer_low().wrapping_sub(started) >= timeout_microseconds {
+            return None;
+        }
+        core::hint::spin_loop();
     }
+}
 
-    // Busy-poll the timer's wrapping microsecond counter. The small configured
-    // deadlines fit within one wrap; receive gets priority at the deadline.
-    fn read_with_timeout(&self, timeout_microseconds: u32) -> Option<u8> {
-        let started = timer_low();
-        loop {
-            if let Some(byte) = self.try_read() {
-                return Some(byte);
-            }
-            if timer_low().wrapping_sub(started) >= timeout_microseconds {
-                return None;
-            }
-            core::hint::spin_loop();
-        }
-    }
-
-    // Consume the low data byte; UART receive-error flags are discarded.
-    fn try_read(&self) -> Option<u8> {
-        unsafe {
-            if read32(UART_BASE + UART_FLAGS) & UART_RX_EMPTY != 0 {
-                None
-            } else {
-                Some(read32(UART_BASE + UART_DATA) as u8)
-            }
-        }
-    }
-
-    // Wait for FIFO space per byte, with no local timeout.
-    fn write(&self, bytes: &[u8]) {
-        for &byte in bytes {
-            unsafe {
-                while read32(UART_BASE + UART_FLAGS) & UART_TX_FULL != 0 {
-                    core::hint::spin_loop();
-                }
-                write32(UART_BASE + UART_DATA, byte as u32);
-            }
-        }
-    }
-
-    fn write_hex32(&self, value: u32) {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
-        self.write(b"0x");
-        for shift in (0..8).rev() {
-            self.write(&[HEX[((value >> (shift * 4)) & 0xf) as usize]]);
-        }
-    }
-
-    // Wait for transmission to finish, with no local timeout.
-    fn flush(&self) {
-        unsafe {
-            while read32(UART_BASE + UART_FLAGS) & UART_BUSY != 0 {
-                core::hint::spin_loop();
-            }
-        }
+fn write_hex32(uart: &mut Pl011, value: u32) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    uart.write(b"0x");
+    for shift in (0..8).rev() {
+        uart.write(&[HEX[((value >> (shift * 4)) & 0xf) as usize]]);
     }
 }
 
@@ -322,10 +271,6 @@ fn timer_low() -> u32 {
 
 unsafe fn read32(address: usize) -> u32 {
     core::ptr::read_volatile(address as *const u32)
-}
-
-unsafe fn write32(address: usize, value: u32) {
-    core::ptr::write_volatile(address as *mut u32, value);
 }
 
 #[panic_handler]

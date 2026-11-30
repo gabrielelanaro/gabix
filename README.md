@@ -22,6 +22,7 @@ Types and functions can live together in the module that owns their state.
 | QEMU virt device registers or board wiring | `crates/arm-virt/src/` |
 | Pi 2 hardware, firmware, or board policy | `crates/pi2/src/` |
 | ARMv7 registers, exception frames, or an implementation common to both ARM boards | `crates/armv7/src/` |
+| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/pl011/src/` |
 | x86 CPU state, boot, or devices | `crates/x86_64/src/` |
 | A portable kernel interface or behavior shared across targets | `crates/kernel-core/src/` |
 
@@ -30,7 +31,7 @@ The Pi A/B bootloader is a separate executable in
 `main.rs`. Build the SD-slot version with `sh scripts/build-arm.sh pi2-ab-bootloader`.
 The UART recovery image builder selects the UART-only variant of the same binary.
 
-Board kernels wire devices together in `main.rs`. Put hardware drivers under
+Board kernels wire devices together in `main.rs`. Put board-specific drivers under
 `src/drivers/` and board services alongside that directory. For example, both
 ARM boards have a `drivers/timer.rs`. Each board acknowledges its own timer
 interrupt and calls the scheduler in `armv7`. The virt memory probe and fallback
@@ -47,7 +48,8 @@ the block device supplied at boot.
 
 The workspace [Cargo manifest](Cargo.toml) lists the permitted package
 dependencies under `workspace.metadata.allowed-dependencies`. Each ARM board
-may import `armv7` and `kernel-core`. The x86 kernel and `armv7` may import
+may import `armv7` and `kernel-core`. The Pi loader and `armv7` may also import
+`pl011`, which uses the byte-console trait from `kernel-core`. The x86 kernel and `armv7` may import
 `kernel-core`. Shared code calls board implementations through a trait or a
 hook supplied by the board. For example, [ARM syscall dispatch](crates/armv7/src/syscall.rs)
 accepts a reset hook, and [the Pi supplies it](crates/pi2/src/syscall.rs).
@@ -84,7 +86,9 @@ cargo build-pi2       # Raspberry Pi 2B direct boot
 Add `--release` for an optimized build. These commands produce kernel ELF
 files under `target/x86/`, `target/arm-virt/`, and `target/pi2b/`. The
 ARM builds select separate board packages, `gabix-arm-virt` and `gabix-pi2`.
-Both use the reset code and PL011 driver from `gabix-armv7`.
+Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloader
+share the polling UART driver in `crates/pl011/`. The bootloader owns the Pi timer
+and its serial upload deadlines.
 
 To assemble a bootable Raspberry Pi 2B SD image, run:
 

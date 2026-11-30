@@ -1,0 +1,7 @@
+[package]
+name = "gabix-pl011"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gabix-kernel = { path = "../kernel-core", default-features = false }
