@@ -3,8 +3,8 @@ pub mod tcp;
 #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
 pub mod wifi;
 
-use crate::console::{write_line, Pl011};
-use crate::{memory, user};
+use crate::console::Pl011;
+use crate::{memory, user, write_line};
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 
 const MAX_USER_ELF_SIZE: u32 = 512 * 1024;

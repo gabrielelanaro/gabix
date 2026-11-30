@@ -36,6 +36,6 @@ rustflags = ["-C", "link-arg=--image-base=0xFFFFFFFF80000000"]
 rustflags = ["-C", "relocation-model=static"]
 
 [alias]
-build-pi2 = ["build", "-p", "gabix-armv7", "--bin", "gabix-armv7", "--target", "armv7a-none-eabihf", "--features", "pi2b-direct", "--target-dir", "target/pi2b"]
-build-arm-virt = ["build", "-p", "gabix-armv7", "--bin", "gabix-armv7", "--target", "armv7a-none-eabihf", "--features", "virt", "--target-dir", "target/arm-virt"]
+build-pi2 = ["build", "-p", "gabix-pi2", "--bin", "gabix-pi2", "--target", "armv7a-none-eabihf", "--target-dir", "target/pi2b"]
+build-arm-virt = ["build", "-p", "gabix-arm-virt", "--bin", "gabix-arm-virt", "--target", "armv7a-none-eabihf", "--target-dir", "target/arm-virt"]
 build-x86 = ["build", "-p", "mini-os", "--target", "crates/x86_64/x86_64-mini-os.json", "--target-dir", "target/x86"]

@@ -33,7 +33,9 @@ This file is the project's spine. It serves three purposes:
 - `crates/x86_64/src/syscall/` — file, socket, process, time, and user-memory syscall handlers; `crates/x86_64/src/syscall.rs` only dispatches numbers.
 - `crates/x86_64/src/task/` — scheduler mechanics and process lifecycle operations.
 - `crates/kernel-core/` — shared kernel code, including the filesystem interface and ext2 driver.
-- `crates/armv7/` — position-independent ARMv7 adapters for QEMU `virt` and Raspberry Pi 2B.
+- `crates/armv7/` — shared ARMv7 reset, PL011, memory management, and scheduling.
+- `crates/arm-virt/` — QEMU `virt` kernel and device adapters.
+- `crates/pi2/` — Raspberry Pi 2B kernel, firmware configuration, and device adapters.
 - `tests/` — external behavioral test drivers and user-space fixture programs.
 - `scripts/make-disk.sh` — builds an ext2 disk and installs a caller-selected program as `/init.elf`.
 

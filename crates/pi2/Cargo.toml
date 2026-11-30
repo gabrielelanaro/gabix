@@ -1,0 +1,134 @@
+[package]
+name = "gabix-pi2"
+version = "0.1.0"
+edition = "2021"
+# Bare-metal fixtures below are explicit binaries, not hosted test harnesses.
+autotests = false
+
+[[bin]]
+name = "gabix-pi2"
+path = "src/main.rs"
+
+[[bin]]
+name = "pi2-loader"
+required-features = ["pi-tools"]
+path = "src/pi2_loader.rs"
+
+[[bin]]
+name = "pi2-handoff-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_handoff_probe.rs"
+
+[[bin]]
+name = "pi2-svc-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_svc_probe.rs"
+
+[[bin]]
+name = "pi2-bss-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_bss_probe.rs"
+
+[[bin]]
+name = "pi2-allocator-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_allocator_probe.rs"
+
+[[bin]]
+name = "pi2-rust-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_rust_probe.rs"
+
+[[bin]]
+name = "pi2-rust-bss-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_rust_bss_probe.rs"
+
+[[bin]]
+name = "pi2-allocator-init-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_allocator_init_probe.rs"
+
+[[bin]]
+name = "pi2-large-bss-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_large_bss_probe.rs"
+
+[[bin]]
+name = "pi2-atomic-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_atomic_probe.rs"
+
+[[bin]]
+name = "pi2-mmu-atomic-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_mmu_atomic_probe.rs"
+
+[[bin]]
+name = "pi2-usb-enumeration-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_usb_enumeration_probe.rs"
+
+[[bin]]
+name = "pi2-lan9512-configure-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_lan9512_configure_probe.rs"
+
+[[bin]]
+name = "pi2-lan9512-transmit-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_lan9512_transmit_probe.rs"
+
+[[bin]]
+name = "pi2-lan9512-receive-probe"
+required-features = ["pi-tools"]
+path = "probes/pi2_lan9512_receive_probe.rs"
+
+[dependencies]
+gabix-armv7 = { path = "../armv7" }
+gabix-kernel = { path = "../kernel-core", default-features = false, features = ["kernel"] }
+hmac = { version = "0.13", default-features = false, optional = true }
+sha2 = { version = "0.11", default-features = false, optional = true }
+
+[features]
+default = ["pi2b-direct"]
+pi-tools = []
+pi-hardware = []
+pi2b-direct = ["pi-hardware"]
+pi-wifi = ["pi-hardware", "gabix-kernel/wifi-security"]
+pi-network-dev = ["pi-hardware"]
+pi-network-dhcp-size-probe = []
+pi-network-dhcp-packet-probe = []
+pi-network-pre-timer-probe = ["pi-hardware"]
+pi-network-arp-receive-probe = []
+pi-network-arp-reply-probe = ["pi-network-arp-receive-probe"]
+pi-network-repeated-receive-probe = []
+pi-network-no-irq-dev = ["pi-hardware"]
+pi-lifecycle = []
+pi-uart-user = []
+pi-sd-loader = ["gabix-kernel/kernel"]
+pi-sd-transfer = ["pi-hardware", "pi-uart-user"]
+pi-ram-probes = ["pi-managed"]
+pi-frame-loss-test = ["pi-managed", "pi-wifi"]
+pi-managed = ["pi-sd-transfer", "dep:hmac", "dep:sha2"]
+
+[[bin]]
+name = "pi2-sd-check"
+required-features = ["pi-tools"]
+path = "tests/sd_write.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "pi2-loader-trial"
+required-features = ["pi-tools"]
+path = "tests/loader_trial.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "pi2-wifi-check"
+required-features = ["pi-tools"]
+path = "tests/wifi.rs"
+test = false
+bench = false

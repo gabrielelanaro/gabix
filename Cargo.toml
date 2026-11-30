@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/armv7", "crates/x86_64", "crates/kernel-core"]
+members = ["crates/armv7", "crates/arm-virt", "crates/pi2", "crates/x86_64", "crates/kernel-core"]
 default-members = ["crates/x86_64"]
 resolver = "2"
 

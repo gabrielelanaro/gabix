@@ -1,11 +1,13 @@
 #![no_std]
 #![no_main]
 
+#[path = "../src/memory_layout.rs"]
+mod memory_layout;
+
 // This single-core probe attempts one 0 -> 1 compare/exchange. L means success;
 // E means failure or panic. It does not test contention or multi-core ordering.
 // The assembly entry arms a five-second watchdog and inherits UART setup.
-#[path = "../src/memory.rs"]
-mod memory;
+use gabix_armv7::memory;
 
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -29,7 +31,7 @@ extern "C" fn pi2_mmu_atomic_probe_main() -> ! {
         }
     }
 
-    let mapped = unsafe { memory::enable_identity_mapping() };
+    let mapped = unsafe { memory::enable_identity_mapping(memory_layout::MEMORY) };
     write_byte(if mapped { b'M' } else { b'E' });
     if mapped {
         let exchanged = ATOMIC_PROBE

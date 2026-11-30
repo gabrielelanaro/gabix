@@ -35,7 +35,9 @@ cargo build-pi2       # Raspberry Pi 2B direct boot
 ```
 
 Add `--release` for an optimized build. These commands produce kernel ELF
-files under `target/x86/`, `target/arm-virt/`, and `target/pi2b/`.
+files under `target/x86/`, `target/arm-virt/`, and `target/pi2b/`. The
+ARM builds select separate board packages, `gabix-arm-virt` and `gabix-pi2`.
+Both use the reset code and PL011 driver from `gabix-armv7`.
 
 To assemble a bootable Raspberry Pi 2B SD image, run:
 

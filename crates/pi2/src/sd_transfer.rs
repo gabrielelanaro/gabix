@@ -712,3 +712,42 @@ impl Receiver {
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
+
+/// Handle an update datagram before ordinary network traffic.
+pub fn handle_frame(
+    session: &gabix_armv7::network::DhcpSession,
+    device: &mut impl gabix_kernel::device::FrameDevice,
+    bytes: &[u8],
+    receiver: &mut Receiver,
+) -> bool {
+    use gabix_kernel::net::stack::MAX_FRAME_LEN;
+    let interface = session.interface();
+    let Some(datagram) = interface.receive_udp(bytes) else {
+        return false;
+    };
+    if !session.is_configured()
+        || datagram.destination_ip != interface.address()
+        || datagram.destination_port != PORT
+    {
+        return false;
+    }
+    let mut payload = [0; 584];
+    if let Some(length) = receiver.handle(
+        (datagram.source_ip, datagram.source_port),
+        datagram.payload,
+        &mut payload,
+    ) {
+        let mut frame = [0; MAX_FRAME_LEN];
+        if let Some(frame_length) = interface.write_udp(
+            datagram.source_mac,
+            datagram.source_ip,
+            PORT,
+            datagram.source_port,
+            &payload[..length],
+            &mut frame,
+        ) {
+            receiver.transmitted(device.transmit(&frame[..frame_length]));
+        }
+    }
+    true
+}

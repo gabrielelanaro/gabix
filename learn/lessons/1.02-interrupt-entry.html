@@ -91,7 +91,7 @@
 <p>One ARM controller that works this way is the <strong>GIC</strong> (Generic Interrupt Controller — ARM's standard interrupt chip). Gabix meets it on the <code>virt</code> target, the QEMU machine used for ARM bring-up. The handler reads one of the GIC's registers — the Interrupt Acknowledge Register — which does two things at once: it returns the interrupt's number, and it tells the GIC the CPU has accepted it. The handler does its work, then writes that same number to a second register — End of Interrupt — to say it is done, which lets the next interrupt through. The GIC is the clean example of the mechanism, so it is the one shown here; it is not what the Pi uses.</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/armv7/src/virt/timer.rs</span> · <span class="what">asking the GIC which interrupt, and saying it is done</span></div>
+<div class="snip-meta"><span>crates/arm-virt/src/virt/timer.rs</span> · <span class="what">asking the GIC which interrupt, and saying it is done</span></div>
 <pre><code>pub unsafe fn handle_interrupt() {
     let acknowledge = read32(GIC_CPU_BASE + GICC_IAR);      <span class="c">// which interrupt? (also acknowledges it)</span>
     if acknowledge & 0x3ff == PHYSICAL_TIMER_INTERRUPT {    <span class="c">// the low 10 bits hold the number; 30 is the timer</span>

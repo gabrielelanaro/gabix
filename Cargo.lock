@@ -113,13 +113,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gabix-arm-virt"
+version = "0.1.0"
+dependencies = [
+ "gabix-armv7",
+ "gabix-kernel",
+]
+
+[[package]]
 name = "gabix-armv7"
 version = "0.1.0"
 dependencies = [
  "gabix-kernel",
- "hmac",
  "linked_list_allocator",
- "sha2",
 ]
 
 [[package]]
@@ -130,6 +136,16 @@ dependencies = [
  "hmac",
  "sha1",
  "spin",
+]
+
+[[package]]
+name = "gabix-pi2"
+version = "0.1.0"
+dependencies = [
+ "gabix-armv7",
+ "gabix-kernel",
+ "hmac",
+ "sha2",
 ]
 
 [[package]]

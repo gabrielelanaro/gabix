@@ -42,8 +42,6 @@ const PROBE_EXECUTE: u32 = 2;
 const PROBE_STACK_SEPARATION: u32 = 0x100;
 const PROBE_EXECUTE_STACK_OFFSET: u32 = 0x200;
 const MINIMUM_PREEMPTIONS: u32 = 2;
-#[cfg(feature = "pi-hardware")]
-const PROBE_WATCHDOG_SECONDS: u32 = 15;
 
 pub unsafe fn record_preemption(id: usize) {
     PREEMPTIONS[id] += 1;
@@ -73,6 +71,7 @@ pub unsafe fn handle_memory_abort(
     status: u32,
     saved_status: u32,
     instruction: bool,
+    report_kernel_fault: impl FnOnce(),
 ) -> ! {
     if saved_status & CPSR_MODE_MASK == CPSR_USER_MODE {
         if let Some(id) = scheduler::current_process() {
@@ -84,8 +83,7 @@ pub unsafe fn handle_memory_abort(
             scheduler::finish_current_process();
         }
     }
-    let mut console = crate::console::Pl011::new(crate::platform::UART_BASE);
-    crate::write_line(&mut console, b"gabix arm unexpected kernel memory abort");
+    report_kernel_fault();
     loop {
         asm!("wfi");
     }
@@ -119,14 +117,14 @@ unsafe fn prepare(id: usize, image: &[u8], forbidden_address: u32, access_kind: 
 
 /// Tests real user-mode execution. Both processes must retain their private
 /// sentinel at the same VA, survive multiple timer switches, and exit/fault.
-pub unsafe fn verify_isolation() -> bool {
+pub unsafe fn verify_isolation(
+    kernel_address: u32,
+    mut before_case: impl FnMut(),
+    mut log: impl FnMut(&[u8]),
+) -> bool {
     let start = core::ptr::addr_of!(process_probe_start);
     let length = core::ptr::addr_of!(process_probe_end) as usize - start as usize;
     let image = core::slice::from_raw_parts(start, length);
-    #[cfg(feature = "virt")]
-    let kernel_address = 0x4001_0000;
-    #[cfg(feature = "raspi2b")]
-    let kernel_address = 0x0010_0000;
     // Baseline, other-process read/write, kernel read, and stack execution.
     for (forbidden, access_kind) in [
         (0, PROBE_READ),
@@ -138,8 +136,7 @@ pub unsafe fn verify_isolation() -> bool {
             PROBE_EXECUTE,
         ),
     ] {
-        #[cfg(feature = "pi-hardware")]
-        crate::raspi2b::reset::arm_deadman(PROBE_WATCHDOG_SECONDS);
+        before_case();
         asm!("cpsid i");
         scheduler::reset_finished_tasks();
         prepare(0, image, forbidden, access_kind);
@@ -151,8 +148,7 @@ pub unsafe fn verify_isolation() -> bool {
         scheduler::run_until_finished();
         let outcomes = OUTCOMES;
         let preemptions = PREEMPTIONS;
-        let mut console = crate::console::Pl011::new(crate::platform::UART_BASE);
-        crate::write_line(&mut console, alloc::format!("gabix isolation address={forbidden:#x} access={access_kind} outcomes={outcomes:?} ticks={preemptions:?}").as_bytes());
+        log(alloc::format!("gabix isolation address={forbidden:#x} access={access_kind} outcomes={outcomes:?} ticks={preemptions:?}").as_bytes());
         if OUTCOMES[1] != Outcome::Exited(0)
             || preemptions.iter().any(|&ticks| ticks < MINIMUM_PREEMPTIONS)
         {

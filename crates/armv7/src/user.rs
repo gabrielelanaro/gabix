@@ -1,31 +1,12 @@
 use core::arch::naked_asm;
 use gabix_kernel::elf::Elf32;
 
-#[cfg(feature = "virt")]
-const USER_HEADER: *const u32 = 0x4100_0000 as *const u32;
-#[cfg(feature = "virt")]
-const USER_MAGIC: u32 = 0x5849_4247; // Little-endian bytes "GBIX".
-#[cfg(feature = "virt")]
-const USER_HEADER_ENTRY_WORD: usize = 1;
 const CPSR_SYSTEM_MODE: u32 = 0x1f;
 const CPSR_SUPERVISOR_MODE: u32 = 0x13;
 const INITIAL_USER_CPSR: u32 = 0x10; // User mode, ARM instructions, IRQ/FIQ enabled.
 const USER_IMAGE_START: u32 = 0x4100_0000;
 const STACK_RESERVED_BYTES: u32 = 0x10_0000;
 pub const USER_STACK_TOP: u32 = 0x47df_f000;
-
-#[cfg(feature = "virt")]
-/// Read the flat-image header placed in RAM by the QEMU test loader.
-/// The magic is the only validation here; the entry address is returned as-is.
-pub fn loaded_entry() -> Option<u32> {
-    unsafe {
-        if core::ptr::read_volatile(USER_HEADER) == USER_MAGIC {
-            Some(core::ptr::read_volatile(USER_HEADER.add(USER_HEADER_ENTRY_WORD)))
-        } else {
-            None
-        }
-    }
-}
 
 /// Copy ELF load segments into the bootstrap user address range.
 /// Each segment grants user read/write access to every section it touches;
@@ -41,7 +22,7 @@ pub unsafe fn load_elf(bytes: &[u8]) -> Option<u32> {
 
 /// Map and copy an ELF image into the bootstrap user address range.
 /// Safety: the same requirements as `load_elf` apply.
-pub(crate) unsafe fn load_elf_image(elf: Elf32<'_>) -> Option<u32> {
+pub unsafe fn load_elf_image(elf: Elf32<'_>) -> Option<u32> {
     elf.load_segments(
         USER_IMAGE_START..USER_STACK_TOP - STACK_RESERVED_BYTES,
         |segment| {

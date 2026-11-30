@@ -237,7 +237,7 @@ fn join(
 mod random;
 
 #[cfg(feature = "pi-wifi")]
-#[path = "../src/network.rs"]
+#[path = "../../armv7/src/network.rs"]
 mod network;
 #[cfg(feature = "pi-wifi")]
 #[path = "../src/raspi2b/wifi_ethernet.rs"]

@@ -50,7 +50,7 @@ cp "$firmware_dir/bootcode.bin" "$mountpoint/BOOTCODE.BIN"
 cp "$firmware_dir/start.elf" "$mountpoint/START.ELF"
 cp "$firmware_dir/fixup.dat" "$mountpoint/FIXUP.DAT"
 cp "$repo_root/target/pi2-uart-smoke/kernel7.img" "$mountpoint/KERNEL7.IMG"
-cp "$repo_root/crates/armv7/boot/config.txt" "$mountpoint/CONFIG.TXT"
+cp "$repo_root/crates/pi2/boot/config.txt" "$mountpoint/CONFIG.TXT"
 sync
 hdiutil detach "$mounted_device" >/dev/null
 mounted_device=""

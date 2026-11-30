@@ -272,7 +272,7 @@
 <span id="targets-armv7-src-syscall-rs-104"><span class="c"> 104 </span>        console.write_byte(byte);</span>
 <span id="targets-armv7-src-syscall-rs-105"><span class="c"> 105 </span>    }</span>
 <span id="targets-armv7-src-syscall-rs-106"><span class="c"> 106 </span>    len</span>
-<span id="targets-armv7-src-syscall-rs-107"><span class="c"> 107 </span>}</span></code></pre><h2>crates/armv7/src/user_upload.rs</h2><pre><code><span id="targets-armv7-src-user_upload-rs-49"><span class="c">  49 </span><span class="c">        // 1. Read one UART byte, or detect an interrupted upload. Any received</span></span>
+<span id="targets-armv7-src-syscall-rs-107"><span class="c"> 107 </span>}</span></code></pre><h2>crates/pi2/src/user_upload.rs</h2><pre><code><span id="targets-armv7-src-user_upload-rs-49"><span class="c">  49 </span><span class="c">        // 1. Read one UART byte, or detect an interrupted upload. Any received</span></span>
 <span id="targets-armv7-src-user_upload-rs-50"><span class="c">  50 </span><span class="c">        // byte refreshes the idle timer; the timeout is checked only when RX is empty.</span></span>
 <span id="targets-armv7-src-user_upload-rs-51"><span class="c">  51 </span>        let uart_upload_event = if let Some(byte) = uart_console.try_read_byte() {</span>
 <span id="targets-armv7-src-user_upload-rs-52"><span class="c">  52 </span>            last_uart_byte_tick = crate::raspi2b::timer::ticks();</span>

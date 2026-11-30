@@ -36,7 +36,7 @@
 <div class="component lit"><b>QPU</b><span>runs shader</span></div></div>
 <p>A shader is a program. The QPU scheduler (QPS in Figure 1) assigns ready work to a quad processor (QPU). A fragment shader computes values such as color for the sample work it receives.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=14">Broadcom guide · p. 14</a></small>
 </figure>
-<p class="src">QPU instructions in the Gabix assembly, including the wait for tile access · <a href="../../../crates/armv7/probes/v3d_lists.S#L65">v3d_lists.S, line 65</a></p>
+<p class="src">QPU instructions in the Gabix assembly, including the wait for tile access · <a href="../../../crates/pi2/probes/v3d_lists.S#L65">v3d_lists.S, line 65</a></p>
 <pre><code>fragment_color:
     .word 0xffffcd28, 0xe00208e7    <span class="c">// ldi r3, packed fragment color</span>
     .word 0x009e7000, 0x400009e7    <span class="c">// Wait for scoreboard (after instruction two, HW-2796)</span>

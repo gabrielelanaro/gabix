@@ -52,7 +52,7 @@
 <p>V3D is the graphics processing unit in this experiment. The hardware map above fits inside the highlighted V3D box. The ARM and main RAM are elsewhere on the Pi. The left-hand AXI interface connects the 3D hardware to the system bus.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=13">Broadcom guide · p. 13</a></small>
 </figure>
 <p>A <b>register</b> is a small storage location or device interface with a hardware-defined meaning. V3D has one that reports its identity. Its number is already present before a triangle is drawn. Here is the line that asks for it.</p>
-<p class="src">Rust running on the ARM · <a href="../../../crates/armv7/probes/v3d.rs#L220">v3d.rs, line 220</a></p>
+<p class="src">Rust running on the ARM · <a href="../../../crates/pi2/probes/v3d.rs#L220">v3d.rs, line 220</a></p>
 <pre><code>let id = read(V3D + IDENT0);</code></pre>
 <figure class="stepper" data-stepper>
 <figcaption>Who supplies the value of id?</figcaption>
@@ -69,7 +69,7 @@
 <div class="component "><b>V3D identity register</b><span>0x02443356</span></div></div>
 <p>The ARM issues a 32-bit load. The address selects V3D’s identity register, which supplies the word. The ARM can now copy those four bytes into RAM for the reply.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=96">Broadcom guide · p. 96</a></small>
 </figure>
-<p class="src">The read helper used above · <a href="../../../crates/armv7/probes/v3d.rs#L39">v3d.rs, line 39</a></p>
+<p class="src">The read helper used above · <a href="../../../crates/pi2/probes/v3d.rs#L39">v3d.rs, line 39</a></p>
 <pre><code>unsafe fn read(address: usize) -&gt; u32 {
     read_volatile(address as *const u32)
 }</code></pre>

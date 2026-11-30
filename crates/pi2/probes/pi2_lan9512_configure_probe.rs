@@ -1,17 +1,18 @@
 #![no_std]
 #![no_main]
 #![feature(alloc_error_handler)]
+#[path = "../src/memory_layout.rs"]
+mod memory_layout;
+
 
 extern crate alloc;
 
-#[path = "../src/allocator.rs"]
-mod allocator;
+use gabix_armv7::allocator;
 #[path = "../src/raspi2b/lan9512.rs"]
 mod lan9512;
 #[path = "../src/raspi2b/mailbox.rs"]
 mod mailbox;
-#[path = "../src/memory.rs"]
-mod memory;
+use gabix_armv7::memory;
 #[path = "../src/raspi2b/usb.rs"]
 mod usb;
 
@@ -33,7 +34,7 @@ extern "C" fn pi2_lan9512_configure_probe_main() -> ! {
     if !unsafe { memory::enable_smp() } {
         fail(b"NET9 SMP FAILED");
     }
-    if !unsafe { memory::enable_identity_mapping() } {
+    if !unsafe { memory::enable_identity_mapping(memory_layout::MEMORY) } {
         fail(b"NET9 MMU FAILED");
     }
     unsafe { allocator::init() };

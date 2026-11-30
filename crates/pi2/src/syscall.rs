@@ -1,0 +1,71 @@
+use gabix_armv7::syscall::{SyscallHooks, UserFrame};
+
+pub const HOOKS: SyscallHooks = SyscallHooks {
+    reset: crate::platform::reset,
+    exit,
+    #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+    extension: Some(dispatch_extension),
+    #[cfg(not(all(feature = "pi-wifi", feature = "pi-managed")))]
+    extension: None,
+};
+
+unsafe fn exit(_frame: &mut UserFrame) -> u32 {
+    #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
+    {
+        #[cfg(feature = "pi-hardware")]
+        crate::raspi2b::reset::stop_deadman();
+        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+        crate::user_upload::wifi::exited(_frame.argument(0));
+        _frame.resume_in_supervisor(crate::arm_kernel_after_user_trampoline as *const () as usize as u32);
+        0
+    }
+    #[cfg(not(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user")))]
+    gabix_armv7::semihosting::exit_qemu()
+}
+
+#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
+    use crate::{memory, raspi2b::v3d, user_upload::wifi};
+
+    if let Some(result) = dispatch_socket(frame) {
+        return Some(result);
+    }
+    if frame.number() != 0x4703 || !wifi::running() {
+        return None;
+    }
+    let destination = frame.argument(0);
+    let points = frame.argument(3);
+    if memory::bootstrap_user_range(destination, v3d::FRAME_BYTES as u32)
+        && memory::bootstrap_user_range(points, core::mem::size_of::<v3d::Triangle>() as u32)
+    {
+        let triangle = (points as *const v3d::Triangle).read_unaligned();
+        Some(v3d::triangle(destination as *mut u8, frame.argument(1), frame.argument(2), triangle) as u32)
+    } else {
+        Some(u32::MAX)
+    }
+}
+
+#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
+    use crate::{console::Pl011, user_upload::{tcp, wifi}};
+
+    if !wifi::running() {
+        return None;
+    }
+
+    let mut console = Pl011::new(crate::platform::UART_BASE);
+    let mut discovery_tick = 0;
+    tcp::syscall(
+        frame.number(),
+        frame.argument(0),
+        frame.argument(1),
+        frame.argument(2),
+        |reason| {
+            if matches!(reason, tcp::PollReason::Waiting) {
+                crate::raspi2b::reset::arm_deadman(10);
+                crate::flush_diagnostics(false);
+            }
+            crate::poll_ethernet_and_reply(&mut console, &mut discovery_tick);
+        },
+    )
+}

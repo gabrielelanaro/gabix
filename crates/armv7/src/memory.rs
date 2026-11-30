@@ -2,8 +2,6 @@
 //! Tables are static and unlocked: single-core callers must exclude preemption
 //! and other access while mutating them. There is no table/frame reclamation.
 use core::arch::asm;
-#[cfg(feature = "virt")]
-use gabix_kernel::memory::FrameAllocator;
 
 // One first-level entry maps 1 MiB; 4096 entries cover the 32-bit address space.
 const SECTION_COUNT: usize = 4096;
@@ -30,18 +28,24 @@ const USER_READ_WRITE: u32 = 0b11 << SECTION_ACCESS_SHIFT;
 const NORMAL_WRITE_BACK_SHARED: u32 =
     SECTION_SHAREABLE | SECTION_CACHEABLE | SECTION_BUFFERABLE;
 const NORMAL_NON_CACHEABLE: u32 = 0b001 << SECTION_TEX_SHIFT;
-#[cfg(feature = "raspi2b")]
-const USER_VIRTUAL_BASE: u32 = 0x4100_0000;
-#[cfg(feature = "raspi2b")]
-const USER_PHYSICAL_BASE: u32 = 0x0100_0000;
+#[derive(Clone, Copy)]
+pub struct MemoryLayout {
+    pub cacheable_ram: (u32, u32),
+    pub bootstrap_user_physical_base: Option<u32>,
+    pub process_physical_base: u32,
+}
+
+static mut BOOT_LAYOUT: Option<MemoryLayout> = None;
+
+fn layout() -> MemoryLayout {
+    unsafe { core::ptr::addr_of!(BOOT_LAYOUT).read() }.expect("board memory layout installed at boot")
+}
 
 #[repr(C, align(16384))]
 struct TranslationTable([u32; SECTION_COUNT]);
 
 static mut BOOT_TABLE: TranslationTable = TranslationTable([0; SECTION_COUNT]);
 static mut MMU_PROBE: u32 = 0;
-#[cfg(feature = "virt")]
-static mut FRAMES: FrameAllocator = FrameAllocator::empty();
 
 /// Enable Cortex-A7 coherent requests before using the MMU or exclusive
 /// accesses. Returns whether ACTLR.SMP bit 6 remained set after the write.
@@ -67,22 +71,6 @@ pub unsafe fn enable_smp() -> bool {
     auxiliary_control & ACTLR_SMP != 0
 }
 
-#[cfg(feature = "virt")]
-pub unsafe fn frame_is_reused() -> bool {
-    let frames = &mut *core::ptr::addr_of_mut!(FRAMES);
-    frames.reset(0x4000_0000, 0x4800_0000);
-    // Keep the two fixed process allocations out of the frame allocator.
-    frames.add_usable_range(0x4010_0000, 0x4200_0000);
-    frames.add_usable_range(0x4240_0000, 0x47f0_0000);
-
-    let first = frames.allocate().expect("ARM virt has usable RAM");
-    let second = frames.allocate().expect("ARM virt has a second frame");
-    frames.deallocate(first);
-    let reused = frames.allocate().expect("released frame is reusable");
-
-    first == reused && first != second
-}
-
 /// Install a bootstrap address space in which every virtual section maps to
 /// the physical section with the same address.
 ///
@@ -92,7 +80,8 @@ pub unsafe fn frame_is_reused() -> bool {
 /// This initial table is not cleaned from data cache before installation; callers
 /// must ensure its stores are visible to the walker. Only SCTLR M/C are set here:
 /// other control bits are inherited, including TEX remapping and access flags.
-pub unsafe fn enable_identity_mapping() -> bool {
+pub unsafe fn enable_identity_mapping(board: MemoryLayout) -> bool {
+    core::ptr::addr_of_mut!(BOOT_LAYOUT).write(Some(board));
     let table = &mut *core::ptr::addr_of_mut!(BOOT_TABLE);
     for (index, descriptor) in table.0.iter_mut().enumerate() {
         let address = index as u32 * SECTION_SIZE;
@@ -130,13 +119,8 @@ pub unsafe fn enable_identity_mapping() -> bool {
 // Hard-coded platform ranges, independent of detected physical RAM capacity.
 // With TEX remapping disabled, the zero encoding outside RAM is Strongly-ordered.
 fn section_memory_attributes(address: u32) -> u32 {
-    #[cfg(feature = "raspi2b")]
-    if address < 0x3f00_0000 {
-        return NORMAL_WRITE_BACK_SHARED;
-    }
-
-    #[cfg(feature = "virt")]
-    if (0x4000_0000..0x4800_0000).contains(&address) {
+    let (start, end) = layout().cacheable_ram;
+    if (start..end).contains(&address) {
         return NORMAL_WRITE_BACK_SHARED;
     }
 
@@ -152,10 +136,10 @@ fn section_memory_attributes(address: u32) -> u32 {
 pub unsafe fn allow_user_section(address: u32) {
     let index = (address / SECTION_SIZE) as usize;
     let table = &mut *core::ptr::addr_of_mut!(BOOT_TABLE);
-    #[cfg(feature = "virt")]
-    let physical = table.0[index] & SECTION_ADDRESS_MASK;
-    #[cfg(feature = "raspi2b")]
-    let physical = USER_PHYSICAL_BASE + (address & SECTION_ADDRESS_MASK) - USER_VIRTUAL_BASE;
+    let physical = match layout().bootstrap_user_physical_base {
+        Some(base) => base + (address & SECTION_ADDRESS_MASK) - PROCESS_BASE,
+        None => table.0[index] & SECTION_ADDRESS_MASK,
+    };
     let descriptor = &mut table.0[index];
     *descriptor = physical | NORMAL_NON_CACHEABLE | USER_READ_WRITE | SECTION_DESCRIPTOR;
 
@@ -195,16 +179,12 @@ pub const PROCESS_STACK_TOP: u32 = PROCESS_END - PROCESS_STACK_TOP_PADDING;
 const PROCESS_SECTION_COUNT: usize = 2;
 const PROCESS_STACK_SECTION: usize = 1;
 pub const PROCESS_COUNT: usize = 2;
-#[cfg(feature = "raspi2b")]
-const PROCESS_PHYSICAL_BASE: u32 = 0x0200_0000;
-#[cfg(feature = "virt")]
-const PROCESS_PHYSICAL_BASE: u32 = 0x4200_0000;
 static mut PROCESS_TABLES: [TranslationTable; PROCESS_COUNT] =
     [const { TranslationTable([0; SECTION_COUNT]) }; PROCESS_COUNT];
 
 pub fn process_physical_base(id: usize) -> u32 {
     assert!(id < PROCESS_COUNT);
-    PROCESS_PHYSICAL_BASE + id as u32 * PROCESS_SECTION_COUNT as u32 * SECTION_SIZE
+    layout().process_physical_base + id as u32 * PROCESS_SECTION_COUNT as u32 * SECTION_SIZE
 }
 
 /// Build a private address space. Kernel/device mappings stay privileged.
@@ -292,7 +272,6 @@ pub unsafe fn synchronize_process_code() {
 
 // The Wi-Fi ELF uses BOOT_TABLE while in user mode. Check each touched
 // section before dereferencing a user buffer, including a buffer on its stack.
-#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
 pub fn bootstrap_user_range(address: u32, length: u32) -> bool {
     let Some(last) = length.checked_sub(1).and_then(|n| address.checked_add(n)) else {
         return false;

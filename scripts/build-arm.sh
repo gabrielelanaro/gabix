@@ -17,23 +17,24 @@ fi
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 platform=$1
-manifest="$repo_root/crates/armv7/Cargo.toml"
+manifest="$repo_root/crates/pi2/Cargo.toml"
 linker_script="$repo_root/crates/armv7/linker.ld"
 profile=${GABIX_ARM_PROFILE:-debug}
 if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
     echo "GABIX_ARM_PROFILE must be debug or release" >&2
     exit 2
 fi
-binary=gabix-armv7
+binary=gabix-pi2
 kernel_base=
 case "$platform" in
     virt)
-        feature=virt
+        manifest="$repo_root/crates/arm-virt/Cargo.toml"
+        binary=gabix-arm-virt
+        feature=
         image_name=kernel-virt.img
         ;;
     raspi2b)
-        kernel_base=0x00010000
-        feature=raspi2b
+        feature=
         image_name=kernel-raspi2b.img
         ;;
     raspi2b-hardware)
@@ -41,12 +42,10 @@ case "$platform" in
         image_name=kernel7.img
         ;;
     raspi2b-lifecycle)
-        kernel_base=0x00010000
         feature=pi-lifecycle
         image_name=kernel-raspi2b-lifecycle.img
         ;;
     raspi2b-uart-user)
-        kernel_base=0x00010000
         feature=pi-uart-user
         image_name=kernel-raspi2b-uart-user.img
         ;;
@@ -71,7 +70,6 @@ case "$platform" in
         image_name=kernel-pi2-sd-loader.img
         ;;
     pi2-managed|pi2-wifi-managed|pi2-wifi-dev)
-        kernel_base=0x00100000
         feature=pi-managed
         image_name=kernel-pi2-managed.img
         if [ "$platform" != pi2-managed ]; then
@@ -94,7 +92,6 @@ case "$platform" in
         fi
         ;;
     pi2-sd-transfer)
-        kernel_base=0x00100000
         feature=pi-sd-transfer
         image_name=kernel-pi2-sd-transfer.img
         ;;
@@ -105,25 +102,25 @@ case "$platform" in
         image_name=kernel-pi2-sd-check.img
         ;;
     pi2-dev)
-        kernel_base=0x00100000
         feature=pi-hardware,pi-uart-user
         image_name=kernel-pi2-dev.img
         ;;
     pi2-network-dev)
-        kernel_base=0x00100000
         feature=pi-network-dev
         image_name=kernel-pi2-network-dev.img
         ;;
     pi2-network-pre-timer-probe)
-        kernel_base=0x00100000
         feature=pi-network-pre-timer-probe
         image_name=kernel-pi2-network-pre-timer-probe.img
         ;;
     pi2-network-no-irq-dev)
-        kernel_base=0x00100000
         feature=pi-network-no-irq-dev
         image_name=kernel-pi2-network-no-irq-dev.img
         ;;
+esac
+case "$binary" in
+    gabix-arm-virt|gabix-pi2) ;;
+    *) feature=${feature:+$feature,}pi-tools ;;
 esac
 rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')

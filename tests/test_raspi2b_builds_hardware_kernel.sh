@@ -7,7 +7,7 @@ image=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b-hardware | tail -1)
 toolchain=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 readobj="$toolchain/lib/rustlib/$rust_host/bin/llvm-readobj"
-elf="$REPO_ROOT/target/arm-legacy/armv7a-none-eabihf/debug/gabix-armv7"
+elf="$REPO_ROOT/target/arm-legacy/armv7a-none-eabihf/debug/gabix-pi2"
 
 if [ "$(basename "$image")" = "kernel7.img" ] &&
     [ -s "$image" ] &&

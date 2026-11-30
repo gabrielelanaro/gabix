@@ -52,7 +52,7 @@ def validate(layout, mbr, card_sectors):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path, help='Existing recovery image; only its MBR is read')
-    parser.add_argument('--layout', type=Path, default=Path(__file__).resolve().parents[1] / 'crates/armv7/boot/storage-layout.json')
+    parser.add_argument('--layout', type=Path, default=Path(__file__).resolve().parents[1] / 'crates/pi2/boot/storage-layout.json')
     parser.add_argument('--card-sectors', type=int, required=True, help='Capacity reported by the physical card')
     args = parser.parse_args()
     with args.image.open('rb') as image:

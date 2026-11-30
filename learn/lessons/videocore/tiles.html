@@ -42,7 +42,7 @@
 <div class="component lit"><b>Tile buffer on chip</b><span>updating tile B</span></div></div>
 <p>Thread 1 runs a render list which calls the relevant per-tile list. Several shapes can update the same small on-chip tile before its finished colors are written to main RAM. This saves repeated trips to RAM for intermediate colors.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=62">Broadcom guide · p. 62</a></small>
 </figure>
-<p class="src">The two submissions for our triangle · <a href="../../../crates/armv7/probes/v3d.rs#L267">v3d.rs, line 267</a></p>
+<p class="src">The two submissions for our triangle · <a href="../../../crates/pi2/probes/v3d.rs#L267">v3d.rs, line 267</a></p>
 <pre><code>if mode == 2 &amp;&amp; !submit(BINNING, addr_of!(bin_list), addr_of!(bin_end)) {
     return stop_stalled_job(-20);
 }

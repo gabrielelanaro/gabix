@@ -3,7 +3,6 @@ use gabix_kernel::BootConsole;
 // Register offsets below are word indices because base points to u32.
 const UART_FLAGS_WORD: usize = 0x18 / core::mem::size_of::<u32>();
 const TX_FIFO_FULL: u32 = 1 << 5;
-#[cfg(feature = "pi-uart-user")]
 const RX_FIFO_EMPTY: u32 = 1 << 4;
 
 /// Polling access to a PL011 already configured by the boot code.
@@ -21,7 +20,6 @@ impl Pl011 {
         }
     }
 
-    #[cfg(feature = "pi-uart-user")]
     /// Read at most one queued byte. Receive error bits are discarded.
     pub fn try_read_byte(&mut self) -> Option<u8> {
         unsafe {
@@ -46,8 +44,6 @@ impl BootConsole for Pl011 {
 }
 
 pub fn write_line(console: &mut impl BootConsole, line: &[u8]) {
-    #[cfg(feature = "pi-sd-transfer")]
-    crate::diagnostics::line(line);
     for &byte in line {
         console.write_byte(byte);
     }

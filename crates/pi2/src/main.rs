@@ -4,17 +4,10 @@
 
 extern crate alloc;
 
-mod allocator;
-mod console;
-mod context;
-mod memory;
-mod network;
 #[cfg(feature = "pi-ram-probes")]
 mod ram_probe;
 mod platform;
-#[cfg(feature = "raspi2b")]
 mod raspi2b;
-mod scheduler;
 #[cfg(feature = "pi-sd-transfer")]
 mod sd_transfer;
 #[cfg(feature = "pi-sd-transfer")]
@@ -27,110 +20,61 @@ mod management_auth;
 mod boot_trial;
 #[cfg(feature = "pi-sd-transfer")]
 static mut PI_SD_TRANSFER: Option<sd_transfer::Receiver> = None;
-mod process;
 mod syscall;
-mod user;
 #[cfg(feature = "pi-uart-user")]
 mod user_upload;
-#[cfg(feature = "virt")]
-mod virt;
 
-use console::write_line;
+mod memory_layout;
+
+use gabix_armv7::{allocator, console, memory, network, process, scheduler, user};
 use console::Pl011;
 use core::alloc::Layout;
 use core::arch::asm;
-use core::arch::global_asm;
 use core::panic::PanicInfo;
 use gabix_kernel::device::FrameDevice;
-#[cfg(any(feature = "virt", all(feature = "raspi2b", not(feature = "pi-uart-user"))))]
+#[cfg(not(feature = "pi-uart-user"))]
 use gabix_kernel::fs::ext2::Ext2;
 use network::{DhcpSession, NetworkEvent};
-use platform::{PLATFORM, UART_BASE};
+use platform::{GPIO_BASE, IRQ_STACK_TOP, PLATFORM, SEMIHOSTING, SVC_STACK_TOP, UART_BASE};
 
 // Fixed transaction ID used by the boot diagnostics on both platforms.
 const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
-#[cfg(feature = "raspi2b")]
 const BOOT_WATCHDOG_SECONDS: u32 = 15;
-#[cfg(feature = "raspi2b")]
 const USB_HUB_DEVICE_CLASS: u8 = 9;
 #[cfg(feature = "pi-wifi")]
 const SUPPORTED_WIFI_USB_ID: (u16, u16) = (0x0bda, 0x8176);
 #[cfg(feature = "pi-hardware")]
 const ETHERNET_SETTLE_MICROS: u32 = 5_000_000;
 // Pi timer ticks are 10 ms. These windows start when device setup completes.
-#[cfg(all(feature = "raspi2b", feature = "pi-hardware"))]
+#[cfg(feature = "pi-hardware")]
 const BOOT_NETWORK_WINDOW_TICKS: u64 = 2_000;
-#[cfg(all(feature = "raspi2b", not(feature = "pi-hardware")))]
+#[cfg(not(feature = "pi-hardware"))]
 const BOOT_NETWORK_WINDOW_TICKS: u64 = 200;
 #[cfg(feature = "pi-network-pre-timer-probe")]
 const PRE_TIMER_DISCOVER_COUNT: usize = 16;
-#[cfg(all(feature = "raspi2b", not(feature = "pi-uart-user")))]
+#[cfg(not(feature = "pi-uart-user"))]
 const LINUX_PARTITION_TYPE: u8 = 0x83;
-#[cfg(all(feature = "raspi2b", not(feature = "pi-uart-user")))]
+#[cfg(not(feature = "pi-uart-user"))]
 const AFTER_USER_DISCOVER_INTERVAL_TICKS: u64 = 500;
-
-#[cfg(any(
-    feature = "pi-hardware",
-    feature = "pi-lifecycle",
-    feature = "pi-uart-user"
-))]
-const RASPI2B_SVC_STACK_TOP: u32 = 0x0800_0000;
-
-#[cfg(any(
-    feature = "pi-hardware",
-    feature = "pi-lifecycle",
-    feature = "pi-uart-user"
-))]
-const SEMIHOSTING: u32 = 0;
-#[cfg(not(any(
-    feature = "pi-hardware",
-    feature = "pi-lifecycle",
-    feature = "pi-uart-user"
-)))]
-const SEMIHOSTING: u32 = 1;
 
 #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
 static mut PI_NETWORK: Option<raspi2b::ethernet::UsbEthernet> = None;
 #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
 static mut PI_DHCP: Option<DhcpSession> = None;
 
-#[cfg(all(feature = "virt", feature = "raspi2b"))]
-compile_error!("select one ARM platform");
-
-#[cfg(not(any(feature = "virt", feature = "raspi2b")))]
-compile_error!("select an ARM platform");
-
-#[cfg(feature = "virt")]
-global_asm!(
-    include_str!("boot.S"),
-    uart_base = const 0x0900_0000,
-    gpio_base = const 0,
-    configure_gpio = const 0,
-    stack_top = const 0x47ff_0000,
-    irq_stack_top = const 0x47fe_0000,
-    rust_entry = sym arm_kernel_entry,
-    irq_entry = sym arm_irq_entry,
-    svc_entry = sym arm_svc_entry,
-    memory_abort_entry = sym arm_memory_abort_entry,
-    semihosting = const SEMIHOSTING,
+gabix_armv7::entry_point!(
+    arm_kernel_entry,
+    include_str!("../../armv7/src/boot.S"),
+    UART_BASE, GPIO_BASE, SVC_STACK_TOP, IRQ_STACK_TOP, SEMIHOSTING,
+    arm_irq_entry, arm_svc_entry, arm_memory_abort_entry
 );
 
-#[cfg(feature = "raspi2b")]
-global_asm!(
-    include_str!("boot.S"),
-    uart_base = const 0x3f20_1000,
-    gpio_base = const 0x3f20_0000,
-    configure_gpio = const 1,
-    stack_top = const 0x0800_0000,
-    irq_stack_top = const 0x07ff_0000,
-    rust_entry = sym arm_kernel_entry,
-    irq_entry = sym arm_irq_entry,
-    svc_entry = sym arm_svc_entry,
-    memory_abort_entry = sym arm_memory_abort_entry,
-    semihosting = const SEMIHOSTING,
-);
+fn write_line(console: &mut Pl011, line: &[u8]) {
+    #[cfg(feature = "pi-sd-transfer")]
+    diagnostics::line(line);
+    console::write_line(console, line);
+}
 
-#[no_mangle]
 extern "C" fn arm_kernel_entry() {
     #[cfg(feature = "pi-sd-transfer")]
     unsafe {
@@ -149,102 +93,19 @@ extern "C" fn arm_kernel_entry() {
         write_line(&mut console, b"gabix raspi2b development watchdog armed");
     }
 
-    #[cfg(feature = "virt")]
-    unsafe {
-        boot_virt(&mut console);
-    }
-    #[cfg(feature = "raspi2b")]
     unsafe {
         initialize_pi_memory(&mut console);
         boot_pi(&mut console);
     }
 }
 
-#[cfg(feature = "virt")]
-unsafe fn boot_virt(console: &mut Pl011) {
-    allocator::init();
-    let mut disk_user_entry = None;
-    if memory::frame_is_reused() {
-        write_line(console, b"gabix arm virt frame reused");
-    }
-    if memory::enable_identity_mapping() {
-        write_line(console, b"gabix arm virt memory mapped");
-    }
-    let boxed = alloc::boxed::Box::new(40u32);
-    let mut values = alloc::vec::Vec::new();
-    values.extend_from_slice(&[1u32, 1]);
-    if *boxed + values.iter().sum::<u32>() == 42 {
-        write_line(console, b"gabix arm virt heap allocated");
-    }
-    if scheduler::task_resumes() {
-        write_line(console, b"gabix arm virt task resumed");
-    }
-    virt::timer::init();
-    verify_timer_preemption(console);
-    verify_process_isolation(console);
-    if let Some(mut block) = virt::block::VirtioBlock::probe() {
-        if let Some(sector) = block.try_read_sector(1) {
-            if sector.starts_with(b"GABIXARM") {
-                write_line(console, b"gabix arm virt block read");
-            }
-        }
-        if let Ok(filesystem) = Ext2::mount(block) {
-            if let Some(file) = filesystem.read_file_at("/known-block.bin") {
-                if file.starts_with(b"gabix-known-disk-data\n") {
-                    write_line(console, b"gabix arm virt file read");
-                }
-            }
-            if let Some(image) = filesystem.read_file_at("/init.elf") {
-                disk_user_entry = user::load_elf(&image);
-            }
-        }
-    }
-    if let Some(mut network) = virt::network::VirtioNet::probe() {
-        let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
-        let mut frame = [0u8; 29];
-        frame[..6].fill(0xff);
-        frame[6..12].copy_from_slice(&network.mac_address());
-        frame[12..14].copy_from_slice(&0x88b5u16.to_be_bytes());
-        frame[14..].copy_from_slice(b"gabix-arm-frame");
-        network.transmit(&frame);
-        session.send_discover(&mut network);
-        let deadline = virt::timer::ticks() + 10;
-        while virt::timer::ticks() < deadline {
-            if let Some(received) = network.receive() {
-                let bytes = received.bytes();
-                if bytes.len() >= 30 && bytes[14..].starts_with(b"gabix-host-frame") {
-                    write_line(console, b"gabix arm virt frame received");
-                }
-                if matches!(
-                    session.handle_frame(&mut network, bytes),
-                    NetworkEvent::Configured
-                ) {
-                    write_line(console, b"gabix arm virt dhcp configured");
-                }
-            }
-            asm!("wfi");
-        }
-    }
-    while virt::timer::ticks() < 2 {
-        asm!("wfi");
-    }
-    write_line(console, b"gabix arm virt timer advanced");
-
-    if let Some(entry) = disk_user_entry.or_else(user::loaded_entry) {
-        memory::allow_user_section(entry);
-        memory::allow_user_section(user::USER_STACK_TOP - 1);
-        user::enter(entry, user::USER_STACK_TOP);
-    }
-}
-
-#[cfg(feature = "raspi2b")]
 unsafe fn initialize_pi_memory(console: &mut Pl011) {
     if memory::enable_smp() {
         write_line(console, b"gabix raspi2b smp enabled");
     } else {
         write_line(console, b"gabix raspi2b smp unavailable");
     }
-    if memory::enable_identity_mapping() {
+    if memory::enable_identity_mapping(memory_layout::MEMORY) {
         write_line(console, b"gabix raspi2b memory mapped");
     }
     allocator::init();
@@ -264,7 +125,6 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
     }
 }
 
-#[cfg(feature = "raspi2b")]
 unsafe fn boot_pi(console: &mut Pl011) {
     #[cfg(not(feature = "pi-uart-user"))]
     let mut disk_user_entry = None;
@@ -346,7 +206,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
     }
 }
 
-#[cfg(all(feature = "raspi2b", any(not(feature = "pi-uart-user"), feature = "pi-hardware")))]
+#[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 unsafe fn initialize_pi_network(console: &mut Pl011) {
     if let Some(mut usb) = raspi2b::usb::Dwc2::initialize() {
         if let Some(device) = usb.enumerate_root() {
@@ -389,7 +249,7 @@ unsafe fn initialize_pi_network(console: &mut Pl011) {
     }
 }
 
-#[cfg(all(feature = "raspi2b", any(not(feature = "pi-uart-user"), feature = "pi-hardware")))]
+#[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 unsafe fn start_pi_network(console: &mut Pl011, mut network: raspi2b::ethernet::UsbEthernet) {
     #[cfg(feature = "pi-hardware")]
     if !network.is_wifi() {
@@ -434,7 +294,7 @@ unsafe fn start_pi_network(console: &mut Pl011, mut network: raspi2b::ethernet::
     let _ = session;
 }
 
-#[cfg(all(feature = "raspi2b", any(not(feature = "pi-uart-user"), feature = "pi-hardware")))]
+#[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut raspi2b::ethernet::UsbEthernet) -> DhcpSession {
     // Initial network work is bounded by the timer window below. The
     // persistent service keeps the session even if DHCP is unfinished.
@@ -573,7 +433,7 @@ pub fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &m
                 user_upload::tcp::receive(session.address(), network.mac_address(), frame.bytes());
                 #[cfg(feature = "pi-sd-transfer")]
                 if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
-                    if session.handle_sd_transfer(network, frame.bytes(), receiver) {
+                    if sd_transfer::handle_frame(session, network, frame.bytes(), receiver) {
                         return;
                     }
                 }
@@ -606,7 +466,7 @@ extern "C" fn arm_kernel_after_user_trampoline() -> ! {
         "mov r0, #{stack_top}",
         "mov sp, r0",
         "b {after_user}",
-        stack_top = const RASPI2B_SVC_STACK_TOP,
+        stack_top = const SVC_STACK_TOP,
         after_user = sym arm_kernel_after_user,
     );
 }
@@ -616,7 +476,6 @@ extern "C" fn arm_kernel_after_user_trampoline() -> ! {
     feature = "pi-lifecycle",
     feature = "pi-uart-user"
 ))]
-#[no_mangle]
 extern "C" fn arm_kernel_after_user() -> ! {
     let mut console = Pl011::new(UART_BASE);
     write_line(&mut console, b"gabix raspi2b userspace exited");
@@ -659,7 +518,14 @@ fn allocation_error(_: Layout) -> ! {
 unsafe fn verify_process_isolation(console: &mut Pl011) {
     #[cfg(feature = "pi-hardware")]
     raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-    if process::verify_isolation() {
+    if process::verify_isolation(
+        0x0010_0000,
+        || {
+            #[cfg(feature = "pi-hardware")]
+            raspi2b::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+        },
+        |line| write_line(console, line),
+    ) {
         write_line(console, b"gabix arm isolated userspace processes passed");
         write_line(console, b"gabix arm user faults contained; peer process survived");
         #[cfg(all(feature = "pi-hardware", not(any(feature = "pi-network-dev", feature = "pi-network-pre-timer-probe", feature = "pi-network-no-irq-dev"))))]
@@ -673,9 +539,10 @@ unsafe fn verify_process_isolation(console: &mut Pl011) {
     }
 }
 
-#[no_mangle]
 unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved_status: u32, instruction: u32) -> ! {
-    process::handle_memory_abort(address, status, saved_status, instruction != 0)
+    process::handle_memory_abort(address, status, saved_status, instruction != 0, || {
+        write_line(&mut Pl011::new(UART_BASE), b"gabix arm unexpected kernel memory abort");
+    })
 }
 
 /// The physical watchdog resets a stalled test into the installed boot flow.
@@ -698,23 +565,16 @@ unsafe fn verify_timer_preemption(console: &mut Pl011) {
     }
 }
 
-#[no_mangle]
 extern "C" fn arm_irq_entry() {
-    #[cfg(feature = "virt")]
-    unsafe {
-        if virt::timer::handle_interrupt() { scheduler::preempt_on_timer(); }
-    }
-    #[cfg(feature = "raspi2b")]
-    unsafe {
+        unsafe {
         raspi2b::timer::handle_interrupt();
         scheduler::preempt_on_timer();
     }
 }
 
-#[no_mangle]
-extern "C" fn arm_svc_entry(frame: *mut syscall::UserFrame) {
+extern "C" fn arm_svc_entry(frame: *mut gabix_armv7::syscall::UserFrame) {
     unsafe {
-        syscall::dispatch(&mut *frame);
+        gabix_armv7::syscall::dispatch(&mut *frame, &mut Pl011::new(UART_BASE), &syscall::HOOKS);
     }
 }
 

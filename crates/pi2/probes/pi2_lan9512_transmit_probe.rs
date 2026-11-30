@@ -1,17 +1,18 @@
 #![no_std]
 #![no_main]
 #![feature(alloc_error_handler)]
+#[path = "../src/memory_layout.rs"]
+mod memory_layout;
+
 
 extern crate alloc;
 
-#[path = "../src/allocator.rs"]
-mod allocator;
+use gabix_armv7::allocator;
 #[path = "../src/raspi2b/lan9512.rs"]
 mod lan9512;
 #[path = "../src/raspi2b/mailbox.rs"]
 mod mailbox;
-#[path = "../src/memory.rs"]
-mod memory;
+use gabix_armv7::memory;
 #[cfg(feature = "pi-network-dhcp-packet-probe")]
 #[path = "../src/network.rs"]
 mod network_protocol;
@@ -46,7 +47,7 @@ extern "C" fn pi2_lan9512_transmit_probe_main() -> ! {
     if !unsafe { memory::enable_smp() } {
         fail(b"NET10 SMP FAILED");
     }
-    if !unsafe { memory::enable_identity_mapping() } {
+    if !unsafe { memory::enable_identity_mapping(memory_layout::MEMORY) } {
         fail(b"NET10 MMU FAILED");
     }
     unsafe { allocator::init() };

@@ -1,0 +1,8 @@
+[package]
+name = "gabix-arm-virt"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gabix-armv7 = { path = "../armv7" }
+gabix-kernel = { path = "../kernel-core", features = ["kernel"] }

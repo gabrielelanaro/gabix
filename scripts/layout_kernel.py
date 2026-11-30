@@ -7,6 +7,9 @@ import tomllib
 from pathlib import Path, PurePosixPath
 
 ARM = "crates/armv7/"
+ARM_VIRT = "crates/arm-virt/"
+PI2 = "crates/pi2/"
+ARM_PACKAGES = (ARM, ARM_VIRT, PI2)
 X86 = "crates/x86_64/"
 CORE = "crates/kernel-core/"
 RULES = {
@@ -60,48 +63,49 @@ def prepare(root: Path, paths: list[str]):
     manifest = parse_manifest("Cargo.toml")
     _root_x86_package = "package" in manifest and "x86_64" in manifest.get("dependencies", {})
     _shared_modules.update(path for path in paths if path.startswith(CORE + "src/"))
-    arm_manifest = ARM + "Cargo.toml"
-    manifest_text = read(arm_manifest)
-    for entry in parse_manifest(arm_manifest).get("bin", []):
-        if not isinstance(entry, dict) or "name" not in entry:
-            continue
-        name = entry["name"]
-        path = entry.get("path", "")
-        is_fixture = path.startswith("tests/") and entry.get("test") is False
-        is_probe = name.endswith("-probe") and path.startswith("src/")
-        if not (is_fixture or is_probe):
-            continue
-        registered = ARM + path
-        line = next((n for n, value in enumerate(manifest_text.splitlines(), 1)
-                     if value.strip() == f'path = "{path}"'), None)
-        evidence = f'{arm_manifest}:{line or 1} registers {name} at {path}'
-        if is_probe:
-            _probe_sources[registered] = evidence
-        else:
-            boot_trial = 'env!("GABIX_TRIAL_LOADER")' in read(registered)
-            dest = ARM + ("fixtures/boot/" if boot_trial else "probes/") + PurePosixPath(path).name
-            consumer = next((p for p in sorted(files, key=lambda p: (not p.startswith("tests/"), p))
-                             if p.startswith(("tests/", "scripts/")) and p.endswith((".sh", ".py"))
-                             and name in read(p)), None)
-            if consumer:
-                evidence += f"; {consumer} references the image"
-            owner = "boot trial image" if boot_trial else "board diagnostic image"
-            _board_fixtures[registered] = (owner, dest, evidence)
-        for included in re.findall(r'include_str!\(\s*"([^"/]+\.[sS])"\s*\)', read(registered)):
-            assembly = str(PurePosixPath(registered).parent / included)
-            if assembly in files:
-                _probe_assembly[assembly] = registered
+    for package in ARM_PACKAGES:
+        manifest_path = package + "Cargo.toml"
+        manifest_text = read(manifest_path)
+        for entry in parse_manifest(manifest_path).get("bin", []):
+            if not isinstance(entry, dict) or "name" not in entry:
+                continue
+            name = entry["name"]
+            path = entry.get("path", "")
+            is_fixture = path.startswith("tests/") and entry.get("test") is False
+            is_probe = name.endswith("-probe") and path.startswith("src/")
+            if not (is_fixture or is_probe):
+                continue
+            registered = package + path
+            line = next((n for n, value in enumerate(manifest_text.splitlines(), 1)
+                         if value.strip() == f'path = "{path}"'), None)
+            evidence = f'{manifest_path}:{line or 1} registers {name} at {path}'
+            if is_probe:
+                _probe_sources[registered] = evidence
+            else:
+                boot_trial = 'env!("GABIX_TRIAL_LOADER")' in read(registered)
+                dest = package + ("fixtures/boot/" if boot_trial else "probes/") + PurePosixPath(path).name
+                consumer = next((p for p in sorted(files, key=lambda p: (not p.startswith("tests/"), p))
+                                 if p.startswith(("tests/", "scripts/")) and p.endswith((".sh", ".py"))
+                                 and name in read(p)), None)
+                if consumer:
+                    evidence += f"; {consumer} references the image"
+                owner = "boot trial image" if boot_trial else "board diagnostic image"
+                _board_fixtures[registered] = (owner, dest, evidence)
+            for included in re.findall(r'include_str!\(\s*"([^"/]+\.[sS])"\s*\)', read(registered)):
+                assembly = str(PurePosixPath(registered).parent / included)
+                if assembly in files:
+                    _probe_assembly[assembly] = registered
 
-    # The shell toolchain directly invokes rustc for the separate UART smoke binary.
-    smoke = ARM + "src/uart_smoke.rs"
-    script = "scripts/build-pi2-uart-smoke.sh"
-    if smoke in read(script) and "#![no_main]" in read(smoke):
-        _probe_sources[smoke] = f"{script} builds the standalone UART smoke executable"
-        if 'include_str!("uart_smoke.S")' in read(smoke):
-            _probe_assembly[ARM + "src/uart_smoke.S"] = smoke
+        # The shell toolchain directly invokes rustc for the separate UART smoke binary.
+        smoke = package + "src/uart_smoke.rs"
+        script = "scripts/build-pi2-uart-smoke.sh"
+        if smoke in read(script) and "#![no_main]" in read(smoke):
+            _probe_sources[smoke] = f"{script} builds the standalone UART smoke executable"
+            if 'include_str!("uart_smoke.S")' in read(smoke):
+                _probe_assembly[package + "src/uart_smoke.S"] = smoke
 
     for path in sorted(files):
-        if path.startswith((ARM, X86)) and path.endswith(".rs"):
+        if path.startswith((*ARM_PACKAGES, X86)) and path.endswith(".rs"):
             for module in re.findall(r'gabix_kernel::net::(\w+)::', read(path)):
                 _driver_consumers.setdefault(module, set()).add(path)
 
@@ -136,7 +140,7 @@ def core_dependency_edges(path, source):
                 if not isinstance(declaration, dict) or not isinstance(declaration.get("path"), str):
                     continue
                 resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), declaration["path"]))
-                if resolved not in {ARM.rstrip("/"), X86.rstrip("/")} and not (
+                if resolved not in {package.rstrip("/") for package in (*ARM_PACKAGES, X86)} and not (
                     resolved == "." and _root_x86_package
                 ):
                     continue
@@ -182,7 +186,7 @@ def classify(path: str, source: str):
                            "The x86 bare-metal specification belongs beside the x86 package. Update its consumers in the same move.",
                            f'arch=x86_64, os=none, llvm-target={spec.get("llvm-target")}', first_line(source, r'"arch"'))
     if path in _probe_sources:
-        return finding("ARM hardware probes", ARM + "probes/" + PurePosixPath(path).name,
+        return finding("ARM hardware probes", "/".join(path.split("/")[:2]) + "/probes/" + PurePosixPath(path).name,
                        "kernel.probe-bin", "This standalone diagnostic binary lives among the running kernel’s modules. Move its source and private assembly together and update its build paths.",
                        _probe_sources[path], first_line(source, r'^#!\[no_main\]'))
     if path in _board_fixtures:
@@ -192,7 +196,7 @@ def classify(path: str, source: str):
                        evidence, first_line(source, r'^#!\[no_main\]'))
     if path in _probe_assembly:
         return result("ARM hardware probes (assembly included by " + _probe_assembly[path] + ")",
-                      ARM + "probes/" + PurePosixPath(path).name, "review")
+                      "/".join(path.split("/")[:2]) + "/probes/" + PurePosixPath(path).name, "review")
 
     if (path.startswith("src/") and _root_x86_package) or path.startswith(X86 + "src/"):
         # Recognize the entire Rust item, including absence of any other implementation.
@@ -219,9 +223,10 @@ def classify(path: str, source: str):
         module = PurePosixPath(path).stem
         consumers = _driver_consumers.get(module, set())
         if path.startswith(CORE + "src/net/") and re.search(r'^const \w+_VENDOR_ID:', source, re.M) and consumers:
-            board = ARM + "src/raspi2b/"
-            dest = (board if any(p.startswith(board) for p in consumers)
-                    and all(p.startswith(ARM + "src/") for p in consumers) else CORE + "src/drivers/")
+            board = next((package + "src/raspi2b/" for package in (PI2, ARM)
+                          if all(p.startswith(package + "src/") for p in consumers)
+                          and any(p.startswith(package + "src/raspi2b/") for p in consumers)), None)
+            dest = board or CORE + "src/drivers/"
             return finding("device framing", dest + module + ".rs", "kernel.driver-format",
                            "This network module encodes USB device identity and framing. Relocate it with the driver or expose a dedicated driver-format module for host tests.",
                            f"Vendor-ID constant and target references in {', '.join(sorted(consumers))}.",
@@ -233,24 +238,25 @@ def classify(path: str, source: str):
                            source.splitlines()[raw_hw - 1].strip(), raw_hw)
         return result("shared kernel package", path)
 
-    if path.startswith(ARM):
-        if path.startswith(ARM + "src/user_upload/") and re.search(r'^pub fn syscall\(', source, re.M):
+    package = next((prefix for prefix in ARM_PACKAGES if path.startswith(prefix)), None)
+    if package:
+        if path.startswith(package + "src/user_upload/") and re.search(r'^pub fn syscall\(', source, re.M):
             gate = first_line(source, r'if !super::wifi::running\(')
             if gate:
-                return finding("ARM socket syscall adapter", ARM + "src/syscall/socket.rs",
+                return finding("ARM socket syscall adapter", package + "src/syscall/socket.rs",
                                "kernel.upload-socket", "Socket syscall dispatch is implemented inside the uploader and depends on its running flag. Split the syscall adapter from protocol state and board polling.",
                                source.splitlines()[gate - 1].strip(), gate)
-        if path == ARM + "src/main.rs":
+        if path == package + "src/main.rs":
             poll = first_line(source, r'^pub fn poll_ethernet_and_reply\(')
             if poll and re.search(r'^static mut PI_NETWORK:', source, re.M):
-                return finding("ARM kernel entry and board services", ARM + "src/raspi2b/",
+                return finding("ARM kernel entry and board services", package + "src/raspi2b/",
                                "kernel.boot-service", "The kernel entry file owns both the board network device and a recurring poll loop. Extract that service and leave entry and wiring here.",
                                "static mut PI_NETWORK and poll_ethernet_and_reply in the same kernel entry file.", poll)
-        owner = "ARM target kernel"
+        owner = {ARM: "Shared ARMv7 runtime", ARM_VIRT: "QEMU ARM virt board", PI2: "Pi 2B board"}[package]
         for prefix, label in (("src/raspi2b/", "Pi 2B board"), ("src/virt/", "QEMU ARM virt board"),
                               ("probes/", "ARM hardware probes"), ("tests/", "ARM behavioral fixtures"),
                               ("boot/", "Pi boot configuration")):
-            if path.startswith(ARM + prefix):
+            if path.startswith(package + prefix):
                 owner = label
                 break
         return result(owner, path)

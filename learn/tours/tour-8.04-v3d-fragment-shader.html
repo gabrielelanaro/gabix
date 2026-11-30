@@ -13,7 +13,7 @@
 <p>Track the packed foreground from the input bytes to the tile-color destination in the last few QPU instructions.</p>
 <h2>Patch one instruction</h2>
 <p>A nine-byte draw supplies four background bytes and four foreground bytes after the operation byte. With a five-byte draw, the ARM takes the default gold. It patches the low 32-bit word of the load-immediate instruction.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/armv7/probes/v3d.rs#L237">crates/armv7/probes/v3d.rs · line 237</a> · Optional foreground</figcaption><pre><code>let color = if len == 9 {
+<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L237">crates/pi2/probes/v3d.rs · line 237</a> · Optional foreground</figcaption><pre><code>let color = if len == 9 {
     input.add(5).cast::&lt;u32&gt;().read_unaligned()
 } else {
     0xffffcd28
@@ -21,7 +21,7 @@
 addr_of_mut!(fragment_color).write(color);</code></pre></figure>
 <h2>Follow r3</h2>
 <p>Each QPU instruction occupies two 32-bit words here. The patched immediate is loaded into r3. The shader waits for the scoreboard, writes r3 to tile color, and releases the scoreboard in the final delay slot.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/armv7/probes/v3d_lists.S#L60">crates/armv7/probes/v3d_lists.S · line 60</a> · Fragment program</figcaption><pre><code>fragment_code:
+<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d_lists.S#L60">crates/pi2/probes/v3d_lists.S · line 60</a> · Fragment program</figcaption><pre><code>fragment_code:
     <span class="c">// Consume each of the three interpolated inputs before ending the thread.</span>
     .word 0x158e7d80, 0x10020867    <span class="c">// mov r1, vary</span>
     .word 0x158e7d80, 0x10020867    <span class="c">// mov r1, vary</span>

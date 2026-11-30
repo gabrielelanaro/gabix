@@ -13,17 +13,14 @@ mod reset;
 #[path = "raspi2b/sdhci.rs"]
 mod sdhci;
 
-// The SD adapter shares kernel-core's device interface; this loader never allocates.
-#[cfg(feature = "pi-sd-loader")]
+// The loader uses fixed buffers. Reject allocations from kernel-core.
 struct NoHeap;
-#[cfg(feature = "pi-sd-loader")]
 unsafe impl core::alloc::GlobalAlloc for NoHeap {
     unsafe fn alloc(&self, _: core::alloc::Layout) -> *mut u8 {
         core::ptr::null_mut()
     }
     unsafe fn dealloc(&self, _: *mut u8, _: core::alloc::Layout) {}
 }
-#[cfg(feature = "pi-sd-loader")]
 #[global_allocator]
 static NO_HEAP: NoHeap = NoHeap;
 

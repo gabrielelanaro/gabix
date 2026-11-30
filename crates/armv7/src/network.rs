@@ -39,18 +39,18 @@ pub enum LeaseState {
     Rebinding,
 }
 
-pub(super) struct DhcpStatus {
-    pub(super) address: [u8; 4],
-    pub(super) mac: [u8; 6],
-    pub(super) lease: Option<DhcpLease>,
-    pub(super) state: LeaseState,
-    pub(super) lease_remaining_seconds: u64,
-    pub(super) attempts: u32,
-    pub(super) tx_failures: u32,
-    pub(super) received_frames: u32,
-    pub(super) rejected_dhcp: u32,
-    pub(super) lease_losses: u32,
-    pub(super) discovery_reason: &'static str,
+pub struct DhcpStatus {
+    pub address: [u8; 4],
+    pub mac: [u8; 6],
+    pub lease: Option<DhcpLease>,
+    pub state: LeaseState,
+    pub lease_remaining_seconds: u64,
+    pub attempts: u32,
+    pub tx_failures: u32,
+    pub received_frames: u32,
+    pub rejected_dhcp: u32,
+    pub lease_losses: u32,
+    pub discovery_reason: &'static str,
 }
 
 pub struct DhcpSession {
@@ -126,7 +126,7 @@ impl DhcpSession {
         self.mdns.poll(&self.interface, device, now_ms);
     }
 
-    pub(super) fn status(&self) -> DhcpStatus {
+    pub fn status(&self) -> DhcpStatus {
         DhcpStatus {
             address: self.address(),
             mac: self.interface.mac_address(),
@@ -296,41 +296,8 @@ impl DhcpSession {
         NetworkEvent::Configured
     }
 
-    #[cfg(feature = "pi-sd-transfer")]
-    pub fn handle_sd_transfer(
-        &self,
-        device: &mut impl FrameDevice,
-        bytes: &[u8],
-        receiver: &mut crate::sd_transfer::Receiver,
-    ) -> bool {
-        let Some(datagram) = self.interface.receive_udp(bytes) else {
-            return false;
-        };
-        if !self.is_configured()
-            || datagram.destination_ip != self.interface.address()
-            || datagram.destination_port != crate::sd_transfer::PORT
-        {
-            return false;
-        }
-        let mut payload = [0; 584];
-        if let Some(length) = receiver.handle(
-            (datagram.source_ip, datagram.source_port),
-            datagram.payload,
-            &mut payload,
-        ) {
-            let mut frame = [0; MAX_FRAME_LEN];
-            if let Some(frame_length) = self.interface.write_udp(
-                datagram.source_mac,
-                datagram.source_ip,
-                crate::sd_transfer::PORT,
-                datagram.source_port,
-                &payload[..length],
-                &mut frame,
-            ) {
-                receiver.transmitted(device.transmit(&frame[..frame_length]));
-            }
-        }
-        true
+    pub fn interface(&self) -> &NetworkInterface {
+        &self.interface
     }
 
     pub fn is_configured(&self) -> bool {
