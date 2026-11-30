@@ -14,19 +14,19 @@ use x86_64::instructions::port::Port;
 /// "modem port"). This driver assumes the conventional 0x3F8 mapping.
 const COM1_BASE: u16 = 0x3F8;
 
-pub struct SerialPort {
+pub(crate) struct SerialPort {
     data: Port<u8>,
 }
 
 impl SerialPort {
     /// Construct a port handle; baud rate, line format and UART control are unchanged.
-    pub const fn new() -> Self {
+    const fn new() -> Self {
         SerialPort {
             data: Port::new(COM1_BASE),
         }
     }
 
-    pub fn write_byte(&mut self, byte: u8) {
+    pub(crate) fn write_byte(&mut self, byte: u8) {
         // Submit directly to the data register without polling transmitter status.
         // This driver relies on the UART setup inherited from boot and does not
         // guarantee delivery when the transmitter/backend cannot accept a byte.
@@ -52,5 +52,5 @@ impl gabix_kernel::BootConsole for SerialPort {
 lazy_static! {
     /// Global handle to COM1. Locked because `_print` writes through it
     /// from any context including interrupt handlers.
-    pub static ref SERIAL1: IrqMutex<SerialPort> = IrqMutex::new(SerialPort::new());
+    pub(crate) static ref SERIAL1: IrqMutex<SerialPort> = IrqMutex::new(SerialPort::new());
 }

@@ -17,9 +17,9 @@ pub struct Endpoint {
     pub port: u16,
 }
 
-pub struct Datagram {
-    pub sender: Endpoint,
-    pub payload: Vec<u8>,
+pub(crate) struct Datagram {
+    pub(crate) sender: Endpoint,
+    pub(crate) payload: Vec<u8>,
 }
 
 struct State {

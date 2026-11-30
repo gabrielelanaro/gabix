@@ -21,7 +21,7 @@ const BUFFER_WIDTH: usize = 80;
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum Color {
+enum Color {
     Black = 0,
     Blue = 1,
     Green = 2,
@@ -71,7 +71,7 @@ struct Buffer {
 
 /// Prints formatted text to the screen. Holds the current column position
 /// and a `&'static mut` reference to the VGA buffer (the address never changes).
-pub struct Writer {
+pub(crate) struct Writer {
     column_position: usize,
     color_code: ColorCode,
     buffer: &'static mut Buffer,
@@ -79,7 +79,7 @@ pub struct Writer {
 
 impl Writer {
     /// Write a single ASCII byte. Handles `\n` (newline) and column wrap.
-    pub fn write_byte(&mut self, byte: u8) {
+    fn write_byte(&mut self, byte: u8) {
         match byte {
             b'\n' => self.new_line(),
             byte => {
@@ -161,7 +161,7 @@ impl fmt::Write for Writer {
 lazy_static! {
     /// Global writer, guarded by a spinlock. Any code in the kernel can
     /// `WRITER.lock()` to print atomically.
-    pub static ref WRITER: IrqMutex<Writer> = IrqMutex::new(Writer {
+    pub(crate) static ref WRITER: IrqMutex<Writer> = IrqMutex::new(Writer {
         column_position: 0,
         color_code: ColorCode::new(Color::Yellow, Color::Black),
         buffer: unsafe { &mut *(TEXT_BUFFER_ADDRESS as *mut Buffer) },
@@ -175,7 +175,7 @@ lazy_static! {
 /// The two writes take separate locks; another task/interrupt can print between
 /// them, so VGA and serial ordering need not match across concurrent calls.
 #[doc(hidden)]
-pub fn _print(args: fmt::Arguments) {
+pub(crate) fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
     WRITER.lock().write_fmt(args).unwrap();
     crate::serial::SERIAL1.lock().write_fmt(args).unwrap();

@@ -10,12 +10,12 @@ use spin::{Mutex, MutexGuard};
 
 use crate::arch::interrupts;
 
-pub struct IrqMutex<T: ?Sized> {
+pub(crate) struct IrqMutex<T: ?Sized> {
     inner: Mutex<T>,
 }
 
 impl<T> IrqMutex<T> {
-    pub const fn new(value: T) -> Self {
+    pub(crate) const fn new(value: T) -> Self {
         Self {
             inner: Mutex::new(value),
         }
@@ -23,7 +23,7 @@ impl<T> IrqMutex<T> {
 }
 
 impl<T: ?Sized> IrqMutex<T> {
-    pub fn lock(&self) -> IrqMutexGuard<'_, T> {
+    pub(crate) fn lock(&self) -> IrqMutexGuard<'_, T> {
         let restore_interrupts = interrupts::are_enabled();
         interrupts::disable();
         IrqMutexGuard {
@@ -40,12 +40,12 @@ impl<T: ?Sized> IrqMutex<T> {
     /// protected value after this operation, including on another CPU. Fatal
     /// panic callers intend to abandon their old stack and exit/halt; this method
     /// itself neither stops other execution nor disables interrupts.
-    pub unsafe fn force_unlock(&self) {
+    pub(crate) unsafe fn force_unlock(&self) {
         unsafe { self.inner.force_unlock() };
     }
 }
 
-pub struct IrqMutexGuard<'a, T: ?Sized> {
+pub(crate) struct IrqMutexGuard<'a, T: ?Sized> {
     // Option lets Drop release the spinlock before it restores IF.
     guard: Option<MutexGuard<'a, T>>,
     restore_interrupts: bool,

@@ -25,16 +25,16 @@ use gabix_kernel::fs::filesystem::{Filesystem, InodeContents};
 ///
 /// An inode has no name. Names are dentries' job — directory entries that
 /// map a name to an inode number, which is what `ino` is for.
-pub struct Inode {
+pub(crate) struct Inode {
     /// Registry key. In-memory constructors allocate from NEXT_INO; mounted
     /// files use their filesystem's inode numbers. These currently share one
     /// namespace, so mixing the two sources can collide.
-    pub ino: u64,
+    ino: u64,
 
     /// The file's bytes. `Mutex` for interior mutability so two `File`
     /// instances pointing at the same `Inode` can both write without aliasing
     /// violations. For directories, the bytes are dirent records.
-    pub data: IrqMutex<Vec<u8>>,
+    pub(crate) data: IrqMutex<Vec<u8>>,
 }
 
 /// Monotonic counter for allocating fresh inode numbers. Starts at 1 — Linux
@@ -69,7 +69,7 @@ impl Inode {
 
     /// Look up an inode by number in the global registry. Returns a fresh
     /// `Arc` clone (cheap refcount bump) if found, `None` if not registered.
-    pub fn lookup(ino: u64) -> Option<Arc<Inode>> {
+    fn lookup(ino: u64) -> Option<Arc<Inode>> {
         REGISTRY.lock().get(&ino).cloned()
     }
 }

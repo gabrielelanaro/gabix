@@ -15,10 +15,10 @@ use super::user::is_low_half_range;
 // Linux sockaddr_in byte layout. Family uses native byte order; port and
 // IPv4 address use network byte order. The final eight bytes are padding.
 mod sockaddr_in {
-    pub const BYTE_LEN: usize = 16;
-    pub const FAMILY: core::ops::Range<usize> = 0..2;
-    pub const PORT: core::ops::Range<usize> = 2..4;
-    pub const ADDRESS: core::ops::Range<usize> = 4..8;
+    pub(super) const BYTE_LEN: usize = 16;
+    pub(super) const FAMILY: core::ops::Range<usize> = 0..2;
+    pub(super) const PORT: core::ops::Range<usize> = 2..4;
+    pub(super) const ADDRESS: core::ops::Range<usize> = 4..8;
 }
 const SOCKET_LENGTH_BYTES: u64 = core::mem::size_of::<u32>() as u64;
 const DEFAULT_PROTOCOL: u64 = 0;

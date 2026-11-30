@@ -21,19 +21,19 @@ static mut TSS: TaskStateSegment = TaskStateSegment::new();
 /// All the segment selectors we captured when building the GDT, so we
 /// don't have to recompute them later. Kernel uses the kernel_*
 /// selectors; the user selectors returned by `append` already carry RPL=3.
-pub struct Selectors {
-    pub kernel_code: SegmentSelector,
-    pub kernel_data: SegmentSelector,
-    pub user_code: SegmentSelector,
-    pub user_data: SegmentSelector,
-    pub tss: SegmentSelector,
+pub(super) struct Selectors {
+    pub(super) kernel_code: SegmentSelector,
+    kernel_data: SegmentSelector,
+    pub(super) user_code: SegmentSelector,
+    pub(super) user_data: SegmentSelector,
+    tss: SegmentSelector,
 }
 
 lazy_static! {
     /// The kernel's GDT, paired with the selectors returned when we
     /// added each entry. We need the selectors later to reload segment
     /// registers (CS, DS, SS) and to build iret frames for user code.
-    pub static ref GDT: (GlobalDescriptorTable, Selectors) = {
+    pub(super) static ref GDT: (GlobalDescriptorTable, Selectors) = {
         let mut gdt = GlobalDescriptorTable::new();
         let kernel_code = gdt.append(Descriptor::kernel_code_segment());
         let kernel_data = gdt.append(Descriptor::kernel_data_segment());
@@ -61,7 +61,7 @@ lazy_static! {
 
 /// Install our GDT, set up the TSS with the current kernel stack pointer,
 /// reload all segment registers, and load the TSS via `ltr`.
-pub fn init() {
+pub(super) fn init() {
     // Use the boot stack until task setup supplies a dedicated entry stack.
     let kernel_rsp: u64;
     unsafe {
@@ -92,7 +92,7 @@ pub fn init() {
 /// The scheduler updates this alongside the software SYSCALL entry stack.
 /// An interrupt frame must land on the running task's stack so that timer
 /// preemption saves a context belonging to that task.
-pub fn set_rsp0(rsp: u64) {
+pub(crate) fn set_rsp0(rsp: u64) {
     // SAFETY: single CPU, no concurrent access. The TSS is read by the
     // CPU only on the next ring transition, which is after this function
     // returns. Mutating the static here is safe.

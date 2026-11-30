@@ -171,10 +171,10 @@ pub unsafe fn map_to(
 
 /// Mapping errors include an existing mapping, an intermediate huge-page
 /// mapping, or failure to allocate an intermediate page table.
-pub type MapToError = x86_64::structures::paging::mapper::MapToError<Size4KiB>;
+type MapToError = x86_64::structures::paging::mapper::MapToError<Size4KiB>;
 
 /// Error returned by `AddressSpace::unmap` when the page isn't mapped.
-pub type UnmapError = x86_64::structures::paging::mapper::UnmapError;
+type UnmapError = x86_64::structures::paging::mapper::UnmapError;
 
 // ============================================================
 // AddressSpace (slice 4.4.a)
@@ -596,8 +596,6 @@ pub fn write_to_frame_at(dst_phys: PhysAddr, offset: usize, bytes: &[u8]) {
 /// Map the heap region (`HEAP_START` to `HEAP_START + HEAP_SIZE`) to fresh
 /// physical frames, then tell our heap allocator about it.
 fn init_heap() {
-    use crate::allocator::ALLOCATOR;
-
     let heap_start = VirtAddr::new(HEAP_START);
     let heap_end = heap_end();
     let start_page: Page<Size4KiB> = Page::containing_address(heap_start);
@@ -629,7 +627,7 @@ fn init_heap() {
     // SAFETY: the heap range is now mapped and writable, and we're not
     // using it for anything else.
     unsafe {
-        ALLOCATOR.init(heap_start.as_u64() as *mut u8, HEAP_SIZE as usize);
+        crate::allocator::init(heap_start.as_u64() as *mut u8, HEAP_SIZE as usize);
     }
     println!("[mem] heap initialized: {} bytes", HEAP_SIZE);
 }
@@ -664,7 +662,7 @@ fn with_mapper_mut<R>(f: impl FnOnce(&mut OffsetPageTable) -> R) -> R {
 ///
 /// The mapper's `map_to()` takes a `&mut impl FrameAllocator<Size4KiB>` so
 /// it can allocate mid-level page tables during the walk. We implement that
-/// trait by forwarding to our global `frame_allocator::FRAMES`.
+/// trait by forwarding to `frame_allocator::allocate`.
 struct BitmapFrameAllocator;
 
 unsafe impl FrameAllocator<Size4KiB> for BitmapFrameAllocator {

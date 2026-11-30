@@ -5,25 +5,25 @@ use core::arch::naked_asm;
 /// Stack words consumed by `switch`: six register pops followed by `ret`.
 /// Offsets increase from the saved RSP toward higher addresses.
 pub(crate) mod saved_stack {
-    pub const R15: usize = 0;
-    pub const R14: usize = 1;
-    pub const R13: usize = 2;
-    pub const R12: usize = 3;
-    pub const RBP: usize = 4;
-    pub const RBX: usize = 5;
-    pub const RETURN_ADDRESS: usize = 6;
-    pub const WORD_BYTES: u64 = 8;
-    pub const SWITCH_BYTES: u64 = (RETURN_ADDRESS as u64 + 1) * WORD_BYTES;
+    pub(crate) const R15: usize = 0;
+    pub(crate) const R14: usize = 1;
+    pub(crate) const R13: usize = 2;
+    pub(crate) const R12: usize = 3;
+    pub(crate) const RBP: usize = 4;
+    pub(crate) const RBX: usize = 5;
+    pub(crate) const RETURN_ADDRESS: usize = 6;
+    const WORD_BYTES: u64 = 8;
+    pub(crate) const SWITCH_BYTES: u64 = (RETURN_ADDRESS as u64 + 1) * WORD_BYTES;
     // After `ret`, a normal Rust entry needs RSP % 16 == 8.
-    pub const RUST_ENTRY_GAP_BYTES: u64 = WORD_BYTES;
+    pub(crate) const RUST_ENTRY_GAP_BYTES: u64 = WORD_BYTES;
     // Fork's assembly entry has RSP = stack_top. Extra user state sits below
     // the saved register frame, at these word distances below its start.
-    pub const USER_RIP_BELOW_FRAME: usize = 1;
-    pub const USER_FLAGS_BELOW_FRAME: usize = 2;
-    pub const USER_RSP_BELOW_FRAME: usize = 3;
-    pub const FORK_RIP_OFFSET: u64 = SWITCH_BYTES + USER_RIP_BELOW_FRAME as u64 * WORD_BYTES;
-    pub const FORK_FLAGS_OFFSET: u64 = SWITCH_BYTES + USER_FLAGS_BELOW_FRAME as u64 * WORD_BYTES;
-    pub const FORK_RSP_OFFSET: u64 = SWITCH_BYTES + USER_RSP_BELOW_FRAME as u64 * WORD_BYTES;
+    pub(crate) const USER_RIP_BELOW_FRAME: usize = 1;
+    pub(crate) const USER_FLAGS_BELOW_FRAME: usize = 2;
+    pub(crate) const USER_RSP_BELOW_FRAME: usize = 3;
+    pub(super) const FORK_RIP_OFFSET: u64 = SWITCH_BYTES + USER_RIP_BELOW_FRAME as u64 * WORD_BYTES;
+    pub(super) const FORK_FLAGS_OFFSET: u64 = SWITCH_BYTES + USER_FLAGS_BELOW_FRAME as u64 * WORD_BYTES;
+    pub(super) const FORK_RSP_OFFSET: u64 = SWITCH_BYTES + USER_RSP_BELOW_FRAME as u64 * WORD_BYTES;
 }
 
 /// Saved register context for a paused task.
@@ -31,8 +31,9 @@ pub(crate) mod saved_stack {
 /// The callee-saved register values live on the paused task's stack at
 /// this address. Resuming the task loads this RSP and restores the values.
 #[derive(Debug, Clone, Copy)]
-pub struct TaskContext {
-    pub rsp: u64,
+#[repr(transparent)]
+pub(crate) struct TaskContext {
+    pub(crate) rsp: u64,
 }
 
 /// Resume a forked child in user mode with a zero return value.

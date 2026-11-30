@@ -61,11 +61,11 @@ struct TcpControlBlock {
 
 static TCB: IrqMutex<Option<TcpControlBlock>> = IrqMutex::new(None);
 
-pub struct Outbound {
-    pub dst_ip: [u8; 4],
-    pub bytes: Vec<u8>,
-    pub sequence: u32,
-    pub flags: u8,
+pub(crate) struct Outbound {
+    pub(crate) dst_ip: [u8; 4],
+    pub(crate) bytes: Vec<u8>,
+    sequence: u32,
+    flags: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

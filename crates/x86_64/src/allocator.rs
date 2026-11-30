@@ -15,27 +15,15 @@ use crate::arch::interrupts;
 
 /// Mask interrupts before taking the heap lock so a timer cannot schedule a
 /// second allocator caller while the interrupted task still holds the lock.
-pub struct IrqLockedHeap {
+struct IrqLockedHeap {
     inner: LockedHeap,
 }
 
 impl IrqLockedHeap {
-    pub const fn empty() -> Self {
+    const fn empty() -> Self {
         Self {
             inner: LockedHeap::empty(),
         }
-    }
-
-    /// Initialize the heap after its virtual pages have been mapped.
-    ///
-    /// # Safety
-    ///
-    /// The heap range must be mapped, writable, and exclusively owned by
-    /// this allocator.
-    pub unsafe fn init(&self, heap_bottom: *mut u8, heap_size: usize) {
-        interrupts::without_interrupts(|| unsafe {
-            self.inner.lock().init(heap_bottom, heap_size)
-        });
     }
 }
 
@@ -54,6 +42,18 @@ unsafe impl GlobalAlloc for IrqLockedHeap {
 /// through it.
 ///
 /// Starts empty (no heap region). `memory::init_heap` calls
-/// `ALLOCATOR.init(start, size)` once the heap pages are mapped.
+/// `init(start, size)` once the heap pages are mapped.
 #[global_allocator]
-pub static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
+/// Initialize the heap after its virtual pages have been mapped.
+///
+/// # Safety
+///
+/// The heap range must be mapped, writable, and exclusively owned by
+/// this allocator.
+pub(crate) unsafe fn init(heap_bottom: *mut u8, heap_size: usize) {
+    interrupts::without_interrupts(|| unsafe {
+        ALLOCATOR.inner.lock().init(heap_bottom, heap_size)
+    });
+}

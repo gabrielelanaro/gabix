@@ -14,10 +14,10 @@ use x86_64::instructions::port::Port;
 
 /// Coordinates of one function on the PCI bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PciDevice {
-    pub bus: u8,
-    pub device: u8,
-    pub func: u8,
+pub(super) struct PciDevice {
+    pub(super) bus: u8,
+    pub(super) device: u8,
+    pub(super) func: u8,
 }
 
 /// I/O port for the PCI configuration address (32-bit).
@@ -71,7 +71,7 @@ fn make_address(bus: u8, device: u8, func: u8, offset: u8) -> u32 {
 /// 32 bits (treated as a u64 — callers can downcast if they know it's small).
 ///
 /// Returns 0 for an unused BAR (one that reads as all zeros).
-pub fn bar_base(bus: u8, device: u8, func: u8, bar_index: u8) -> u64 {
+pub(super) fn bar_base(bus: u8, device: u8, func: u8, bar_index: u8) -> u64 {
     let offset = FIRST_BAR + bar_index * CONFIG_WORD_BYTES;
     let bar = config_read(bus, device, func, offset);
 
@@ -102,7 +102,7 @@ pub fn bar_base(bus: u8, device: u8, func: u8, bar_index: u8) -> u64 {
 ///
 /// Offset must be 4-byte aligned (the low 2 bits are masked off automatically).
 /// Reading from a non-existent device returns `0xFFFFFFFF`.
-pub fn config_read(bus: u8, device: u8, func: u8, offset: u8) -> u32 {
+pub(super) fn config_read(bus: u8, device: u8, func: u8, offset: u8) -> u32 {
     let address = make_address(bus, device, func, offset);
     unsafe {
         let mut addr_port: Port<u32> = Port::new(CONFIG_ADDRESS);
@@ -116,7 +116,7 @@ pub fn config_read(bus: u8, device: u8, func: u8, offset: u8) -> u32 {
 ///
 /// Used for PCI command fields such as bus mastering and for BAR addresses.
 /// VirtIO device status is accessed through its transport-specific registers.
-pub fn config_write(bus: u8, device: u8, func: u8, offset: u8, value: u32) {
+pub(super) fn config_write(bus: u8, device: u8, func: u8, offset: u8, value: u32) {
     let address = make_address(bus, device, func, offset);
     unsafe {
         let mut addr_port: Port<u32> = Port::new(CONFIG_ADDRESS);
@@ -157,7 +157,7 @@ fn class_name(base_class: u8) -> &'static str {
 /// QEMU's default pc topology puts everything on bus 0, so we don't need to
 /// scan buses 1-255. Real PCI bridges can fan out to subordinate buses —
 /// Linux's `pci_scan_bus` recurses; we don't need that complexity here.
-pub fn enumerate() {
+pub(crate) fn enumerate() {
     println!("[pci] scanning bus 0");
     for device in 0..DEVICES_PER_BUS {
         for func in 0..FUNCTIONS_PER_DEVICE {
@@ -201,10 +201,10 @@ const VIRTIO_BLK_TRANSITIONAL: u16 = 0x1001;
 const VIRTIO_BLK_NON_TRANSITIONAL: u16 = 0x1042;
 
 /// Non-transitional (modern-only) virtio-net device ID.
-pub const VIRTIO_NET_NON_TRANSITIONAL: u16 = 0x1041;
+pub(super) const VIRTIO_NET_NON_TRANSITIONAL: u16 = 0x1041;
 
 /// Search bus 0 for one modern virtio device ID.
-pub fn find_virtio_device(device_id: u16) -> Option<PciDevice> {
+pub(super) fn find_virtio_device(device_id: u16) -> Option<PciDevice> {
     for device in 0..DEVICES_PER_BUS {
         for func in 0..FUNCTIONS_PER_DEVICE {
             let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
@@ -230,7 +230,7 @@ pub fn find_virtio_device(device_id: u16) -> Option<PciDevice> {
 /// Returns `Some((bus, device, func))` if found, `None` if no virtio-blk
 /// device is attached. Accepts both transitional (0x1001) and non-transitional
 /// (0x1042) device IDs — QEMU exposes transitional by default.
-pub fn find_virtio_blk() -> Option<(u8, u8, u8)> {
+pub(super) fn find_virtio_blk() -> Option<(u8, u8, u8)> {
     if let Some(dev) = find_virtio_device(VIRTIO_BLK_NON_TRANSITIONAL) {
         return Some((dev.bus, dev.device, dev.func));
     }
