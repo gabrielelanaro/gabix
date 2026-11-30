@@ -11,7 +11,7 @@
 //! This loader assumes trusted build output: table/segment ranges and address
 //! arithmetic are not fully validated and malformed files can panic.
 
-use crate::elf::{self, PF_W};
+use crate::elf::{Elf64, LoadSegment};
 use crate::frame_allocator;
 use crate::fs;
 use crate::memory::{self, AddressSpace};
@@ -33,20 +33,20 @@ const STACK_PAGES: u64 = 16;
 
 /// The result of a successful `exec_elf`. The caller uses these to
 /// switch to the new address space and jump to user mode.
-pub struct ExecContext {
+pub(crate) struct ExecContext {
     /// Virtual address the CPU should jump to (`e_entry` from the ELF header).
-    pub entry: u64,
+    pub(crate) entry: u64,
     /// Top of the mapped user stack. `rsp` value for the iretq frame.
-    pub stack_top: u64,
+    pub(crate) stack_top: u64,
     /// The new address space. Caller must keep it alive for the
     /// lifetime of the process and call `.switch_to()` before iretq.
-    pub aspace: AddressSpace,
+    pub(crate) aspace: AddressSpace,
 }
 
 /// Load + map an ELF from `path`. Returns the entry point, stack top,
 /// and the populated address space. Does NOT switch CR3 or jump —
 /// the caller does that, so this function can return cleanly on error.
-pub fn exec_elf(path: &str) -> Result<ExecContext, &'static str> {
+pub(crate) fn exec_elf(path: &str) -> Result<ExecContext, &'static str> {
     exec_elf_with(path, false)
 }
 
@@ -57,7 +57,7 @@ pub fn exec_elf(path: &str) -> Result<ExecContext, &'static str> {
 /// the new ELF segments and fixed user-stack range are removed before the new
 /// image is mapped. Old user mappings outside those ranges remain in the clone;
 /// replaced frames and abandoned address spaces are not reclaimed here.
-pub fn exec_elf_replace(path: &str) -> Result<ExecContext, &'static str> {
+pub(crate) fn exec_elf_replace(path: &str) -> Result<ExecContext, &'static str> {
     exec_elf_with(path, true)
 }
 
@@ -69,15 +69,9 @@ fn exec_elf_with(path: &str, replace_existing: bool) -> Result<ExecContext, &'st
     let bytes = inode.data.lock();
     println!("[exec]   {} bytes via VFS", bytes.len());
 
-    // 2. Parse + validate (Lesson 15).
-    let header = elf::ElfHeader::parse(&bytes).ok_or("not ELF (magic mismatch)")?;
-    if !header.is_x86_64_exec() {
-        return Err("not a 64-bit LE ET_EXEC x86-64 ELF");
-    }
-    println!(
-        "[exec]   entry=0x{:X}, phnum={}, phentsize={}",
-        header.entry, header.phnum, header.phentsize
-    );
+    // 2. Parse and validate the ELF header (Lesson 15).
+    let image = Elf64::parse(&bytes)?;
+    println!("[exec]   {}", image);
 
     // 3. Clone the current mappings so the kernel can still reach its heap,
     // VGA buffer and physical-memory direct map after switching CR3.
@@ -85,23 +79,9 @@ fn exec_elf_with(path: &str, replace_existing: bool) -> Result<ExecContext, &'st
     let mut aspace = AddressSpace::new();
     aspace.deep_clone_from_current();
 
-    // 4. Walk the program-header table and map each loadable segment.
-    // The file supplies the entry stride; its size and table bounds are
-    // trusted here. A malformed offset can panic at the slice below.
-    let mut load_count = 0u16;
-    for program_index in 0..header.phnum {
-        let header_file_offset =
-            header.phoff as usize + program_index as usize * header.phentsize as usize;
-        let ph =
-            elf::ProgramHeader::parse(&bytes[header_file_offset..]).ok_or("ph parse failed")?;
-        if ph.is_load() {
-            map_segment(&aspace, &ph, &bytes, replace_existing)?;
-            load_count += 1;
-        }
-    }
-    if load_count == 0 {
-        return Err("no PT_LOAD segments");
-    }
+    // 4. Map each loadable segment.
+    let load_count =
+        image.load_segments(|segment| map_segment(&aspace, segment, replace_existing))?;
     println!("[exec]   mapped {} PT_LOAD segment(s)", load_count);
 
     // 5. User stack.
@@ -112,7 +92,7 @@ fn exec_elf_with(path: &str, replace_existing: bool) -> Result<ExecContext, &'st
     );
 
     Ok(ExecContext {
-        entry: header.entry,
+        entry: image.entry(),
         stack_top,
         aspace,
     })
@@ -127,35 +107,24 @@ fn exec_elf_with(path: &str, replace_existing: bool) -> Result<ExecContext, &'st
 /// pages past the file range just stay zeroed.
 fn map_segment(
     aspace: &AddressSpace,
-    ph: &elf::ProgramHeader,
-    file_bytes: &[u8],
+    segment: LoadSegment<'_>,
     replace_existing: bool,
 ) -> Result<(), &'static str> {
-    assert!(ph.is_load(), "map_segment called on non-PT_LOAD");
-
-    // Round the memory range outward to whole pages. A valid ELF requires
-    // matching file/virtual offsets modulo p_align; this loader trusts that
-    // requirement and the range arithmetic without checking them.
-    let page_start = ph.p_vaddr & !PAGE_OFFSET_MASK;
-    let page_end = (ph.p_vaddr + ph.p_memsz + PAGE_BYTES - 1) & !PAGE_OFFSET_MASK;
+    // Round the memory range outward to whole pages. This loader trusts the
+    // ELF segment alignment and range arithmetic.
+    let range = segment.memory_range();
+    let page_start = range.start & !PAGE_OFFSET_MASK;
+    let page_end = (range.end + PAGE_BYTES - 1) & !PAGE_OFFSET_MASK;
     let num_pages = (page_end - page_start) / PAGE_BYTES;
 
-    // PF_W controls writable mappings. Every mapped page is readable and
-    // executable here: PF_R and PF_X are not enforced, and NO_EXECUTE is
-    // never set by this loader.
+    // Every mapped page is readable and executable here. The ELF write flag
+    // controls writability.
     let mut flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE;
-    if ph.p_flags & PF_W != 0 {
+    if segment.is_writable() {
         flags |= PageTableFlags::WRITABLE;
     }
 
-    println!(
-        "[exec]   PT_LOAD: vaddr=0x{:X} memsz={} filesz={} flags={} ({} pages)",
-        ph.p_vaddr,
-        ph.p_memsz,
-        ph.p_filesz,
-        ph.perms_str(),
-        num_pages
-    );
+    println!("[exec]   PT_LOAD: {} ({} pages)", segment, num_pages);
 
     for i in 0..num_pages {
         let vaddr = page_start + i * PAGE_BYTES;
@@ -176,24 +145,9 @@ fn map_segment(
         // Zero first — handles .bss tail automatically.
         memory::zero_frame(phys);
 
-        // Compute the file-byte slice that lands inside this page.
-        // File range: [p_offset, p_offset + p_filesz)
-        // Memory range for this page: [vaddr, vaddr + PAGE_BYTES)
-        // Memory range of segment: [p_vaddr, p_vaddr + p_filesz)  (for the file part)
-        let mem_page_start = vaddr;
-        let mem_page_end = vaddr + PAGE_BYTES;
-        let copy_mem_start = mem_page_start.max(ph.p_vaddr);
-        let copy_mem_end = mem_page_end.min(ph.p_vaddr + ph.p_filesz);
-
-        if copy_mem_start < copy_mem_end {
-            let offset_in_segment = copy_mem_start - ph.p_vaddr;
-            let file_off = ph.p_offset + offset_in_segment;
-            let len = (copy_mem_end - copy_mem_start) as usize;
-            let page_offset = (copy_mem_start - mem_page_start) as usize;
-            let slice = &file_bytes[file_off as usize..file_off as usize + len];
-            memory::write_to_frame_at(phys, page_offset, slice);
+        if let Some((page_offset, bytes)) = segment.file_data_in(vaddr..vaddr + PAGE_BYTES) {
+            memory::write_to_frame_at(phys, page_offset, bytes);
         }
-        // else: page is purely .bss (zero) — already zeroed above.
     }
 
     Ok(())
