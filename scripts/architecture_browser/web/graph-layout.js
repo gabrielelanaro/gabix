@@ -29,7 +29,6 @@ function layoutGraph(cards, edges, selected) {
   const titleHeight = 26;
   const laneGap = 86;
   const rowGap = 28;
-  const packageGap = 105;
   const positions = new Map();
   const containers = [];
 
@@ -94,14 +93,9 @@ function layoutGraph(cards, edges, selected) {
     for (const child of item.items) place(child, x + child.x, y + child.y, box);
   }
 
-  const packages = Array.from(groups.values(), pack)
-    .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
-  let left = 0;
-  const maxHeight = Math.max(...packages.map(item => item.height));
-  for (const item of packages) {
-    place(item, left, (maxHeight - item.height) / 2, null);
-    left += item.width + packageGap;
-  }
+  // Apply the same rank-based columns to packages and to modules inside them.
+  const scene = pack({ cards: [], modules: groups });
+  for (const item of scene.items) place(item, item.x, item.y, null);
 
   const blockers = [...positions.values()].map(box => ({
     left: box.x - 7, right: box.x + box.width + 7,
@@ -113,8 +107,8 @@ function layoutGraph(cards, edges, selected) {
   const points = routes.flatMap(route => route.points);
   const x = Math.min(0, ...points.map(([x]) => x)) - 8;
   const y = Math.min(0, ...points.map(([, y]) => y)) - 8;
-  const right = Math.max(left - packageGap, ...points.map(([x]) => x)) + 8;
-  const bottom = Math.max(maxHeight, ...points.map(([, y]) => y)) + 8;
+  const right = Math.max(scene.width, ...points.map(([x]) => x)) + 8;
+  const bottom = Math.max(scene.height, ...points.map(([, y]) => y)) + 8;
   return { containers, positions, routes, bounds: { x, y, width: right - x, height: bottom - y } };
 }
 
