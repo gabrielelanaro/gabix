@@ -17,9 +17,9 @@ const OVERHEAD: usize = PREFIX_BYTES + TAG_BYTES;
 const MAX_REPLY: usize = MAX_COMMAND_REPLY_BYTES + OVERHEAD;
 
 pub struct Authentication {
-    pub boot: u64,
-    pub sequence: u64,
-    pub rejected: u32,
+    boot: u64,
+    sequence: u64,
+    rejected: u32,
     last_tag: [u8; TAG_BYTES],
     reply: [u8; MAX_REPLY],
     reply_len: usize,
@@ -42,6 +42,14 @@ impl Authentication {
             reply_len: 0,
         }
     }
+    pub(super) fn challenge(&self) -> (u64, u64) {
+        (self.boot, self.sequence)
+    }
+
+    pub(super) fn rejected_requests(&self) -> u32 {
+        self.rejected
+    }
+
     /// Authenticate before checking boot/sequence. Fresh requests consume the
     /// next sequence immediately, before the caller executes their command.
     /// Only the most recent tag/reply is cached; all peers share this counter.

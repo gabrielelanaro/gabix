@@ -67,7 +67,7 @@ fn test_lease_renews_rebinds_and_expires() {
     let mut device = Device { sent: Vec::new() };
     session.poll(&mut device, 0, true);
     session.poll(&mut device, 4, true);
-    assert_eq!(session.attempts, 2);
+    assert_eq!(session.status().attempts, 2);
     let server = NetworkInterface::new(SERVER_MAC, SERVER);
     let discover = server.receive_udp(device.sent.last().unwrap()).unwrap();
     assert_eq!(discover.payload.len(), 300);
@@ -76,7 +76,7 @@ fn test_lease_renews_rebinds_and_expires() {
     assert_eq!(&discover.payload[240..243], &[53, 1, 1]);
 
     session.handle_frame(&mut device, &reply(2, 7, ADDRESS));
-    assert_eq!(session.state, LeaseState::Requesting);
+    assert_eq!(session.status().state, LeaseState::Requesting);
     let request = server.receive_udp(device.sent.last().unwrap()).unwrap();
     assert_eq!(request.payload.len(), 300);
     assert_eq!(&request.payload[10..12], &[0x80, 0]);
@@ -88,9 +88,9 @@ fn test_lease_renews_rebinds_and_expires() {
         session.handle_frame(&mut device, &reply(5, 7, ADDRESS)),
         NetworkEvent::Configured
     ));
-    assert_eq!(session.lease.unwrap().dns, SERVER);
+    assert_eq!(session.status().lease.unwrap().dns, SERVER);
     session.poll(&mut device, 34, true);
-    assert_eq!(session.state, LeaseState::Renewing);
+    assert_eq!(session.status().state, LeaseState::Renewing);
     let request = server.receive_udp(device.sent.last().unwrap()).unwrap();
     assert_eq!(request.payload.len(), 300);
     assert_eq!(&request.payload[10..12], &[0, 0]);
@@ -99,15 +99,15 @@ fn test_lease_renews_rebinds_and_expires() {
     assert!(!options(request.payload).contains(&50));
     assert!(!options(request.payload).contains(&54));
     session.handle_frame(&mut device, &reply(5, 7, [0; 4]));
-    assert_eq!(session.lease_remaining(), 60);
+    assert_eq!(session.status().lease_remaining_seconds, 60);
     session.poll(&mut device, 64, true);
-    assert_eq!(session.state, LeaseState::Renewing);
+    assert_eq!(session.status().state, LeaseState::Renewing);
     session.poll(&mut device, 84, true);
-    assert_eq!(session.state, LeaseState::Rebinding);
+    assert_eq!(session.status().state, LeaseState::Rebinding);
     let request = server.receive_udp(device.sent.last().unwrap()).unwrap();
     assert_eq!(request.destination_ip, [255; 4]);
     session.poll(&mut device, 94, true);
-    assert_eq!(session.state, LeaseState::Selecting);
+    assert_eq!(session.status().state, LeaseState::Selecting);
     assert_eq!(session.address(), [0; 4]);
     session.handle_frame(&mut device, &reply(5, 7, ADDRESS));
     assert!(!session.is_configured());
@@ -124,12 +124,12 @@ fn test_nak_and_missing_ack_restart_discovery() {
     session.handle_frame(&mut device, &reply(5, 7, [192, 168, 178, 99]));
     assert!(!session.is_configured());
     session.handle_frame(&mut device, &reply(6, 7, [0; 4]));
-    assert_eq!(session.state, LeaseState::Selecting);
+    assert_eq!(session.status().state, LeaseState::Selecting);
     session.handle_frame(&mut device, &reply(2, 8, ADDRESS));
     for now in [4, 8, 16, 32] {
         session.poll(&mut device, now, true);
     }
-    assert_eq!(session.state, LeaseState::Selecting);
+    assert_eq!(session.status().state, LeaseState::Selecting);
     let count = device.sent.len();
     session.poll(&mut device, 100, false);
     assert_eq!(device.sent.len(), count);

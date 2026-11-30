@@ -452,7 +452,7 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut raspi2b::ether
             let link = network.link_up() != Some(false);
             session.poll(network, raspi2b::timer::uptime_millis()/1000, link);
             session.poll_discovery(network, raspi2b::timer::uptime_millis());
-            record_network_progress(&session);
+            record_network_progress(&session.status());
             boot_trial::refresh();
             flush_diagnostics(false);
         }
@@ -552,9 +552,10 @@ pub fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &m
                 // link pauses them; DHCP consumes seconds rather than milliseconds.
                 session.poll(network, now / 1000, LINK_STATUS != LINK_DOWN);
                 session.poll_discovery(network, now);
-                record_network_progress(session);
+                let status = session.status();
+                record_network_progress(&status);
                 if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
-                    receiver.network_status(session, LINK_STATUS);
+                    receiver.network_status(&status, LINK_STATUS);
                 }
             }
             #[cfg(not(feature = "pi-managed"))]
@@ -780,7 +781,7 @@ static mut LINK_STATUS: u32 = LINK_UNKNOWN;
 #[cfg(feature = "pi-managed")]
 static mut NEXT_LINK_CHECK_MILLIS: u64 = 0;
 #[cfg(feature = "pi-managed")]
-fn record_network_progress(session: &DhcpSession) {
+fn record_network_progress(status: &network::DhcpStatus) {
     const ATTEMPT_SUMMARY_INTERVAL: u32 = 64;
     const LEASE_INCREASE_THRESHOLD_SECONDS: u64 = 2;
 
@@ -799,19 +800,19 @@ fn record_network_progress(session: &DhcpSession) {
         transmit_failures: 0,
         lease_remaining_seconds: 0,
     };
-    let state = session.state as u32;
-    let remaining = session.lease_remaining();
+    let state = status.state as u32;
+    let remaining = status.lease_remaining_seconds;
     unsafe {
         let previous = &mut *core::ptr::addr_of_mut!(PREVIOUS);
-        let attempt_summary = session.attempts != previous.dhcp_attempts
-            && (session.attempts.is_power_of_two() || session.attempts % ATTEMPT_SUMMARY_INTERVAL == 0);
+        let attempt_summary = status.attempts != previous.dhcp_attempts
+            && (status.attempts.is_power_of_two() || status.attempts % ATTEMPT_SUMMARY_INTERVAL == 0);
         // Log early retry counts at powers of two, then every 64 attempts.
         // State changes and lease increases above two seconds get an immediate
         // flush; ordinary retry/failure summaries use the routine flush policy.
         if state != previous.state_code
             || remaining > previous.lease_remaining_seconds.saturating_add(LEASE_INCREASE_THRESHOLD_SECONDS)
         {
-            let label = match session.state {
+            let label = match status.state {
                 network::LeaseState::Selecting => "discovering",
                 network::LeaseState::Requesting => "requesting",
                 network::LeaseState::Bound => "bound",
@@ -821,24 +822,24 @@ fn record_network_progress(session: &DhcpSession) {
             diagnostics::event(format_args!(
                 "dhcp {} ip={:?} attempts={} lease_remaining_s={} server={:?} discovery_reason={}",
                 label,
-                session.address(),
-                session.attempts,
+                status.address,
+                status.attempts,
                 remaining,
-                session.lease.map(|l| l.server).unwrap_or([0; 4]),
-                session.discovery_reason
+                status.lease.map(|l| l.server).unwrap_or([0; 4]),
+                status.discovery_reason
             ));
             flush_diagnostics(true);
-        } else if attempt_summary || session.tx_failures != previous.transmit_failures {
+        } else if attempt_summary || status.tx_failures != previous.transmit_failures {
             diagnostics::event(format_args!(
                 "dhcp attempts={} transmit_failures={}",
-                session.attempts, session.tx_failures
+                status.attempts, status.tx_failures
             ));
         }
         // Compare against the preceding poll, including polls that emitted no log.
         *previous = ProgressSnapshot {
             state_code: state,
-            dhcp_attempts: session.attempts,
-            transmit_failures: session.tx_failures,
+            dhcp_attempts: status.attempts,
+            transmit_failures: status.tx_failures,
             lease_remaining_seconds: remaining,
         };
     }

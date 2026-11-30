@@ -172,9 +172,7 @@ impl Receiver {
         let journal =
             crate::diagnostics::Journal::open(&mut card, crate::raspi2b::timer::uptime_millis())?;
         #[cfg(feature = "pi-managed")]
-        if journal.boot == 0 {
-            return None;
-        }
+        let boot_number = journal.persistent_boot_number()?;
         if let Some(record) = sd_install::read_boot_record(&mut card) {
             crate::diagnostics::event(format_args!(
                 "boot selection active={} pending={} attempted={} running={}",
@@ -189,7 +187,7 @@ impl Receiver {
             crate::raspi2b::reset::status()
         ));
         #[cfg(feature = "pi-managed")]
-        let authentication = crate::management_auth::Authentication::new(journal.boot);
+        let authentication = crate::management_auth::Authentication::new(boot_number);
         Some(Self {
             card,
             journal,
@@ -236,8 +234,9 @@ impl Receiver {
                 reply[..20].copy_from_slice(packet);
                 reply[4..8].copy_from_slice(&(AUTH_CHALLENGE | REPLY_OPERATION_BIT).to_le_bytes());
                 reply[16..20].fill(0);
-                reply[20..28].copy_from_slice(&self.authentication.boot.to_le_bytes());
-                reply[28..36].copy_from_slice(&self.authentication.sequence.to_le_bytes());
+                let (boot_number, sequence) = self.authentication.challenge();
+                reply[20..28].copy_from_slice(&boot_number.to_le_bytes());
+                reply[28..36].copy_from_slice(&sequence.to_le_bytes());
                 return Some(36);
             }
             match self.authentication.verify(packet) {
@@ -587,7 +586,7 @@ impl Receiver {
 
     /// Refresh cached network fields. STATUS combines this snapshot with current
     /// storage counters; the two groups need not describe the same instant.
-    pub fn network_status(&mut self, session: &crate::network::DhcpSession, link: u32) {
+    pub(super) fn network_status(&mut self, network: &crate::network::DhcpStatus, link: u32) {
         let put = |bytes: &mut [u8], at: usize, value: u32| {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes())
         };
@@ -599,11 +598,11 @@ impl Receiver {
         put(
             &mut self.status,
             status_field::DHCP_STATE,
-            session.state as u32,
+            network.state as u32,
         );
         put(&mut self.status, status_field::LINK, link);
-        self.status[status_field::IP].copy_from_slice(&session.address());
-        if let Some(lease) = session.lease {
+        self.status[status_field::IP].copy_from_slice(&network.address);
+        if let Some(lease) = network.lease {
             self.status[status_field::SUBNET_MASK].copy_from_slice(&lease.subnet_mask);
             self.status[status_field::GATEWAY].copy_from_slice(&lease.gateway);
             self.status[status_field::DHCP_SERVER].copy_from_slice(&lease.server);
@@ -617,48 +616,40 @@ impl Receiver {
             self.status[status_field::LEASE_ADDRESSES].fill(0);
             put(&mut self.status, status_field::LEASE_SECONDS, 0);
         }
-        self.status[status_field::MAC].copy_from_slice(&session.mac_address());
+        self.status[status_field::MAC].copy_from_slice(&network.mac);
         for (at, value) in [
-            (status_field::DHCP_ATTEMPTS, session.attempts),
-            (status_field::NETWORK_TX_FAILURES, session.tx_failures),
-            (status_field::RECEIVED_FRAMES, session.received_frames),
-            (status_field::REJECTED_DHCP, session.rejected_dhcp),
-            (status_field::LEASE_LOSSES, session.lease_losses),
+            (status_field::DHCP_ATTEMPTS, network.attempts),
+            (status_field::NETWORK_TX_FAILURES, network.tx_failures),
+            (status_field::RECEIVED_FRAMES, network.received_frames),
+            (status_field::REJECTED_DHCP, network.rejected_dhcp),
+            (status_field::LEASE_LOSSES, network.lease_losses),
         ] {
             put(&mut self.status, at, value);
         }
         self.status[status_field::LEASE_REMAINING_SECONDS]
-            .copy_from_slice(&session.lease_remaining().to_le_bytes());
+            .copy_from_slice(&network.lease_remaining_seconds.to_le_bytes());
     }
 
     fn fill_storage_status(&mut self) {
         let now = crate::raspi2b::timer::uptime_millis();
+        let journal = self.journal.status();
         for (at, value) in [
             (status_field::UPTIME_MS, now),
-            (status_field::BOOT_NUMBER, self.journal.boot),
-            (status_field::NEWEST_LOG, self.journal.sequence),
-            (
-                status_field::OLDEST_LOG,
-                self.journal
-                    .sequence
-                    .saturating_sub(crate::diagnostics::SECTOR_COUNT - 1)
-                    .max(1),
-            ),
+            (status_field::BOOT_NUMBER, journal.boot_number),
+            (status_field::NEWEST_LOG, journal.newest_sequence),
+            (status_field::OLDEST_LOG, journal.oldest_sequence),
             (status_field::LAST_REQUEST_MS, self.last_request),
         ] {
             self.status[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
         #[cfg(feature = "pi-managed")]
-        let (rejected, authenticated) = (self.authentication.rejected, 1);
+        let (rejected, authenticated) = (self.authentication.rejected_requests(), 1);
         #[cfg(not(feature = "pi-managed"))]
         let (rejected, authenticated) = (0, 0);
         for (at, value) in [
-            (status_field::LOG_WRITE_ERRORS, self.journal.write_errors),
-            (status_field::DROPPED_LOG_LINES, self.journal.dropped_lines),
-            (
-                status_field::CORRUPT_LOG_RECORDS,
-                self.journal.corrupt_records,
-            ),
+            (status_field::LOG_WRITE_ERRORS, journal.write_errors),
+            (status_field::DROPPED_LOG_LINES, journal.dropped_lines),
+            (status_field::CORRUPT_LOG_RECORDS, journal.corrupt_records),
             (status_field::AUTH_REJECTIONS, rejected),
             (status_field::REQUESTS, self.requests),
             (status_field::TX_FAILURES, self.tx_failures),
@@ -667,10 +658,7 @@ impl Receiver {
                 status_field::KERNEL_LIMIT_BYTES,
                 gabix_kernel::loader_protocol::MAX_KERNEL_SIZE,
             ),
-            (
-                status_field::LOG_CAPACITY_SECTORS,
-                crate::diagnostics::SECTOR_COUNT as u32,
-            ),
+            (status_field::LOG_CAPACITY_SECTORS, journal.capacity_sectors),
             (status_field::AUTH_ENABLED, authenticated),
         ] {
             self.status[at..at + 4].copy_from_slice(&value.to_le_bytes());

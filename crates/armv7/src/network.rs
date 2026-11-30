@@ -39,13 +39,27 @@ pub enum LeaseState {
     Rebinding,
 }
 
+pub(super) struct DhcpStatus {
+    pub(super) address: [u8; 4],
+    pub(super) mac: [u8; 6],
+    pub(super) lease: Option<DhcpLease>,
+    pub(super) state: LeaseState,
+    pub(super) lease_remaining_seconds: u64,
+    pub(super) attempts: u32,
+    pub(super) tx_failures: u32,
+    pub(super) received_frames: u32,
+    pub(super) rejected_dhcp: u32,
+    pub(super) lease_losses: u32,
+    pub(super) discovery_reason: &'static str,
+}
+
 pub struct DhcpSession {
     interface: NetworkInterface,
     mdns: gabix_kernel::net::mdns::Host,
     client: DhcpClient,
     offer: Option<DhcpOffer>,
-    pub lease: Option<DhcpLease>,
-    pub state: LeaseState,
+    lease: Option<DhcpLease>,
+    state: LeaseState,
     server_mac: [u8; 6],
     now: u64,
     next_retry: u64,
@@ -53,12 +67,12 @@ pub struct DhcpSession {
     renew_at: u64,
     rebind_at: u64,
     expires_at: u64,
-    pub attempts: u32,
-    pub tx_failures: u32,
-    pub received_frames: u32,
-    pub rejected_dhcp: u32,
-    pub lease_losses: u32,
-    pub discovery_reason: &'static str,
+    attempts: u32,
+    tx_failures: u32,
+    received_frames: u32,
+    rejected_dhcp: u32,
+    lease_losses: u32,
+    discovery_reason: &'static str,
 }
 
 impl DhcpSession {
@@ -111,11 +125,21 @@ impl DhcpSession {
     pub fn poll_discovery(&mut self, device: &mut impl FrameDevice, now_ms: u64) {
         self.mdns.poll(&self.interface, device, now_ms);
     }
-    pub fn mac_address(&self) -> [u8; 6] {
-        self.interface.mac_address()
-    }
-    pub fn lease_remaining(&self) -> u64 {
-        self.expires_at.saturating_sub(self.now)
+
+    pub(super) fn status(&self) -> DhcpStatus {
+        DhcpStatus {
+            address: self.address(),
+            mac: self.interface.mac_address(),
+            lease: self.lease,
+            state: self.state,
+            lease_remaining_seconds: self.expires_at.saturating_sub(self.now),
+            attempts: self.attempts,
+            tx_failures: self.tx_failures,
+            received_frames: self.received_frames,
+            rejected_dhcp: self.rejected_dhcp,
+            lease_losses: self.lease_losses,
+            discovery_reason: self.discovery_reason,
+        }
     }
 
     /// `now` is monotonic elapsed time in seconds.

@@ -3,7 +3,7 @@
 use crate::raspi2b::sdhci::SdCard;
 use gabix_kernel::{boot_record::crc32, device::WritableBlockDevice};
 
-pub const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
+const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
 const MAGIC: &[u8; 8] = b"GBXLOG01";
 const QUEUE_BYTES: usize = 2048;
 const EVENT_TEXT_BYTES: usize = 256;
@@ -50,12 +50,22 @@ pub fn line(text: &[u8]) {
     }
 }
 
+pub(super) struct JournalStatus {
+    pub(super) boot_number: u64,
+    pub(super) newest_sequence: u64,
+    pub(super) oldest_sequence: u64,
+    pub(super) write_errors: u32,
+    pub(super) dropped_lines: u32,
+    pub(super) corrupt_records: u32,
+    pub(super) capacity_sectors: u32,
+}
+
 pub struct Journal {
-    pub boot: u64,
-    pub sequence: u64,
-    pub write_errors: u32,
-    pub dropped_lines: u32,
-    pub corrupt_records: u32,
+    boot: u64,
+    sequence: u64,
+    write_errors: u32,
+    dropped_lines: u32,
+    corrupt_records: u32,
     first_sector: u64,
     buffer: [u8; PAYLOAD],
     used: usize,
@@ -119,6 +129,23 @@ impl Journal {
             return None;
         }
         Some(journal)
+    }
+
+    #[cfg(feature = "pi-managed")]
+    pub(super) fn persistent_boot_number(&self) -> Option<u64> {
+        (self.boot != 0).then_some(self.boot)
+    }
+
+    pub(super) fn status(&self) -> JournalStatus {
+        JournalStatus {
+            boot_number: self.boot,
+            newest_sequence: self.sequence,
+            oldest_sequence: self.sequence.saturating_sub(SECTOR_COUNT - 1).max(1),
+            write_errors: self.write_errors,
+            dropped_lines: self.dropped_lines,
+            corrupt_records: self.corrupt_records,
+            capacity_sectors: SECTOR_COUNT as u32,
+        }
     }
 
     // Split the byte stream across records, even in the middle of a line/UTF-8
