@@ -7,7 +7,7 @@ use super::ipv4::{self, Ipv4Header, IPV4_HEADER_LEN};
 use super::udp::{self, UdpDatagram, UDP_HEADER_LEN};
 
 // Maximum payload carried by the Ethernet header, excluding that header.
-pub const ETHERNET_MTU: usize = 1500;
+const ETHERNET_MTU: usize = 1500;
 const BROADCAST_MAC: [u8; 6] = [0xff; 6];
 const BROADCAST_IP: [u8; 4] = [255; 4];
 pub const MAX_FRAME_LEN: usize = ETHERNET_HEADER_LEN + ETHERNET_MTU;

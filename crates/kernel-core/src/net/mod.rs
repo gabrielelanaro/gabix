@@ -1,7 +1,7 @@
 //! Architecture-independent network packet formats.
 
 pub mod arp;
-pub mod checksum;
+mod checksum;
 pub mod dhcp;
 pub mod ethernet;
 pub mod icmp;

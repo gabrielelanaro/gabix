@@ -105,7 +105,8 @@ extern "C" fn check() {
                     let record =
                         gabix_kernel::boot_record::BootRecord::decode(&bytes, MANAGED_SECTORS)
                             .unwrap();
-                    assert_eq!(record.pending_copy, gabix_kernel::boot_record::NO_COPY);
+                    // The on-disk pending slot uses all ones when no trial is pending.
+                    assert_eq!(record.pending_copy, u32::MAX);
                     assert!(record
                         .copies
                         .iter()

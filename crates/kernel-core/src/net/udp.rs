@@ -8,10 +8,9 @@
 //! destination IP (4), zero (1), protocol (1), and UDP length (2). These extra
 //! bytes are checksum inputs; they are not prepended to the UDP datagram.
 
-use super::checksum;
+use super::{checksum, ipv4::PROTOCOL_UDP};
 
 pub const UDP_HEADER_LEN: usize = 8;
-pub const PROTOCOL_UDP: u8 = 17;
 pub const ECHO_PORT: u16 = 5555;
 
 // RFC 768: zero on the wire means the sender omitted the IPv4 UDP checksum.
@@ -25,7 +24,7 @@ pub struct UdpHeader {
     pub src_port: u16,
     pub dst_port: u16,
     pub length: u16,
-    pub checksum: u16,
+    checksum: u16,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -79,12 +78,7 @@ pub fn write_datagram(
     out[4..6].copy_from_slice(&(length as u16).to_be_bytes());
     out[UDP_HEADER_LEN..length].copy_from_slice(payload);
 
-    let mut pseudo_header = [0u8; IPV4_PSEUDO_HEADER_LEN];
-    pseudo_header[0..4].copy_from_slice(&src_ip);
-    pseudo_header[4..8].copy_from_slice(&dst_ip);
-    pseudo_header[9] = PROTOCOL_UDP;
-    pseudo_header[10..12].copy_from_slice(&(length as u16).to_be_bytes());
-    let checksum = checksum::internet_checksum_parts(&[&pseudo_header, &out[..length]]);
+    let checksum = ipv4_checksum(src_ip, dst_ip, &out[..length]);
     out[6..8].copy_from_slice(
         &(if checksum == 0 {
             COMPUTED_ZERO_CHECKSUM

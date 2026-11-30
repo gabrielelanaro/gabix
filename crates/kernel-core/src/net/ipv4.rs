@@ -30,7 +30,7 @@ pub struct Ipv4Header {
     flags_fragment: u16,
     pub ttl: u8,
     pub protocol: u8,
-    pub checksum: u16,
+    checksum: u16,
     pub src_ip: [u8; 4],
     pub dst_ip: [u8; 4],
 }
@@ -93,9 +93,5 @@ impl Ipv4Header {
         let checksum = checksum::internet_checksum(&header);
         header[10..12].copy_from_slice(&checksum.to_be_bytes());
         header
-    }
-
-    pub fn payload_len(&self) -> usize {
-        self.total_len as usize - IPV4_HEADER_LEN
     }
 }

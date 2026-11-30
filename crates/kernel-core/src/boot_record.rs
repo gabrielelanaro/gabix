@@ -39,7 +39,7 @@ mod mbr_field {
 
 const MAGIC: &[u8; 8] = b"GABIXBT1";
 pub const PARTITION_TYPE: u8 = 0xda;
-pub const NO_COPY: u32 = u32::MAX;
+const NO_COPY: u32 = u32::MAX;
 pub const HANDOFF_ADDRESS: usize = 0x0006_0000;
 const HANDOFF_MAGIC: u32 = 0x4742_5848;
 

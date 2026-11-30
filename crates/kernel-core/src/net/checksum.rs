@@ -1,10 +1,10 @@
 //! Internet checksum helpers used by IPv4, ICMP, and UDP.
 
-pub fn internet_checksum(data: &[u8]) -> u16 {
+pub(super) fn internet_checksum(data: &[u8]) -> u16 {
     internet_checksum_parts(&[data])
 }
 
-pub fn internet_checksum_parts(parts: &[&[u8]]) -> u16 {
+pub(super) fn internet_checksum_parts(parts: &[&[u8]]) -> u16 {
     let mut sum = 0u32;
     // A part can end after the high byte of a word. Carry that byte into
     // the next part so splitting a buffer does not change its checksum.

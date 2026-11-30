@@ -12,14 +12,14 @@ pub const FLAG_ACK: u8 = 0x10;
 
 // RFC 9293 section 3.1: byte ranges in the fixed TCP header.
 mod header_field {
-    pub const SOURCE_PORT: core::ops::Range<usize> = 0..2;
-    pub const DESTINATION_PORT: core::ops::Range<usize> = 2..4;
-    pub const SEQUENCE: core::ops::Range<usize> = 4..8;
-    pub const ACKNOWLEDGMENT: core::ops::Range<usize> = 8..12;
-    pub const DATA_OFFSET: usize = 12;
-    pub const FLAGS: usize = 13;
-    pub const WINDOW: core::ops::Range<usize> = 14..16;
-    pub const CHECKSUM: core::ops::Range<usize> = 16..18;
+    pub(super) const SOURCE_PORT: core::ops::Range<usize> = 0..2;
+    pub(super) const DESTINATION_PORT: core::ops::Range<usize> = 2..4;
+    pub(super) const SEQUENCE: core::ops::Range<usize> = 4..8;
+    pub(super) const ACKNOWLEDGMENT: core::ops::Range<usize> = 8..12;
+    pub(super) const DATA_OFFSET: usize = 12;
+    pub(super) const FLAGS: usize = 13;
+    pub(super) const WINDOW: core::ops::Range<usize> = 14..16;
+    pub(super) const CHECKSUM: core::ops::Range<usize> = 16..18;
 }
 const HEADER_WORD_BYTES: usize = 4;
 const DATA_OFFSET_SHIFT: u32 = 4;
@@ -32,11 +32,11 @@ pub const SYN_HEADER_BYTES: usize = TCP_HEADER_LEN + MSS_OPTION_BYTES;
 
 // IPv4 pseudo-header used only for checksum calculation, not transmitted here.
 mod pseudo_header {
-    pub const BYTE_LEN: usize = 12;
-    pub const SOURCE_IP: core::ops::Range<usize> = 0..4;
-    pub const DESTINATION_IP: core::ops::Range<usize> = 4..8;
-    pub const PROTOCOL: usize = 9;
-    pub const TCP_LENGTH: core::ops::Range<usize> = 10..12;
+    pub(super) const BYTE_LEN: usize = 12;
+    pub(super) const SOURCE_IP: core::ops::Range<usize> = 0..4;
+    pub(super) const DESTINATION_IP: core::ops::Range<usize> = 4..8;
+    pub(super) const PROTOCOL: usize = 9;
+    pub(super) const TCP_LENGTH: core::ops::Range<usize> = 10..12;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,7 +47,7 @@ pub struct TcpHeader {
     pub acknowledgment: u32,
     pub flags: u8,
     pub window: u16,
-    pub header_len: usize,
+    header_len: usize,
 }
 
 pub struct TcpSegment<'a> {

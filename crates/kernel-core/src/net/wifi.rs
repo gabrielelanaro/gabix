@@ -16,7 +16,7 @@ const BEACON: u8 = 0x80;
 pub const DISASSOCIATION: u8 = 0xa0;
 pub const AUTHENTICATION: u8 = 0xb0;
 pub const DEAUTHENTICATION: u8 = 0xc0;
-pub const DATA: u8 = 0x08;
+const DATA: u8 = 0x08;
 pub const DISTRIBUTION_DIRECTION_MASK: u8 = 0b11;
 // IEEE 802.11 reason 3: sending station is leaving the network.
 pub const REASON_STATION_LEAVING: u16 = 3;
