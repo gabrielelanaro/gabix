@@ -13,7 +13,7 @@ const INITIAL_USER_FLAGS: u64 = RFLAGS_FIXED_BIT | RFLAGS_INTERRUPTS_ENABLED;
 
 const INIT_PATH: &str = "/init.elf";
 
-pub fn run(boot_info: &'static BootInfo) -> ! {
+pub fn start_kernel(boot_info: &'static BootInfo) -> ! {
     gabix_kernel::announce_boot(
         &mut *crate::serial::SERIAL1.lock(),
         gabix_kernel::Platform::X86Qemu,

@@ -58,5 +58,5 @@ fn alloc_error(layout: Layout) -> ! {
 
 #[no_mangle]
 pub extern "C" fn _start(boot_info: &'static BootInfo) -> ! {
-    arch::boot::run(boot_info)
+    arch::boot::start_kernel(boot_info)
 }

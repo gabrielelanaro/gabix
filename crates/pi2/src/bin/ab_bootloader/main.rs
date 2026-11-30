@@ -43,7 +43,7 @@ const SD_SECTOR_BYTES: u32 = 512;
 const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
 
 #[no_mangle]
-extern "C" fn main() -> ! {
+extern "C" fn start_bootloader() -> ! {
     clear_boot_handoff();
     let mut uart = Pl011::new(UART_BASE);
     let mut receiver = UploadReceiver::new();

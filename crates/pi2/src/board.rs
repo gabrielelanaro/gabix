@@ -57,7 +57,7 @@ static mut PI_NETWORK: Option<drivers::ethernet::UsbEthernet> = None;
 static mut PI_DHCP: Option<DhcpSession> = None;
 
 gabix_armv7::entry_point!(
-    main,
+    start_kernel,
     include_str!("../../armv7/src/boot.S"),
     UART_BASE, GPIO_BASE, SVC_STACK_TOP, IRQ_STACK_TOP, SEMIHOSTING,
     arm_irq_entry, arm_svc_entry, arm_memory_abort_entry
@@ -69,7 +69,7 @@ fn write_line(console: &mut Pl011, line: &[u8]) {
     console::write_line(console, line);
 }
 
-extern "C" fn main() {
+extern "C" fn start_kernel() {
     #[cfg(feature = "pi-sd-transfer")]
     unsafe {
         boot_trial::begin();

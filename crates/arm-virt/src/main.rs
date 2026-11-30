@@ -23,13 +23,13 @@ const MEMORY: memory::MemoryLayout = memory::MemoryLayout {
 const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
 
 gabix_armv7::entry_point!(
-    main,
+    start_kernel,
     include_str!("../../armv7/src/boot.S"),
     UART_BASE, 0usize, 0x47ff_0000u32, 0x47fe_0000u32, 1u32,
     arm_irq_entry, arm_svc_entry, arm_memory_abort_entry
 );
 
-extern "C" fn main() {
+extern "C" fn start_kernel() {
     let mut console = Pl011::new(UART_BASE);
     gabix_kernel::announce_boot(&mut console, Platform::ArmVirt);
     unsafe { boot_virt(&mut console) };
