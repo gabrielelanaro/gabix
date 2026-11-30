@@ -2,26 +2,28 @@
 //! The caller supplies the memory mapping and copying through load_segments.
 //! Layout: System V ELF ABI, ELF Header and Program Header Entry (Elf32).
 
+use core::ops::Range;
+
 mod header {
-    pub const BYTES: usize = 52;
-    pub const CLASS: usize = 4;
-    pub const BYTE_ORDER: usize = 5;
-    pub const FILE_TYPE: usize = 16;
-    pub const MACHINE: usize = 18;
-    pub const ENTRY_ADDRESS: usize = 24;
-    pub const PROGRAM_TABLE_OFFSET: usize = 28;
-    pub const PROGRAM_ENTRY_BYTES: usize = 42;
-    pub const PROGRAM_ENTRY_COUNT: usize = 44;
+    pub(super) const BYTES: usize = 52;
+    pub(super) const CLASS: usize = 4;
+    pub(super) const BYTE_ORDER: usize = 5;
+    pub(super) const FILE_TYPE: usize = 16;
+    pub(super) const MACHINE: usize = 18;
+    pub(super) const ENTRY_ADDRESS: usize = 24;
+    pub(super) const PROGRAM_TABLE_OFFSET: usize = 28;
+    pub(super) const PROGRAM_ENTRY_BYTES: usize = 42;
+    pub(super) const PROGRAM_ENTRY_COUNT: usize = 44;
 }
 
 mod program_header {
-    pub const BYTES: usize = 32;
-    pub const SEGMENT_TYPE: usize = 0;
-    pub const FILE_OFFSET: usize = 4;
-    pub const VIRTUAL_ADDRESS: usize = 8;
-    pub const FILE_BYTES: usize = 16;
-    pub const MEMORY_BYTES: usize = 20;
-    pub const FLAGS: usize = 24;
+    pub(super) const BYTES: usize = 32;
+    pub(super) const SEGMENT_TYPE: usize = 0;
+    pub(super) const FILE_OFFSET: usize = 4;
+    pub(super) const VIRTUAL_ADDRESS: usize = 8;
+    pub(super) const FILE_BYTES: usize = 16;
+    pub(super) const MEMORY_BYTES: usize = 20;
+    pub(super) const FLAGS: usize = 24;
 }
 
 const ELF_MAGIC: &[u8; 4] = b"\x7fELF";
@@ -30,6 +32,8 @@ const LITTLE_ENDIAN: u8 = 1;
 const EXECUTABLE: u16 = 2;
 const ARM_MACHINE: u16 = 40;
 const LOAD_SEGMENT: u32 = 1;
+const EXECUTE_FLAG: u32 = 1;
+const ARM_INSTRUCTION_BYTES: usize = 4;
 
 pub struct Elf32<'a> {
     bytes: &'a [u8],
@@ -44,17 +48,14 @@ pub struct Elf32<'a> {
 pub struct LoadSegment<'a> {
     pub virtual_address: u32,
     pub memory_size: u32,
-    pub flags: u32,
+    executable: bool,
     pub data: &'a [u8],
 }
 
 impl<'a> Elf32<'a> {
     pub fn parse(bytes: &'a [u8]) -> Option<Self> {
         if bytes.len() < header::BYTES
-            || !bytes[..ELF_MAGIC.len()]
-                .iter()
-                .zip(ELF_MAGIC)
-                .all(|(left, right)| left == right)
+            || !bytes.starts_with(ELF_MAGIC)
             || bytes[header::CLASS] != ELF32_CLASS
             || bytes[header::BYTE_ORDER] != LITTLE_ENDIAN
             || read_u16(bytes, header::FILE_TYPE) != EXECUTABLE
@@ -81,14 +82,34 @@ impl<'a> Elf32<'a> {
         })
     }
 
-    pub fn entry(&self) -> u32 {
-        self.entry
+    /// Check every loadable segment against the allowed addresses. The entry
+    /// must be aligned and its first ARM instruction must be in executable file data.
+    pub fn validate_arm_entry(&self, allowed: Range<u32>) -> bool {
+        if self.entry as usize % ARM_INSTRUCTION_BYTES != 0 {
+            return false;
+        }
+
+        let mut entry_has_code = false;
+        let entry = self.load_segments(allowed, |segment| {
+            if segment.executable {
+                entry_has_code |= self
+                    .entry
+                    .checked_sub(segment.virtual_address)
+                    .and_then(|offset| segment.data.get(offset as usize..))
+                    .is_some_and(|bytes| bytes.len() >= ARM_INSTRUCTION_BYTES);
+            }
+        });
+        entry.is_some() && entry_has_code
     }
 
-    /// Visit loadable entries in file order. A false callback result stops the
-    /// walk; previous callback effects are retained. Address/permission policy
-    /// belongs to the caller; this parser checks the segment's file bounds.
-    pub fn load_segments(&self, mut load: impl FnMut(LoadSegment<'a>) -> bool) -> bool {
+    /// Visit loadable segments in file order and return the entry address.
+    /// A segment with invalid file or memory bounds stops the walk.
+    /// Earlier callback effects are retained.
+    pub fn load_segments(
+        &self,
+        allowed: Range<u32>,
+        mut load: impl FnMut(LoadSegment<'a>),
+    ) -> Option<u32> {
         for index in 0..self.program_count {
             let header = self.program_offset + index * self.program_size;
             if read_u32(self.bytes, header + program_header::SEGMENT_TYPE) != LOAD_SEGMENT {
@@ -99,24 +120,26 @@ impl<'a> Elf32<'a> {
             let virtual_address = read_u32(self.bytes, header + program_header::VIRTUAL_ADDRESS);
             let file_size = read_u32(self.bytes, header + program_header::FILE_BYTES) as usize;
             let memory_size = read_u32(self.bytes, header + program_header::MEMORY_BYTES);
-            let flags = read_u32(self.bytes, header + program_header::FLAGS);
-            let Some(file_end) = file_offset.checked_add(file_size) else {
-                return false;
-            };
-            if file_end > self.bytes.len() || file_size > memory_size as usize {
-                return false;
+            let executable =
+                read_u32(self.bytes, header + program_header::FLAGS) & EXECUTE_FLAG != 0;
+            let file_end = file_offset.checked_add(file_size)?;
+            let memory_end = virtual_address.checked_add(memory_size)?;
+            if file_end > self.bytes.len()
+                || file_size > memory_size as usize
+                || virtual_address < allowed.start
+                || memory_end > allowed.end
+            {
+                return None;
             }
 
-            if !load(LoadSegment {
+            load(LoadSegment {
                 virtual_address,
                 memory_size,
-                flags,
+                executable,
                 data: &self.bytes[file_offset..file_end],
-            }) {
-                return false;
-            }
+            });
         }
-        true
+        Some(self.entry)
     }
 }
 

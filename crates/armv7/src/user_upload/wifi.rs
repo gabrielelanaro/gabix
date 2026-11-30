@@ -105,26 +105,12 @@ pub fn command(
 
 fn load(bytes: &[u8]) -> Option<u32> {
     let elf = Elf32::parse(bytes)?;
-    let entry = elf.entry();
-    let mut executable_entry = false;
     // Validate every segment before copying any. The bootstrap ABI runs ARM
     // instructions and accepts only the user image range supported by write().
-    let valid = elf.load_segments(|s| {
-        let Some(end) = s.virtual_address.checked_add(s.memory_size) else {
-            return false;
-        };
-        if s.virtual_address < memory::PROCESS_BASE || end > memory::PROCESS_END {
-            return false;
-        }
-        if s.flags & 1 != 0 && entry >= s.virtual_address {
-            executable_entry |= (entry - s.virtual_address) as usize + 4 <= s.data.len();
-        }
-        true
-    });
-    if !valid || !executable_entry || entry % 4 != 0 {
+    if !elf.validate_arm_entry(memory::PROCESS_BASE..memory::PROCESS_END) {
         return None;
     }
-    unsafe { user::load_elf(bytes) }
+    unsafe { user::load_elf_image(elf) }
 }
 
 pub fn run_pending() {

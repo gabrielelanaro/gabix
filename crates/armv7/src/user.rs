@@ -36,27 +36,25 @@ pub fn loaded_entry() -> Option<u32> {
 /// destination RAM, ensure the input does not overlap it, and arrange instruction
 /// cache synchronization before entry when required. This helper does not do it.
 pub unsafe fn load_elf(bytes: &[u8]) -> Option<u32> {
-    let elf = Elf32::parse(bytes)?;
-    let loaded = elf.load_segments(|segment| {
-        let Some(end) = segment.virtual_address.checked_add(segment.memory_size) else {
-            return false;
-        };
-        if segment.virtual_address < USER_IMAGE_START || end > USER_STACK_TOP - STACK_RESERVED_BYTES
-        {
-            return false;
-        }
+    load_elf_image(Elf32::parse(bytes)?)
+}
 
-        crate::memory::allow_user_range(segment.virtual_address, segment.memory_size);
-        let destination = segment.virtual_address as *mut u8;
-        // ELF memory size includes zero-initialized storage such as .bss.
-        // Clear the whole region, then copy the bytes actually present in the file.
-        core::ptr::write_bytes(destination, 0, segment.memory_size as usize);
-        for (offset, byte) in segment.data.iter().enumerate() {
-            core::ptr::write_volatile(destination.add(offset), *byte);
-        }
-        true
-    });
-    loaded.then_some(elf.entry())
+/// Map and copy an ELF image into the bootstrap user address range.
+/// Safety: the same requirements as `load_elf` apply.
+pub(crate) unsafe fn load_elf_image(elf: Elf32<'_>) -> Option<u32> {
+    elf.load_segments(
+        USER_IMAGE_START..USER_STACK_TOP - STACK_RESERVED_BYTES,
+        |segment| {
+            crate::memory::allow_user_range(segment.virtual_address, segment.memory_size);
+            let destination = segment.virtual_address as *mut u8;
+            // ELF memory size includes zero-initialized storage such as .bss.
+            // Clear the whole region, then copy the bytes actually present in the file.
+            core::ptr::write_bytes(destination, 0, segment.memory_size as usize);
+            for (offset, byte) in segment.data.iter().enumerate() {
+                core::ptr::write_volatile(destination.add(offset), *byte);
+            }
+        },
+    )
 }
 
 /// Start ARM user instructions using the current address space.
