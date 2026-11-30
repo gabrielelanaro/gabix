@@ -1,11 +1,8 @@
 //! Boot confirmation happens when the SD-backed service reaches its UART loop.
 use crate::raspi2b::{reset, sdhci::SdCard};
-use gabix_kernel::boot_record::{
-    crc32, find_partition, handoff_field, BootRecord, HANDOFF_ADDRESS, HANDOFF_MAGIC, NO_COPY,
-};
+use gabix_kernel::boot_record::{find_partition, BootHandoff, BootRecord, HANDOFF_ADDRESS};
 use gabix_kernel::device::WritableBlockDevice;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
-const SECTOR_BYTES: u64 = 512;
 const TRIAL_WATCHDOG_SECONDS: u32 = 15;
 // Single-core boot/service state. A failed confirmation keeps the trial active.
 static mut TRIAL: Option<(u64, u32)> = None;
@@ -13,32 +10,24 @@ static mut TRIAL: Option<(u64, u32)> = None;
 /// Consume the RAM handoff once, validate it and match its CRC to this image.
 /// Safety: boot-time exclusive access; the handoff and image RAM must be readable.
 pub unsafe fn begin() {
-    let mut bytes = [0u8; handoff_field::BYTE_LEN];
+    let mut bytes = [0u8; BootHandoff::BYTE_LEN];
     for (i, byte) in bytes.iter_mut().enumerate() {
         *byte = core::ptr::read_volatile((HANDOFF_ADDRESS + i) as *const u8);
     }
     // Clear the magic even if validation fails, preventing later reuse.
     core::ptr::write_volatile(HANDOFF_ADDRESS as *mut u32, 0);
-    let word = |field: core::ops::Range<usize>| {
-        u32::from_le_bytes(bytes[field].try_into().unwrap())
+    let Some(handoff) = BootHandoff::decode(&bytes) else {
+        return;
     };
-    let length = word(handoff_field::IMAGE_LENGTH) as usize;
-    if word(handoff_field::MAGIC) != HANDOFF_MAGIC
-        || word(handoff_field::CHECKSUM) != crc32(&bytes[handoff_field::CHECKSUM_INPUT])
-        || word(handoff_field::COPY_INDEX) > 1
-        || length == 0
-        || length > gabix_kernel::loader_protocol::MAX_KERNEL_SIZE as usize
-    {
+    // A UART-uploaded kernel may encounter a stale handoff from a reset.
+    let image = core::slice::from_raw_parts(
+        DEVELOPMENT_KERNEL_ADDRESS as *const u8,
+        handoff.image_length(),
+    );
+    let Some(attempt) = handoff.match_image(image) else {
         return;
-    }
-    // A UART-uploaded kernel must not confirm a stale handoff left by a reset.
-    if crc32(core::slice::from_raw_parts(DEVELOPMENT_KERNEL_ADDRESS as *const u8, length)) != word(handoff_field::IMAGE_CRC) {
-        return;
-    }
-    TRIAL = Some((
-        u64::from_le_bytes(bytes[handoff_field::RECORD_SECTOR].try_into().unwrap()),
-        word(handoff_field::COPY_INDEX),
-    ));
+    };
+    TRIAL = Some(attempt);
     reset::arm_deadman(TRIAL_WATCHDOG_SECONDS);
 }
 pub fn is_active() -> bool {
@@ -86,14 +75,10 @@ pub struct KernelTarget {
 impl KernelTarget {
     pub fn select(card: &mut SdCard, length: u32) -> Option<Self> {
         let (record_sector, record) = read_partition_record(card, None)?;
-        let index = 1 - record.active_copy;
-        let copy = record.copies[index];
-        if length as u64 > copy.capacity_sectors * SECTOR_BYTES {
-            return None;
-        }
+        let (index, offset) = record.inactive_target(length)?;
         Some(Self {
             record_sector,
-            image_sector: record_sector + copy.offset_sectors,
+            image_sector: record_sector + offset,
             index,
             length,
         })
@@ -105,26 +90,22 @@ impl KernelTarget {
 
     /// Clear the target's descriptor before writing any image bytes.
     pub fn invalidate(&self, card: &mut SdCard) -> bool {
-        self.persist(card, 0, 0, NO_COPY)
+        self.persist(card, None)
     }
 
     /// Mark the verified upload pending for the next boot trial.
     pub fn publish(&self, card: &mut SdCard, crc: u32) -> bool {
-        self.persist(card, self.length, crc, self.index as u32)
+        self.persist(card, Some((self.length, crc)))
     }
 
-    fn persist(&self, card: &mut SdCard, length: u32, crc: u32, pending: u32) -> bool {
-        let Some((start, mut record)) = read_partition_record(card, Some(self.record_sector)) else {
+    fn persist(&self, card: &mut SdCard, image: Option<(u32, u32)>) -> bool {
+        let Some((start, mut record)) = read_partition_record(card, Some(self.record_sector))
+        else {
             return false;
         };
-        if record.active_copy == self.index {
+        if !record.set_inactive_image(self.index, image) {
             return false;
         }
-        record.copies[self.index].image_bytes = length;
-        record.copies[self.index].image_crc32 = crc;
-        record.pending_copy = pending;
-        record.attempted_mask = 0;
-        record.running_copy = NO_COPY;
         write_partition_record(card, start, &record).is_some()
     }
 }

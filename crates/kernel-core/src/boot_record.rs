@@ -8,52 +8,50 @@ const CRC32_REFLECTED_POLYNOMIAL: u32 = 0xedb8_8320;
 
 // Byte offsets in the single-sector record. Every integer is little-endian.
 mod field {
-    pub const VERSION: usize = 8;
-    pub const ACTIVE_COPY: usize = 12;
-    pub const COPIES: [usize; 2] = [16, 40];
-    pub const PENDING_COPY: usize = 64;
-    pub const ATTEMPTED_MASK: usize = 68;
-    pub const RUNNING_COPY: usize = 72;
-    pub const CHECKSUM: usize = 508;
+    pub(super) const VERSION: usize = 8;
+    pub(super) const ACTIVE_COPY: usize = 12;
+    pub(super) const COPIES: [usize; 2] = [16, 40];
+    pub(super) const PENDING_COPY: usize = 64;
+    pub(super) const ATTEMPTED_MASK: usize = 68;
+    pub(super) const RUNNING_COPY: usize = 72;
+    pub(super) const CHECKSUM: usize = 508;
 }
 
 // Each copy descriptor occupies 24 bytes: two u64 sector counts and two u32s.
 mod copy_field {
-    pub const BYTES: usize = 24;
-    pub const CAPACITY: usize = 8;
-    pub const IMAGE_BYTES: usize = 16;
-    pub const IMAGE_CRC: usize = 20;
+    pub(super) const BYTES: usize = 24;
+    pub(super) const CAPACITY: usize = 8;
+    pub(super) const IMAGE_BYTES: usize = 16;
+    pub(super) const IMAGE_CRC: usize = 20;
 }
 
 // MBR primary entries, as in UEFI 2.10 section 5.2.1. This module is also
 // built without the filesystem feature for the resident loader.
 mod mbr_field {
-    pub const TABLE: core::ops::Range<usize> = 446..510;
-    pub const SIGNATURE_OFFSET: usize = 510;
-    pub const SIGNATURE: [u8; 2] = [0x55, 0xaa];
-    pub const ENTRY_BYTES: usize = 16;
-    pub const PARTITION_TYPE: usize = 4;
-    pub const START_SECTOR: usize = 8;
-    pub const SECTOR_COUNT: usize = 12;
+    pub(super) const TABLE: core::ops::Range<usize> = 446..510;
+    pub(super) const SIGNATURE_OFFSET: usize = 510;
+    pub(super) const SIGNATURE: [u8; 2] = [0x55, 0xaa];
+    pub(super) const ENTRY_BYTES: usize = 16;
+    pub(super) const PARTITION_TYPE: usize = 4;
+    pub(super) const START_SECTOR: usize = 8;
+    pub(super) const SECTOR_COUNT: usize = 12;
 }
 
-pub const MAGIC: &[u8; 8] = b"GABIXBT1";
+const MAGIC: &[u8; 8] = b"GABIXBT1";
 pub const PARTITION_TYPE: u8 = 0xda;
 pub const NO_COPY: u32 = u32::MAX;
 pub const HANDOFF_ADDRESS: usize = 0x0006_0000;
-pub const HANDOFF_MAGIC: u32 = 0x4742_5848;
+const HANDOFF_MAGIC: u32 = 0x4742_5848;
 
-/// Little-endian RAM message from the SD loader to the running kernel.
-/// This describes the attempted image; the persistent boot record stays on SD.
-pub mod handoff_field {
-    pub const BYTE_LEN: usize = 28;
-    pub const MAGIC: core::ops::Range<usize> = 0..4;
-    pub const RECORD_SECTOR: core::ops::Range<usize> = 4..12;
-    pub const COPY_INDEX: core::ops::Range<usize> = 12..16;
-    pub const IMAGE_LENGTH: core::ops::Range<usize> = 16..20;
-    pub const IMAGE_CRC: core::ops::Range<usize> = 20..24;
-    pub const CHECKSUM: core::ops::Range<usize> = 24..28;
-    pub const CHECKSUM_INPUT: core::ops::Range<usize> = 0..24;
+// Little-endian RAM message from the SD loader to the running kernel.
+mod handoff_field {
+    pub(super) const MAGIC: core::ops::Range<usize> = 0..4;
+    pub(super) const RECORD_SECTOR: core::ops::Range<usize> = 4..12;
+    pub(super) const COPY_INDEX: core::ops::Range<usize> = 12..16;
+    pub(super) const IMAGE_LENGTH: core::ops::Range<usize> = 16..20;
+    pub(super) const IMAGE_CRC: core::ops::Range<usize> = 20..24;
+    pub(super) const CHECKSUM: core::ops::Range<usize> = 24..28;
+    pub(super) const CHECKSUM_INPUT: core::ops::Range<usize> = 0..24;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +60,62 @@ pub struct KernelCopy {
     pub capacity_sectors: u64,
     pub image_bytes: u32,
     pub image_crc32: u32,
+}
+
+/// Identity of the attempted image sent in RAM to the running kernel.
+pub struct BootHandoff {
+    record_sector: u64,
+    copy_index: u32,
+    image_bytes: u32,
+    image_crc: u32,
+}
+
+impl BootHandoff {
+    pub const BYTE_LEN: usize = 28;
+
+    pub fn encode(record_sector: u64, index: u32, copy: KernelCopy) -> [u8; Self::BYTE_LEN] {
+        let mut bytes = [0; Self::BYTE_LEN];
+        bytes[handoff_field::MAGIC].copy_from_slice(&HANDOFF_MAGIC.to_le_bytes());
+        bytes[handoff_field::RECORD_SECTOR].copy_from_slice(&record_sector.to_le_bytes());
+        bytes[handoff_field::COPY_INDEX].copy_from_slice(&index.to_le_bytes());
+        bytes[handoff_field::IMAGE_LENGTH].copy_from_slice(&copy.image_bytes.to_le_bytes());
+        bytes[handoff_field::IMAGE_CRC].copy_from_slice(&copy.image_crc32.to_le_bytes());
+        let checksum = crc32(&bytes[handoff_field::CHECKSUM_INPUT]);
+        bytes[handoff_field::CHECKSUM].copy_from_slice(&checksum.to_le_bytes());
+        bytes
+    }
+
+    pub fn decode(bytes: &[u8; Self::BYTE_LEN]) -> Option<Self> {
+        let word = |field: core::ops::Range<usize>| u32_at(bytes, field.start);
+        let copy_index = word(handoff_field::COPY_INDEX);
+        let image_bytes = word(handoff_field::IMAGE_LENGTH);
+        if word(handoff_field::MAGIC) != HANDOFF_MAGIC
+            || word(handoff_field::CHECKSUM) != crc32(&bytes[handoff_field::CHECKSUM_INPUT])
+            || copy_index as usize >= COPY_COUNT
+            || image_bytes == 0
+            || image_bytes > crate::loader_protocol::MAX_KERNEL_SIZE
+        {
+            return None;
+        }
+        Some(Self {
+            record_sector: u64::from_le_bytes(
+                bytes[handoff_field::RECORD_SECTOR].try_into().unwrap(),
+            ),
+            copy_index,
+            image_bytes,
+            image_crc: word(handoff_field::IMAGE_CRC),
+        })
+    }
+
+    pub fn image_length(&self) -> usize {
+        self.image_bytes as usize
+    }
+
+    /// Return the record sector and copy index if the running image matches.
+    pub fn match_image(self, image: &[u8]) -> Option<(u64, u32)> {
+        (image.len() == self.image_length() && crc32(image) == self.image_crc)
+            .then_some((self.record_sector, self.copy_index))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,7 +216,7 @@ impl BootRecord {
     /// Select pending, then confirmed, then the other copy, skipping attempts.
     /// This updates only the in-memory record. The loader must persist it before
     /// executing the image so a reset advances to the remaining copy.
-    pub fn next_attempt(&mut self) -> Option<usize> {
+    pub fn next_attempt(&mut self) -> Option<(u32, KernelCopy)> {
         for index in [
             self.pending_copy,
             self.active_copy as u32,
@@ -174,10 +228,37 @@ impl BootRecord {
             {
                 self.attempted_mask |= 1 << index;
                 self.running_copy = index;
-                return Some(index as usize);
+                return Some((index, self.copies[index as usize]));
             }
         }
         None
+    }
+
+    /// Choose the inactive copy for an upload of this length. Return the index
+    /// and the first sector relative to the kernel partition.
+    pub fn inactive_target(&self, length: u32) -> Option<(usize, u64)> {
+        let index = 1 - self.active_copy;
+        let copy = self.copies[index];
+        (u64::from(length) <= copy.capacity_sectors * SECTOR_BYTES as u64)
+            .then_some((index, copy.offset_sectors))
+    }
+
+    /// Clear the inactive copy before writing, or mark the verified image
+    /// pending. The caller persists the updated record before advancing.
+    pub fn set_inactive_image(&mut self, index: usize, image: Option<(u32, u32)>) -> bool {
+        if index >= COPY_COUNT || index == self.active_copy {
+            return false;
+        }
+        let (length, crc, pending) = match image {
+            Some((length, crc)) => (length, crc, index as u32),
+            None => (0, 0, NO_COPY),
+        };
+        self.copies[index].image_bytes = length;
+        self.copies[index].image_crc32 = crc;
+        self.pending_copy = pending;
+        self.attempted_mask = 0;
+        self.running_copy = NO_COPY;
+        true
     }
 
     /// Promote the selected attempt and clear trial state in memory. The caller
@@ -314,16 +395,39 @@ mod tests {
     #[test]
     fn test_failed_trial_uses_previous_then_recovery() {
         let mut state = BootRecord::decode(&record(), 262144).unwrap();
-        state.pending_copy = 1;
-        assert_eq!(state.next_attempt(), Some(1));
+        let (index, offset) = state.inactive_target(68028).unwrap();
+        assert_eq!((index, offset), (1, 67584));
+        assert!(!state.set_inactive_image(0, None));
+        assert!(state.set_inactive_image(index, None));
+        assert!(state.set_inactive_image(index, Some((68028, 0))));
+        assert_eq!(state.next_attempt().map(|(index, _)| index), Some(1));
         let mut rebooted = BootRecord::decode(&state.encode(), 262144).unwrap();
-        assert_eq!(rebooted.next_attempt(), Some(0));
+        assert_eq!(rebooted.next_attempt().map(|(index, _)| index), Some(0));
         let mut rebooted = BootRecord::decode(&rebooted.encode(), 262144).unwrap();
         assert_eq!(rebooted.next_attempt(), None);
         assert!(rebooted.confirm(0));
         assert_eq!(rebooted.active_copy, 0);
-        assert_eq!(rebooted.next_attempt(), Some(0));
+        assert_eq!(rebooted.next_attempt().map(|(index, _)| index), Some(0));
     }
+    #[test]
+    fn test_handoff_rejects_stale_image() {
+        let image = b"kernel image";
+        let copy = KernelCopy {
+            offset_sectors: 2048,
+            capacity_sectors: 65536,
+            image_bytes: image.len() as u32,
+            image_crc32: crc32(image),
+        };
+        let bytes = BootHandoff::encode(131072, 1, copy);
+        let handoff = BootHandoff::decode(&bytes).unwrap();
+        assert_eq!(handoff.match_image(image), Some((131072, 1)));
+        let handoff = BootHandoff::decode(&bytes).unwrap();
+        assert_eq!(handoff.match_image(b"other kernel"), None);
+        let mut corrupted = bytes;
+        corrupted[4] ^= 1;
+        assert!(BootHandoff::decode(&corrupted).is_none());
+    }
+
     #[test]
     fn test_partition_rejects_overlap_and_card_overrun() {
         let mut mbr = [0; 512];

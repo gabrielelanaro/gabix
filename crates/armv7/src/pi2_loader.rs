@@ -127,7 +127,9 @@ fn handle_event(uart: &Uart, event: UploadEvent) {
 // Record I/O failure returns to UART immediately; an image read/CRC failure
 // advances to the next copy. Confirmation is done later by the running kernel.
 fn try_sd_boot(uart: &Uart) {
-    use gabix_kernel::boot_record::{find_partition, update_crc, BootRecord};
+    use gabix_kernel::boot_record::{
+        find_partition, update_crc, BootHandoff, BootRecord, HANDOFF_ADDRESS,
+    };
     use gabix_kernel::device::WritableBlockDevice;
     use gabix_kernel::loader_protocol::MAX_KERNEL_SIZE;
     reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
@@ -137,7 +139,7 @@ fn try_sd_boot(uart: &Uart) {
         let (partition_start, partition_sectors) = find_partition(&mbr, card.sector_count())?;
         let bytes = card.try_read_sector(partition_start)?;
         let mut record = BootRecord::decode(&bytes, partition_sectors)?;
-        while let Some(index) = record.next_attempt() {
+        while let Some((index, selected)) = record.next_attempt() {
             // Persist the attempt before loading or executing anything. If the
             // watchdog resets us, the next boot skips this unconfirmed copy.
             let bytes = record.encode();
@@ -146,9 +148,8 @@ fn try_sd_boot(uart: &Uart) {
                 return None;
             }
             uart.write(b"GABIX SD TRY ");
-            uart.write_hex32(index as u32);
+            uart.write_hex32(index);
             uart.write(b"\r\n");
-            let selected = record.copies[index];
             if selected.image_bytes > MAX_KERNEL_SIZE {
                 continue;
             }
@@ -174,12 +175,10 @@ fn try_sd_boot(uart: &Uart) {
                 uart.write(b"GABIX SD COPY INVALID\r\n");
                 continue;
             }
-            write_boot_handoff(
-                partition_start,
-                index as u32,
-                selected.image_bytes,
-                selected.image_crc32,
-            );
+            let handoff = BootHandoff::encode(partition_start, index, selected);
+            for (offset, byte) in handoff.into_iter().enumerate() {
+                core::ptr::write_volatile((HANDOFF_ADDRESS + offset) as *mut u8, byte);
+            }
             uart.write(b"GABIX SD KERNEL VERIFIED\r\n");
             uart.flush();
             // Discard cached instructions before branching to the verified image.
@@ -198,22 +197,6 @@ fn try_sd_boot(uart: &Uart) {
     clear_boot_handoff();
     if outcome.is_none() {
         uart.write(b"GABIX SD BOOT UNAVAILABLE; UART READY\r\n");
-    }
-}
-
-#[cfg(feature = "pi-sd-loader")]
-unsafe fn write_boot_handoff(record_sector: u64, index: u32, length: u32, crc: u32) {
-    use gabix_kernel::boot_record::{crc32, handoff_field, HANDOFF_ADDRESS, HANDOFF_MAGIC};
-    let mut bytes = [0u8; handoff_field::BYTE_LEN];
-    bytes[handoff_field::MAGIC].copy_from_slice(&HANDOFF_MAGIC.to_le_bytes());
-    bytes[handoff_field::RECORD_SECTOR].copy_from_slice(&record_sector.to_le_bytes());
-    bytes[handoff_field::COPY_INDEX].copy_from_slice(&index.to_le_bytes());
-    bytes[handoff_field::IMAGE_LENGTH].copy_from_slice(&length.to_le_bytes());
-    bytes[handoff_field::IMAGE_CRC].copy_from_slice(&crc.to_le_bytes());
-    let checksum = crc32(&bytes[handoff_field::CHECKSUM_INPUT]);
-    bytes[handoff_field::CHECKSUM].copy_from_slice(&checksum.to_le_bytes());
-    for (offset, byte) in bytes.into_iter().enumerate() {
-        core::ptr::write_volatile((HANDOFF_ADDRESS + offset) as *mut u8, byte);
     }
 }
 
