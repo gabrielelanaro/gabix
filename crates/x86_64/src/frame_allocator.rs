@@ -1,6 +1,6 @@
 //! x86 boot-memory adapter for the shared physical-frame allocator.
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use bootloader::bootinfo::{MemoryMap, MemoryRegionType};
 use gabix_kernel::memory::{FrameAllocator, FRAME_SIZE};
 use lazy_static::lazy_static;

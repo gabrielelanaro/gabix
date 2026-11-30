@@ -1,6 +1,6 @@
 //! Bounded Ethernet uploads into staging storage or the inactive kernel copy.
 //! UDP retries acknowledge only sectors already written and read back.
-use crate::{boot_trial::KernelTarget, raspi2b::sdhci::SdCard, sd_install};
+use crate::{boot_trial::KernelTarget, drivers::shared_card::SharedCard, sd_install};
 use gabix_kernel::boot_record::{crc32, update_crc};
 use gabix_kernel::device::WritableBlockDevice;
 
@@ -117,7 +117,7 @@ impl UploadTarget {
 pub struct Receiver {
     #[cfg(feature = "pi-ram-probes")]
     probe: crate::ram_probe::Runner,
-    card: SdCard,
+    card: SharedCard,
     journal: crate::diagnostics::Journal,
     #[cfg(feature = "pi-managed")]
     authentication: crate::management_auth::Authentication,
@@ -141,8 +141,7 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    pub unsafe fn initialize() -> Option<Self> {
-        let mut card = SdCard::initialize()?;
+    pub fn initialize(mut card: SharedCard) -> Option<Self> {
         sd_install::validate_staging_card(&mut card)?;
         let header = card.try_read_sector(HEADER_SECTOR)?;
         // A valid header identifies previously claimed staging storage. It does
@@ -153,7 +152,7 @@ impl Receiver {
             // First use requires an empty region, not merely an empty header.
             for sector in HEADER_SECTOR..END_SECTOR {
                 if sector % 64 == 0 {
-                    crate::raspi2b::reset::arm_deadman(15);
+                    crate::drivers::reset::arm_deadman(15);
                 }
                 if card.try_read_sector(sector)? != [0; 512] {
                     return None;
@@ -170,7 +169,7 @@ impl Receiver {
         }
         let verified = owned && word(&header, disk_field::COMPLETE) == 1;
         let journal =
-            crate::diagnostics::Journal::open(&mut card, crate::raspi2b::timer::uptime_millis())?;
+            crate::diagnostics::Journal::open(&mut card, crate::drivers::timer::uptime_millis())?;
         #[cfg(feature = "pi-managed")]
         let boot_number = journal.persistent_boot_number()?;
         if let Some(record) = sd_install::read_boot_record(&mut card) {
@@ -184,7 +183,7 @@ impl Receiver {
         }
         crate::diagnostics::event(format_args!(
             "reset_status_raw={:#x}",
-            crate::raspi2b::reset::status()
+            crate::drivers::reset::status()
         ));
         #[cfg(feature = "pi-managed")]
         let authentication = crate::management_auth::Authentication::new(boot_number);
@@ -271,7 +270,7 @@ impl Receiver {
             return None;
         }
         self.requests = self.requests.saturating_add(1);
-        self.last_request = crate::raspi2b::timer::uptime_millis();
+        self.last_request = crate::drivers::timer::uptime_millis();
         let operation = word(packet, wire_field::OPERATION);
         let session = word(packet, wire_field::SESSION);
         let argument = word(packet, wire_field::ARGUMENT);
@@ -570,11 +569,11 @@ impl Receiver {
     }
 
     pub fn maintenance(&mut self, critical: bool) {
-        let now = crate::raspi2b::timer::uptime_millis();
+        let now = crate::drivers::timer::uptime_millis();
         self.journal.drain(&mut self.card, now, critical);
         if self.reboot_at.map(|at| now >= at).unwrap_or(false) {
             self.journal.flush(&mut self.card, now);
-            crate::raspi2b::reset::reset();
+            crate::drivers::reset::reset();
         }
     }
 
@@ -631,7 +630,7 @@ impl Receiver {
     }
 
     fn fill_storage_status(&mut self) {
-        let now = crate::raspi2b::timer::uptime_millis();
+        let now = crate::drivers::timer::uptime_millis();
         let journal = self.journal.status();
         for (at, value) in [
             (status_field::UPTIME_MS, now),
@@ -653,7 +652,7 @@ impl Receiver {
             (status_field::AUTH_REJECTIONS, rejected),
             (status_field::REQUESTS, self.requests),
             (status_field::TX_FAILURES, self.tx_failures),
-            (status_field::RESET_STATUS, crate::raspi2b::reset::status()),
+            (status_field::RESET_STATUS, crate::drivers::reset::status()),
             (
                 status_field::KERNEL_LIMIT_BYTES,
                 gabix_kernel::loader_protocol::MAX_KERNEL_SIZE,

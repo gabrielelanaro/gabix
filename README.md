@@ -10,6 +10,48 @@ Start with the [course map](learn/reference/modules.html) or the
 Run `python3 scripts/build-architecture-map.py` to explore
 the current directory tree and its placement findings in `target/architecture-map.html`.
 
+## Where new modules go
+
+Choose the package that owns the behavior. Declare a module in its parent and
+give its source the same name. For example, the Pi's `crate::drivers::timer`
+lives at `crates/pi2/src/drivers/timer.rs`. A directory groups child modules.
+Types and functions can live together in the module that owns their state.
+
+| If the code needs… | Put it here |
+| --- | --- |
+| QEMU virt device registers or board wiring | `crates/arm-virt/src/` |
+| Pi 2 hardware, firmware, or board policy | `crates/pi2/src/` |
+| ARMv7 registers, exception frames, or an implementation common to both ARM boards | `crates/armv7/src/` |
+| x86 CPU state, boot, or devices | `crates/x86_64/src/` |
+| A portable kernel interface or behavior shared across targets | `crates/kernel-core/src/` |
+
+Board kernels wire devices together in `main.rs`. Put hardware drivers under
+`src/drivers/` and board services alongside that directory. For example, both
+ARM boards have a `drivers/timer.rs`. Each board acknowledges its own timer
+interrupt and calls the scheduler in `armv7`. The virt memory probe and fallback
+user image belong beside `main.rs` because startup uses them directly.
+
+Each architecture decodes its userspace syscall arguments and owns its process
+descriptor tables. On `open`, the architecture's file handler asks the shared
+[VFS](crates/kernel-core/src/fs/vfs.rs) to resolve the path, then inserts the
+open file into the process's [descriptor table](crates/kernel-core/src/io.rs).
+On `read` or `write`, the handler looks up the descriptor and calls the open
+file. Two opens have independent cursors over the same cached contents.
+Writes update that cache in RAM. On a cache miss, ext2 reads the file through
+the block device supplied at boot.
+
+The workspace [Cargo manifest](Cargo.toml) lists the permitted package
+dependencies under `workspace.metadata.allowed-dependencies`. Each ARM board
+may import `armv7` and `kernel-core`. The x86 kernel and `armv7` may import
+`kernel-core`. Shared code calls board implementations through a trait or a
+hook supplied by the board. For example, [ARM syscall dispatch](crates/armv7/src/syscall.rs)
+accepts a reset hook, and [the Pi supplies it](crates/pi2/src/syscall.rs).
+
+Cargo checks these rules when it builds `gabix-kernel`. The check reads
+`cargo metadata`, including optional, build, development and target-specific
+dependency declarations. Run `sh scripts/lint.sh` for the same check without
+compiling a kernel.
+
 ## Build on macOS
 
 Install the host tools:
@@ -58,7 +100,7 @@ The builder needs `mkfs.ext2` and `debugfs`. Homebrew installs them under the
 
 ## Run the behavioral tests
 
-Run `sh scripts/lint.sh` to check repository paths without building a kernel.
+Run `sh scripts/lint.sh` to check repository paths and Cargo dependencies without building a kernel.
 The test runner starts with the same check.
 
 Run `sh scripts/lint.sh --visibility` to find Rust declarations that may expose

@@ -14,11 +14,16 @@ const PARTITION_TABLE_OFFSET: usize = 446;
 const PARTITION_ENTRY_LEN: usize = 16;
 const PARTITION_TYPE_OFFSET: usize = 4;
 const PARTITION_START_OFFSET: usize = 8;
+const PARTITION_LENGTH_OFFSET: usize = 12;
 
 /// Find the first matching primary entry with a nonzero starting sector.
 /// This lookup checks the MBR signature, but does not validate partition lengths,
 /// overlaps, or filesystem contents. It does not traverse extended partitions.
 pub fn mbr_partition_start(device: &mut impl BlockDevice, partition_type: u8) -> Option<u64> {
+    primary_partition(device, partition_type).map(|(start, _)| start)
+}
+
+fn primary_partition(device: &mut impl BlockDevice, partition_type: u8) -> Option<(u64, u64)> {
     let mbr = device.read_sector(MBR_SECTOR);
     if mbr[MBR_SIGNATURE_OFFSET..MBR_SIGNATURE_OFFSET + MBR_SIGNATURE.len()] != MBR_SIGNATURE {
         return None;
@@ -36,35 +41,57 @@ pub fn mbr_partition_start(device: &mut impl BlockDevice, partition_type: u8) ->
                 .ok()?,
         );
         if start != 0 {
-            return Some(start as u64);
+            let length = u32::from_le_bytes(
+                mbr[entry + PARTITION_LENGTH_OFFSET..entry + PARTITION_ENTRY_LEN]
+                    .try_into()
+                    .ok()?,
+            );
+            return Some((u64::from(start), u64::from(length)));
         }
     }
     None
 }
 
 /// Translate filesystem sector numbers to whole-device sector numbers.
-/// This adapter stores no partition length, so it does not enforce an upper
-/// boundary; callers must validate their reads against the filesystem layout.
-pub struct OffsetBlockDevice<'a, D> {
-    device: &'a mut D,
+/// A view created from an MBR entry confines reads to that partition.
+pub struct OffsetBlockDevice<D> {
+    device: D,
     start_sector: u64,
+    sectors: u64,
 }
 
-impl<'a, D> OffsetBlockDevice<'a, D> {
-    pub fn new(device: &'a mut D, start_sector: u64) -> Self {
+impl<D> OffsetBlockDevice<D> {
+    pub fn new(device: D, start_sector: u64) -> Self {
         Self {
             device,
             start_sector,
+            sectors: u64::MAX,
         }
     }
 }
 
-unsafe impl<D: Send> Send for OffsetBlockDevice<'_, D> {}
+impl<D: BlockDevice> OffsetBlockDevice<D> {
+    /// Select a partition whose entire extent lies on the device.
+    pub fn from_primary(mut device: D, partition_type: u8, capacity: u64) -> Option<Self> {
+        let (start_sector, sectors) = primary_partition(&mut device, partition_type)?;
+        if sectors == 0 || start_sector.checked_add(sectors)? > capacity {
+            return None;
+        }
+        Some(Self {
+            device,
+            start_sector,
+            sectors,
+        })
+    }
+}
 
-impl<D: BlockDevice> BlockDevice for OffsetBlockDevice<'_, D> {
+impl<D: BlockDevice> BlockDevice for OffsetBlockDevice<D> {
     fn read_sector(&mut self, sector: u64) -> [u8; 512] {
         // This adapter returns zeros on address overflow. BlockDevice has no
         // error return, so the caller cannot distinguish this from zeroed data.
+        if sector >= self.sectors {
+            return [0; 512];
+        }
         let Some(sector) = self.start_sector.checked_add(sector) else {
             return [0; 512];
         };

@@ -91,7 +91,7 @@
 <p>One ARM controller that works this way is the <strong>GIC</strong> (Generic Interrupt Controller — ARM's standard interrupt chip). Gabix meets it on the <code>virt</code> target, the QEMU machine used for ARM bring-up. The handler reads one of the GIC's registers — the Interrupt Acknowledge Register — which does two things at once: it returns the interrupt's number, and it tells the GIC the CPU has accepted it. The handler does its work, then writes that same number to a second register — End of Interrupt — to say it is done, which lets the next interrupt through. The GIC is the clean example of the mechanism, so it is the one shown here; it is not what the Pi uses.</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/arm-virt/src/virt/timer.rs</span> · <span class="what">asking the GIC which interrupt, and saying it is done</span></div>
+<div class="snip-meta"><span>crates/arm-virt/src/drivers/timer.rs</span> · <span class="what">asking the GIC which interrupt, and saying it is done</span></div>
 <pre><code>pub unsafe fn handle_interrupt() {
     let acknowledge = read32(GIC_CPU_BASE + GICC_IAR);      <span class="c">// which interrupt? (also acknowledges it)</span>
     if acknowledge & 0x3ff == PHYSICAL_TIMER_INTERRUPT {    <span class="c">// the low 10 bits hold the number; 30 is the timer</span>
@@ -130,7 +130,7 @@
 <strong>Primary sources.</strong> The ARMv7-AR Architecture Reference Manual covers exception entry and return (including the return-address offset for IRQ). The ARM Generic Interrupt Controller Architecture Specification (ARM IHI 0048) covers the acknowledge / end-of-interrupt handshake. The Intel Software Developer's Manual, Volume 3, covers the IDT and hardware interrupts. You do not need any of them open to follow this lesson.
 </div>
 
-<p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-explain the eight-slots-versus-256 difference, walk a specific device's interrupt on the Pi, or show you the x86 side in <code>crates/x86_64/src/arch/x86_64/interrupts.rs</code> and <code>apic.rs</code> line by line.</p>
+<p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-explain the eight-slots-versus-256 difference, walk a specific device's interrupt on the Pi, or show you the x86 side in <code>crates/x86_64/src/arch/interrupts.rs</code> and <code>apic.rs</code> line by line.</p>
 
 </div><footer class="lesson-footer">
 <div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://developer.arm.com/documentation/ddi0406/latest">ARMv7-AR Architecture Reference Manual</a> · <a href="https://developer.arm.com/documentation/ihi0048/latest">ARM GIC Architecture Spec (IHI 0048)</a> · <a href="https://www.intel.com/sdm">Intel SDM vol. 3</a> · gabix: <code>crates/armv7/src/{boot.S,virt/timer.rs,raspi2b/timer.rs}</code></p></div>

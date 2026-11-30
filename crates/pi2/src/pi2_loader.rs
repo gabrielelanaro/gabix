@@ -4,13 +4,13 @@
 use core::arch::asm;
 use core::panic::PanicInfo;
 #[cfg(feature = "pi-sd-loader")]
-#[path = "raspi2b/mailbox.rs"]
+#[path = "drivers/mailbox.rs"]
 mod mailbox;
 #[cfg(feature = "pi-sd-loader")]
-#[path = "raspi2b/reset.rs"]
+#[path = "drivers/reset.rs"]
 mod reset;
 #[cfg(feature = "pi-sd-loader")]
-#[path = "raspi2b/sdhci.rs"]
+#[path = "drivers/sdhci.rs"]
 mod sdhci;
 
 // The loader uses fixed buffers. Reject allocations from kernel-core.

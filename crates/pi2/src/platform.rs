@@ -12,5 +12,5 @@ pub const SEMIHOSTING: u32 = 0;
 pub const SEMIHOSTING: u32 = 1;
 
 pub fn reset() -> ! {
-    crate::raspi2b::reset::reset()
+    crate::drivers::reset::reset()
 }

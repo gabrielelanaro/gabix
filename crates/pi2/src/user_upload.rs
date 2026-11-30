@@ -8,7 +8,7 @@ use crate::{memory, user, write_line};
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 
 const MAX_USER_ELF_SIZE: u32 = 512 * 1024;
-// raspi2b::timer provides 100 ticks per second.
+// drivers::timer provides 100 ticks per second.
 const UPLOAD_IDLE_TIMEOUT_TICKS: u64 = 100;
 const USER_EXECUTION_DEADMAN_SECONDS: u32 = 10;
 const ETHERNET_POLL_INTERVAL_TICKS: u64 = 1;
@@ -30,7 +30,7 @@ static mut USER_ELF: UserElfBuffer = UserElfBuffer([0; MAX_USER_ELF_SIZE as usiz
 /// restarts kernel service on its configured stack.
 pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
     let mut uart_upload_receiver = UploadReceiver::with_max_size(MAX_USER_ELF_SIZE);
-    let mut last_uart_byte_tick = crate::raspi2b::timer::ticks();
+    let mut last_uart_byte_tick = crate::drivers::timer::ticks();
     let mut next_ethernet_poll_tick = last_uart_byte_tick;
     let mut next_dhcp_discover_tick = last_uart_byte_tick;
     #[cfg(feature = "pi-managed")]
@@ -45,21 +45,21 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
         #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
         wifi::run_pending();
         #[cfg(feature = "pi-managed")]
-        if crate::raspi2b::timer::ticks() >= next_watchdog_tick {
+        if crate::drivers::timer::ticks() >= next_watchdog_tick {
             // Refresh from foreground work, so a stuck device driver triggers
             // recovery. UART uploads also keep this service loop progressing.
-            crate::raspi2b::reset::arm_deadman(SERVICE_WATCHDOG_SECONDS);
-            next_watchdog_tick = crate::raspi2b::timer::ticks() + SERVICE_WATCHDOG_REFRESH_TICKS;
+            crate::drivers::reset::arm_deadman(SERVICE_WATCHDOG_SECONDS);
+            next_watchdog_tick = crate::drivers::timer::ticks() + SERVICE_WATCHDOG_REFRESH_TICKS;
         }
         #[cfg(feature = "pi-sd-transfer")]
         crate::flush_diagnostics(false);
         // 1. Read one UART byte, or detect an interrupted upload. Any received
         // byte refreshes the idle timer; the timeout is checked only when RX is empty.
         let uart_upload_event = if let Some(byte) = uart_console.try_read_byte() {
-            last_uart_byte_tick = crate::raspi2b::timer::ticks();
+            last_uart_byte_tick = crate::drivers::timer::ticks();
             Some(uart_upload_receiver.push(byte))
         } else if uart_upload_receiver.is_upload_active()
-            && crate::raspi2b::timer::ticks().wrapping_sub(last_uart_byte_tick)
+            && crate::drivers::timer::ticks().wrapping_sub(last_uart_byte_tick)
                 >= UPLOAD_IDLE_TIMEOUT_TICKS
         {
             Some(uart_upload_receiver.timeout())
@@ -67,7 +67,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
             None
         };
         let Some(uart_upload_event) = uart_upload_event else {
-            let current_tick = crate::raspi2b::timer::ticks();
+            let current_tick = crate::drivers::timer::ticks();
             // 2. With no UART event, give Ethernet a turn when its poll is due.
             // Pause network polling during uploads so the UART FIFO can be drained
             // promptly. Continuous UART events can delay network work even when
@@ -101,7 +101,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
                     unsafe {
                         memory::allow_user_section(user::USER_STACK_TOP - 1);
                         #[cfg(feature = "pi-hardware")]
-                        crate::raspi2b::reset::arm_deadman(USER_EXECUTION_DEADMAN_SECONDS);
+                        crate::drivers::reset::arm_deadman(USER_EXECUTION_DEADMAN_SECONDS);
                         user::enter(entry, user::USER_STACK_TOP);
                     }
                 }

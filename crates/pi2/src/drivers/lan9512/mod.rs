@@ -3,7 +3,9 @@
 
 use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN};
-use gabix_kernel::net::smsc95xx::{read_rx_frame, write_tx_frame, RX_HEADER_LEN, TX_HEADER_LEN};
+mod framing;
+pub(crate) use framing::is_lan9512;
+use framing::{read_rx_frame, write_tx_frame, RX_HEADER_LEN, TX_HEADER_LEN};
 
 const USB_VENDOR_DEVICE_READ: u8 = 0xc0;
 const USB_VENDOR_DEVICE_WRITE: u8 = 0x40;

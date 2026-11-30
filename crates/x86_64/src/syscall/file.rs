@@ -11,7 +11,6 @@ use crate::fs;
 use crate::net::device as net_device;
 use crate::println;
 use crate::serial;
-use alloc::sync::Arc;
 use core::sync::atomic::Ordering;
 
 const STANDARD_OUTPUT_FD: u64 = 1;
@@ -44,17 +43,7 @@ pub(super) fn read(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
         Some(file) => file,
         None => return u64::MAX,
     };
-    let data = file.inode.data.lock();
-    let mut cursor = file.cursor.lock();
-    let start = *cursor as usize;
-    let count = (length as usize).min(data.len().saturating_sub(start));
-    if count > 0 {
-        unsafe {
-            core::ptr::copy_nonoverlapping(data.as_ptr().add(start), buffer_ptr as *mut u8, count);
-        }
-    }
-    *cursor += count as u64;
-    count as u64
+    file.read(output) as u64
 }
 
 pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
@@ -89,18 +78,9 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
         Some(file) => file,
         None => return u64::MAX,
     };
-    let mut data = file.inode.data.lock();
-    let mut cursor = file.cursor.lock();
-    let start = *cursor as usize;
-    let Some(end) = start.checked_add(length as usize) else {
-        return u64::MAX;
-    };
-    if end > data.len() {
-        data.resize(end, 0);
-    }
-    data[start..end].copy_from_slice(input);
-    *cursor += length;
-    length
+    file.write(input)
+        .map(|count| count as u64)
+        .unwrap_or(u64::MAX)
 }
 
 pub(super) fn close(fd: u64) -> u64 {
@@ -126,8 +106,8 @@ pub(super) fn open(name_ptr: u64) -> u64 {
     let Some(path) = read_user_path(name_ptr) else {
         return u64::MAX;
     };
-    let Some(inode) = fs::resolve_path(&path) else {
+    let Some(file) = fs::open(&path) else {
         return u64::MAX;
     };
-    crate::task::with_current_fd_table(|table| table.open(Arc::new(fs::File::new(inode))))
+    crate::task::with_current_fd_table(|table| table.open(file))
 }

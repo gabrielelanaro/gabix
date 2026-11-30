@@ -61,6 +61,7 @@ pub fn enter_current_process() {
 
 pub unsafe fn exit_current(status: u32) -> ! {
     let id = scheduler::current_process().expect("process exit has identity");
+    crate::fs::release_process(id);
     OUTCOMES[id] = Outcome::Exited(status);
     scheduler::finish_current_process();
 }
@@ -75,12 +76,15 @@ pub unsafe fn handle_memory_abort(
 ) -> ! {
     if saved_status & CPSR_MODE_MASK == CPSR_USER_MODE {
         if let Some(id) = scheduler::current_process() {
+            crate::fs::release_process(id);
             OUTCOMES[id] = Outcome::Fault {
                 address,
                 status,
                 instruction,
             };
             scheduler::finish_current_process();
+        } else {
+            crate::fs::release_bootstrap();
         }
     }
     report_kernel_fault();

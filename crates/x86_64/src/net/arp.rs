@@ -2,7 +2,7 @@
 
 extern crate alloc;
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use alloc::collections::BTreeMap;
 use lazy_static::lazy_static;
 

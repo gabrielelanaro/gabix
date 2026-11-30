@@ -4,7 +4,7 @@
 //! We assign IRQs 0–15 to vectors 32–47, above CPU exceptions 0–31.
 //! Initialization enables only the timer IRQ; all other PIC inputs stay masked.
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use pic8259::ChainedPics;
 
 /// Offset for the master PIC. IRQs 0-7 → CPU vectors 0x20-0x27 (32-39).

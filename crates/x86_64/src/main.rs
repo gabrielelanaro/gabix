@@ -11,7 +11,6 @@ mod elf;
 mod exec;
 mod frame_allocator;
 mod fs;
-mod irq_mutex;
 mod memory;
 mod net;
 mod process;
@@ -45,7 +44,7 @@ fn panic(info: &PanicInfo) -> ! {
         serial::SERIAL1.force_unlock();
     }
     println!("[panic] {}", info);
-    arch::x86_64::halt()
+    arch::halt()
 }
 
 #[alloc_error_handler]
@@ -59,5 +58,5 @@ fn alloc_error(layout: Layout) -> ! {
 
 #[no_mangle]
 pub extern "C" fn _start(boot_info: &'static BootInfo) -> ! {
-    arch::x86_64::boot::run(boot_info)
+    arch::boot::run(boot_info)
 }

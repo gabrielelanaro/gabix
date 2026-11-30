@@ -1,4 +1,7 @@
-use gabix_kernel::net::smsc95xx::{is_lan9512, read_rx_frame, write_tx_frame};
+#[path = "../crates/pi2/src/drivers/lan9512/framing.rs"]
+mod framing;
+
+use framing::{is_lan9512, read_rx_frame, write_tx_frame};
 
 #[test]
 fn test_lan9512_ids_select_driver() {

@@ -223,10 +223,8 @@ def classify(path: str, source: str):
         module = PurePosixPath(path).stem
         consumers = _driver_consumers.get(module, set())
         if path.startswith(CORE + "src/net/") and re.search(r'^const \w+_VENDOR_ID:', source, re.M) and consumers:
-            board = next((package + "src/raspi2b/" for package in (PI2, ARM)
-                          if all(p.startswith(package + "src/") for p in consumers)
-                          and any(p.startswith(package + "src/raspi2b/") for p in consumers)), None)
-            dest = board or CORE + "src/drivers/"
+            dest = (PI2 + "src/drivers/" if all(p.startswith(PI2) for p in consumers)
+                    else CORE + "src/drivers/")
             return finding("device framing", dest + module + ".rs", "kernel.driver-format",
                            "This network module encodes USB device identity and framing. Relocate it with the driver or expose a dedicated driver-format module for host tests.",
                            f"Vendor-ID constant and target references in {', '.join(sorted(consumers))}.",
@@ -249,12 +247,11 @@ def classify(path: str, source: str):
         if path == package + "src/main.rs":
             poll = first_line(source, r'^pub fn poll_ethernet_and_reply\(')
             if poll and re.search(r'^static mut PI_NETWORK:', source, re.M):
-                return finding("ARM kernel entry and board services", package + "src/raspi2b/",
+                return finding("ARM kernel entry and board services", package + "src/network.rs",
                                "kernel.boot-service", "The kernel entry file owns both the board network device and a recurring poll loop. Extract that service and leave entry and wiring here.",
                                "static mut PI_NETWORK and poll_ethernet_and_reply in the same kernel entry file.", poll)
         owner = {ARM: "Shared ARMv7 runtime", ARM_VIRT: "QEMU ARM virt board", PI2: "Pi 2B board"}[package]
-        for prefix, label in (("src/raspi2b/", "Pi 2B board"), ("src/virt/", "QEMU ARM virt board"),
-                              ("probes/", "ARM hardware probes"), ("tests/", "ARM behavioral fixtures"),
+        for prefix, label in (("probes/", "ARM hardware probes"), ("tests/", "ARM behavioral fixtures"),
                               ("boot/", "Pi boot configuration")):
             if path.startswith(package + prefix):
                 owner = label

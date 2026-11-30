@@ -1,5 +1,5 @@
 //! Boot confirmation happens when the SD-backed service reaches its UART loop.
-use crate::raspi2b::{reset, sdhci::SdCard};
+use crate::drivers::{reset, shared_card::SharedCard};
 use gabix_kernel::boot_record::{find_partition, BootHandoff, BootRecord, HANDOFF_ADDRESS};
 use gabix_kernel::device::WritableBlockDevice;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
@@ -42,7 +42,7 @@ pub fn refresh() {
 /// Success requires writing the updated record and reading back identical bytes.
 /// With no active trial this is a no-op success. On failure the watchdog remains
 /// armed; the write may already have reached SD even if read-back fails.
-pub fn confirm(card: &mut SdCard) -> bool {
+pub fn confirm(card: &mut SharedCard) -> bool {
     let Some((sector, index)) = (unsafe { *core::ptr::addr_of!(TRIAL) }) else {
         return true;
     };
@@ -73,7 +73,7 @@ pub struct KernelTarget {
 }
 
 impl KernelTarget {
-    pub fn select(card: &mut SdCard, length: u32) -> Option<Self> {
+    pub fn select(card: &mut SharedCard, length: u32) -> Option<Self> {
         let (record_sector, record) = read_partition_record(card, None)?;
         let (index, offset) = record.inactive_target(length)?;
         Some(Self {
@@ -89,16 +89,16 @@ impl KernelTarget {
     }
 
     /// Clear the target's descriptor before writing any image bytes.
-    pub fn invalidate(&self, card: &mut SdCard) -> bool {
+    pub fn invalidate(&self, card: &mut SharedCard) -> bool {
         self.persist(card, None)
     }
 
     /// Mark the verified upload pending for the next boot trial.
-    pub fn publish(&self, card: &mut SdCard, crc: u32) -> bool {
+    pub fn publish(&self, card: &mut SharedCard, crc: u32) -> bool {
         self.persist(card, Some((self.length, crc)))
     }
 
-    fn persist(&self, card: &mut SdCard, image: Option<(u32, u32)>) -> bool {
+    fn persist(&self, card: &mut SharedCard, image: Option<(u32, u32)>) -> bool {
         let Some((start, mut record)) = read_partition_record(card, Some(self.record_sector))
         else {
             return false;
@@ -111,7 +111,7 @@ impl KernelTarget {
 }
 
 fn read_partition_record(
-    card: &mut SdCard,
+    card: &mut SharedCard,
     expected_sector: Option<u64>,
 ) -> Option<(u64, BootRecord)> {
     let mbr = card.try_read_sector(0)?;
@@ -123,7 +123,7 @@ fn read_partition_record(
     Some((start, BootRecord::decode(&bytes, count)?))
 }
 
-fn write_partition_record(card: &mut SdCard, sector: u64, record: &BootRecord) -> Option<()> {
+fn write_partition_record(card: &mut SharedCard, sector: u64, record: &BootRecord) -> Option<()> {
     let bytes = record.encode();
     card.write_sector(sector, &bytes).ok()?;
     (card.try_read_sector(sector)? == bytes).then_some(())

@@ -101,11 +101,11 @@ impl VirtioBlk {
         assert!(self.msix.entries > 0);
         let entry = self.msix.table_virt;
         unsafe {
-            write_volatile(entry as *mut u32, crate::arch::x86_64::apic::MSI_ADDRESS);
+            write_volatile(entry as *mut u32, crate::arch::apic::MSI_ADDRESS);
             write_volatile((entry + MSIX_ADDRESS_HIGH_OFFSET) as *mut u32, 0);
             write_volatile(
                 (entry + MSIX_MESSAGE_DATA_OFFSET) as *mut u32,
-                crate::arch::x86_64::interrupts::VIRTIO_BLK_VECTOR as u32,
+                crate::arch::interrupts::VIRTIO_BLK_VECTOR as u32,
             );
             write_volatile(
                 (entry + MSIX_VECTOR_CONTROL_OFFSET) as *mut u32,
@@ -151,7 +151,7 @@ impl VirtioBlk {
             x86_64::instructions::interrupts::disable();
             if let Some(completion) = self.queue.as_mut().unwrap().poll_completion() {
                 x86_64::instructions::interrupts::enable();
-                if crate::arch::x86_64::interrupts::VIRTIO_BLK_INTERRUPTS.load(Ordering::Acquire)
+                if crate::arch::interrupts::VIRTIO_BLK_INTERRUPTS.load(Ordering::Acquire)
                     > 0
                     && FIRST_DISK_COMPLETION_REPORTED
                         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

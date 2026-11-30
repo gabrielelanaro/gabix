@@ -1,6 +1,6 @@
 //! Foreground-only boot log. Console lines queue in RAM; SD writes happen when
 //! the service drains this queue, never from an interrupt handler.
-use crate::raspi2b::sdhci::SdCard;
+use crate::drivers::shared_card::SharedCard;
 use gabix_kernel::{boot_record::crc32, device::WritableBlockDevice};
 
 const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
@@ -77,7 +77,7 @@ impl Journal {
     /// new boot number. Unreadable sectors abort opening; invalid nonzero records
     /// are counted and skipped. A missing kernel partition yields boot=0 disabled
     /// logging, which the managed receiver refuses for authenticated service.
-    pub fn open(card: &mut SdCard, now: u64) -> Option<Self> {
+    pub fn open(card: &mut SharedCard, now: u64) -> Option<Self> {
         let mbr = card.try_read_sector(0)?;
         let Some(first_sector) = crate::sd_install::journal_start(&mbr, card.sector_count()) else {
             // Private-link bootstrap kernels can install the partition first.
@@ -99,7 +99,7 @@ impl Journal {
         let mut corrupt = 0;
         for index in 0..SECTOR_COUNT {
             if index % SCAN_WATCHDOG_INTERVAL_SECTORS == 0 {
-                crate::raspi2b::reset::arm_deadman(SCAN_WATCHDOG_SECONDS);
+                crate::drivers::reset::arm_deadman(SCAN_WATCHDOG_SECONDS);
             }
             let bytes = card.try_read_sector(first_sector + index)?;
             if valid_record(&bytes) {
@@ -151,7 +151,7 @@ impl Journal {
     // Split the byte stream across records, even in the middle of a line/UTF-8
     // character. A failed full-buffer flush drops the remaining input batch and
     // increments dropped_lines once; that counter is not an exact lost-line total.
-    fn append(&mut self, card: &mut SdCard, now: u64, mut text: &[u8]) {
+    fn append(&mut self, card: &mut SharedCard, now: u64, mut text: &[u8]) {
         while !text.is_empty() {
             if self.used == PAYLOAD && !self.flush(card, now) {
                 self.dropped_lines = self.dropped_lines.saturating_add(1);
@@ -167,7 +167,7 @@ impl Journal {
     /// Move queued bytes into the journal buffer, then flush when critical or due.
     /// Caller must serialize queue access. This returns no success status; inspect
     /// counters or call flush explicitly when confirmation is required.
-    pub fn drain(&mut self, card: &mut SdCard, now: u64, critical: bool) {
+    pub fn drain(&mut self, card: &mut SharedCard, now: u64, critical: bool) {
         unsafe {
             let queue = &mut *core::ptr::addr_of_mut!(QUEUE);
             self.dropped_lines = self.dropped_lines.saturating_add(queue.dropped);
@@ -183,7 +183,7 @@ impl Journal {
     /// Write one ring record and require byte-for-byte read-back before advancing.
     /// Failure retains buffered text but advances last_flush, delaying routine
     /// retries; the disk write may already have succeeded. boot=0 discards text.
-    pub fn flush(&mut self, card: &mut SdCard, now: u64) -> bool {
+    pub fn flush(&mut self, card: &mut SharedCard, now: u64) -> bool {
         if self.boot == 0 {
             self.used = 0;
             return false;
@@ -220,7 +220,7 @@ impl Journal {
         true
     }
 
-    pub fn read(&self, card: &mut SdCard, sequence: u64) -> Option<[u8; 512]> {
+    pub fn read(&self, card: &mut SharedCard, sequence: u64) -> Option<[u8; 512]> {
         if sequence == 0 || sequence > self.sequence || self.sequence - sequence >= SECTOR_COUNT {
             return None;
         }

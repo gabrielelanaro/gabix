@@ -3,11 +3,11 @@
 
 use gabix_armv7::allocator;
 use gabix_armv7::console;
-#[path = "../src/raspi2b/mailbox.rs"]
+#[path = "../src/drivers/mailbox.rs"]
 mod mailbox;
-#[path = "../src/raspi2b/reset.rs"]
+#[path = "../src/drivers/reset.rs"]
 mod reset;
-#[path = "../src/raspi2b/sdhci.rs"]
+#[path = "../src/drivers/sdhci.rs"]
 mod sdhci;
 use console::{write_line, Pl011};
 use gabix_kernel::BootConsole;

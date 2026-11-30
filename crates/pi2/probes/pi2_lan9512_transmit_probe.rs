@@ -8,15 +8,14 @@ mod memory_layout;
 extern crate alloc;
 
 use gabix_armv7::allocator;
-#[path = "../src/raspi2b/lan9512.rs"]
+#[path = "../src/drivers/lan9512/mod.rs"]
 mod lan9512;
-#[path = "../src/raspi2b/mailbox.rs"]
+#[path = "../src/drivers/mailbox.rs"]
 mod mailbox;
 use gabix_armv7::memory;
 #[cfg(feature = "pi-network-dhcp-packet-probe")]
-#[path = "../src/network.rs"]
-mod network_protocol;
-#[path = "../src/raspi2b/usb.rs"]
+use gabix_armv7::network as network_protocol;
+#[path = "../src/drivers/usb.rs"]
 mod usb;
 
 use core::alloc::Layout;

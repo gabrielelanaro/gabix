@@ -7,6 +7,12 @@ pub trait BlockDevice: Send {
     fn read_sector(&mut self, sector: u64) -> [u8; 512];
 }
 
+impl<D: BlockDevice + ?Sized> BlockDevice for &mut D {
+    fn read_sector(&mut self, sector: u64) -> [u8; 512] {
+        (**self).read_sector(sector)
+    }
+}
+
 /// Errors reported by a writable block device. Status words retain the driver's
 /// diagnostic information; callers must treat any error as an incomplete write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

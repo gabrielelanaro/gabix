@@ -18,5 +18,5 @@ pub(crate) fn reboot() -> ! {
         }
         command.write(PULSE_RESET_LOW);
     }
-    crate::arch::x86_64::halt()
+    crate::arch::halt()
 }

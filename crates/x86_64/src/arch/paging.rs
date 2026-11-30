@@ -8,7 +8,7 @@
 //! The global mapper refers to the boot-time page table. `AddressSpace`
 //! operations construct a mapper for their own PML4 frame instead.
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use crate::println;
 use bootloader::bootinfo::BootInfo;
 use core::sync::atomic::{AtomicU64, Ordering};

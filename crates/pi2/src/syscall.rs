@@ -1,5 +1,12 @@
 use gabix_armv7::syscall::{SyscallHooks, UserFrame};
 
+// Managed TCP uses 3 for the listener and 4 for the stream.
+pub(crate) const FIRST_FILE_FD: usize = if cfg!(all(feature = "pi-wifi", feature = "pi-managed")) {
+    5
+} else {
+    3
+};
+
 pub const HOOKS: SyscallHooks = SyscallHooks {
     reset: crate::platform::reset,
     exit,
@@ -13,7 +20,7 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
     #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
     {
         #[cfg(feature = "pi-hardware")]
-        crate::raspi2b::reset::stop_deadman();
+        crate::drivers::reset::stop_deadman();
         #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
         crate::user_upload::wifi::exited(_frame.argument(0));
         _frame.resume_in_supervisor(crate::arm_kernel_after_user_trampoline as *const () as usize as u32);
@@ -25,7 +32,7 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
 
 #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
 unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
-    use crate::{memory, raspi2b::v3d, user_upload::wifi};
+    use crate::{memory, drivers::v3d, user_upload::wifi};
 
     if let Some(result) = dispatch_socket(frame) {
         return Some(result);
@@ -62,7 +69,7 @@ fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
         frame.argument(2),
         |reason| {
             if matches!(reason, tcp::PollReason::Waiting) {
-                crate::raspi2b::reset::arm_deadman(10);
+                crate::drivers::reset::arm_deadman(10);
                 crate::flush_diagnostics(false);
             }
             crate::poll_ethernet_and_reply(&mut console, &mut discovery_tick);

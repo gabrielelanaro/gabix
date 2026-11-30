@@ -1,9 +1,9 @@
 #![no_std]
 #![no_main]
 
-#[path = "../src/raspi2b/mailbox.rs"]
+#[path = "../src/drivers/mailbox.rs"]
 mod mailbox;
-#[path = "../src/raspi2b/usb.rs"]
+#[path = "../src/drivers/usb.rs"]
 mod usb;
 
 use core::panic::PanicInfo;

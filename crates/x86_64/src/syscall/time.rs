@@ -10,7 +10,7 @@ struct Timespec {
 
 pub(super) fn clock_gettime(clock_id: u64, timespec_ptr: u64) -> u64 {
     const CLOCK_MONOTONIC: u64 = 1;
-    // Must match the PIT rate selected by arch::x86_64::boot.
+    // Must match the PIT rate selected by arch::boot.
     const TICKS_PER_SECOND: usize = 100;
     const NANOSECONDS_PER_SECOND: usize = 1_000_000_000;
     const NANOSECONDS_PER_TICK: usize = NANOSECONDS_PER_SECOND / TICKS_PER_SECOND;

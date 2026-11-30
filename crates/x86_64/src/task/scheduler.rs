@@ -4,9 +4,9 @@
 //! Its PID selects the Process containing memory, file and parent/child state.
 //! `yield_now` serves both voluntary yields and timer-driven preemption.
 
-use crate::arch::x86_64::context::{fork_trampoline, saved_stack, switch, TaskContext};
+use crate::arch::context::{fork_trampoline, saved_stack, switch, TaskContext};
 use crate::frame_allocator;
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use crate::memory;
 use crate::println;
 use crate::process::{self, Pid};
@@ -250,7 +250,7 @@ pub(crate) fn init_main() {
         context: TaskContext { rsp: 0 },
         entry_fn: main_never_called,
         // Main uses the dedicated syscall stack allocated by `syscall::init`.
-        entry_stack_top: crate::arch::x86_64::syscall::SYSCALL_STACK_TOP,
+        entry_stack_top: crate::arch::syscall::SYSCALL_STACK_TOP,
     }));
     sched.current = 0;
     println!("[sched] main task registered (pid={})", Pid::ZERO);
@@ -365,10 +365,10 @@ pub(crate) fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeS
     // Stack placement: SYSCALL_STACK_BOTTOM + (id+1) * SYSCALL_STACK_SIZE.
     // Main uses slot 0. A child uses slot pid+1, leaving slot 1 unused by
     // fork children. Kernel-task PIDs can also leave gaps in this range.
-    let child_entry_stack_bottom = crate::arch::x86_64::syscall::SYSCALL_STACK_BOTTOM
-        + (id + 1) * crate::arch::x86_64::syscall::SYSCALL_STACK_SIZE;
+    let child_entry_stack_bottom = crate::arch::syscall::SYSCALL_STACK_BOTTOM
+        + (id + 1) * crate::arch::syscall::SYSCALL_STACK_SIZE;
     let child_entry_stack_top =
-        child_entry_stack_bottom + crate::arch::x86_64::syscall::SYSCALL_STACK_SIZE;
+        child_entry_stack_bottom + crate::arch::syscall::SYSCALL_STACK_SIZE;
     {
         let mut virt = child_entry_stack_bottom;
         while virt < child_entry_stack_top {
@@ -488,7 +488,7 @@ pub(crate) fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeS
     pid
 }
 
-/// Snapshot copied by sys_fork from arch::x86_64::syscall's global storage.
+/// Snapshot copied by sys_fork from arch::syscall's global storage.
 /// It contains six callee-saved registers plus the user return location and
 /// flags. Copying it onto the child's stack isolates the child from later
 /// changes to those globals. Preemption before the snapshot is taken remains
@@ -753,13 +753,13 @@ pub(crate) fn yield_now() {
         // use 0, which leaves KERNEL_RSP at the previous user task's
         // stack.
         if new_entry_rsp != 0 {
-            crate::arch::x86_64::syscall::set_kernel_rsp(new_entry_rsp);
+            crate::arch::syscall::set_kernel_rsp(new_entry_rsp);
             // Mirror the same update into TSS.RSP0. The CPU uses RSP0 on
             // any ring-3 → ring-0 interrupt (timer firing in user mode).
             // If RSP0 stays at the previous task's stack, the next timer
             // preemption in user mode lands on the wrong stack and
             // corrupts whichever task "owns" it. See `gdt::set_rsp0`.
-            crate::arch::x86_64::gdt::set_rsp0(new_entry_rsp);
+            crate::arch::gdt::set_rsp0(new_entry_rsp);
         }
 
         let new_as_frame = process::pml4_frame(new_pid);

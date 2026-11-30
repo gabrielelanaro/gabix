@@ -1,6 +1,6 @@
 //! Single-owner returning ARM programs, available only through the authenticated
 //! development build. Programs are trusted kernel code and must obey AAPCS.
-use crate::raspi2b::reset;
+use crate::drivers::reset;
 use core::{arch::asm, ptr::addr_of_mut};
 
 const BEGIN: u32 = 20;

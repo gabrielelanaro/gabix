@@ -1,6 +1,6 @@
 //! Bounded development installer. Packages contain expected-old and new sectors.
 //! Preflight checks every record before any write; boot-file writes come last.
-use crate::raspi2b::sdhci::SdCard;
+use crate::drivers::shared_card::SharedCard;
 use gabix_kernel::boot_record::{crc32, find_partition, BootRecord, PARTITION_TYPE};
 use gabix_kernel::device::WritableBlockDevice;
 
@@ -38,7 +38,7 @@ const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handof
 
 /// Allow staging on the registered development layout, including before the
 /// kernel partition has been installed.
-pub fn validate_staging_card(card: &mut SdCard) -> Option<()> {
+pub fn validate_staging_card(card: &mut SharedCard) -> Option<()> {
     let mbr = card.try_read_sector(0)?;
     (known_card(&mbr)
         && (mbr[mbr_field::KERNEL_ENTRY.start..mbr_field::UNUSED_ENTRY.end] == [0; 32]
@@ -56,7 +56,7 @@ fn has_fixed_kernel_partition(mbr: &[u8; 512], card_sectors: u64) -> bool {
 }
 
 /// Read the boot record at the development layout's reserved sector.
-pub fn read_boot_record(card: &mut SdCard) -> Option<BootRecord> {
+pub fn read_boot_record(card: &mut SharedCard) -> Option<BootRecord> {
     BootRecord::decode(&card.try_read_sector(KERNEL_START)?, KERNEL_SECTORS)
 }
 
@@ -74,7 +74,7 @@ pub fn readable(lba: u64) -> bool {
 /// fixed staging area; this helper does not independently bound package_start.
 /// Failure may leave an applied prefix; sectors already equal to new are accepted
 /// on retry. This is not a transactional or power-loss-atomic operation.
-pub fn apply(card: &mut SdCard, package_start: u64, bytes: u32) -> Option<u32> {
+pub fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Option<u32> {
     let header = card.try_read_sector(package_start)?;
     if &header[..package_field::MAGIC.len()] != package_field::MAGIC
         || word(&header, package_field::VERSION_OFFSET) != package_field::VERSION
@@ -190,7 +190,7 @@ fn allowed(
 }
 
 fn package_record(
-    card: &mut SdCard,
+    card: &mut SharedCard,
     start: u64,
     index: u32,
 ) -> Option<(u64, [u8; 512], [u8; 512])> {
@@ -275,7 +275,7 @@ struct BootFile {
 impl BootFile {
     // Locate the fixed 8.3 name using the first FAT. This checks selected fields;
     // it does not derive FAT type from cluster count or validate the full BPB.
-    fn read(card: &mut SdCard) -> Option<Self> {
+    fn read(card: &mut SharedCard) -> Option<Self> {
         let boot = card.try_read_sector(FAT_START)?;
         if boot[fat_field::BYTES_PER_SECTOR] != 512u16.to_le_bytes()
             || &boot[fat_field::TYPE_LABEL] != b"FAT32   "
@@ -359,7 +359,7 @@ impl BootFile {
 }
 // Bounds the entry within the first FAT and returns its low 28 bits. Free,
 // reserved and bad-cluster values are passed back for the caller to encounter.
-fn next_cluster(card: &mut SdCard, fat_start: u64, fat_size: u64, cluster: u32) -> Option<u32> {
+fn next_cluster(card: &mut SharedCard, fat_start: u64, fat_size: u64, cluster: u32) -> Option<u32> {
     let offset = cluster as u64 * fat_field::ENTRY_BYTES;
     if offset / SECTOR_BYTES >= fat_size {
         return None;

@@ -1,11 +1,10 @@
 //! Select one USB network adapter and expose the shared Ethernet-frame API.
 //! The supported USB identities are explicit; this is not generic class probing.
 
-use super::lan9512::Lan9512Ethernet;
+use super::lan9512::{is_lan9512, Lan9512Ethernet};
 use super::rndis::RndisEthernet;
 use super::usb::{Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice};
-use gabix_kernel::net::smsc95xx::is_lan9512;
 
 #[cfg(feature = "pi-wifi")]
 const RTL8188CU_USB_ID: (u16, u16) = (0x0bda, 0x8176);

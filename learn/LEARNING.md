@@ -15,7 +15,7 @@ Approach: follow the "Writing an OS in Rust" tutorial (phil-opp.com) as the spin
 - [x] Timer-driven ARM preemption and interrupt-safe scheduler state (single-core kernel tasks)
 - [x] Per-process ARM address spaces and memory isolation (two fixed user allocations; section mappings)
 - [ ] ARM process lifecycle: fork, exec, wait, exit
-- [ ] Shared file descriptors, VFS, and file syscalls on both architectures
+- [~] Shared file descriptors, VFS, and file syscalls on both architectures (regular files verified in QEMU; physical Pi check pending)
 - [ ] Shared userspace sockets, blocking I/O, and TCP on ARM
 - [ ] Equivalent behavioral suites on x86, ARM virt, and physical Pi
 - [ ] Future extension: file-backed demand paging on x86 and ARM — handle a missing mapping by reading the required file page from storage into RAM, then resume the process. Existing page tables do not provide this automatically; the boot loader can continue loading the whole kernel.
@@ -577,6 +577,12 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
 ---
 
 ## Progress Log
+
+### 2026-11-30 — Share regular-file I/O across x86 and ARM
+
+- Both architectures use the same descriptor slots, inode cache, and open-file cursor. Independent opens have separate offsets. On x86, a forked child shares the inherited offset. Writes update cached bytes in RAM.
+- Userspace checks covered chunked reads, EOF, close, cache writes, and console output on the ARM virt and Raspberry Pi 2B QEMU machines. The x86 fork, exec, and socket tests also passed.
+- The file-I/O parity item is in progress. Next, run the file fixture on the physical Pi.
 
 ### 2026-11-25 — Remove the docs directory
 

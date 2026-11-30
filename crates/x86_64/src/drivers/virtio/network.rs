@@ -427,16 +427,16 @@ impl VirtioNet {
         for (entry_index, vector) in [
             (
                 RX_INTERRUPT_ENTRY as u64,
-                crate::arch::x86_64::interrupts::VIRTIO_NET_RX_VECTOR,
+                crate::arch::interrupts::VIRTIO_NET_RX_VECTOR,
             ),
             (
                 TX_INTERRUPT_ENTRY as u64,
-                crate::arch::x86_64::interrupts::VIRTIO_NET_TX_VECTOR,
+                crate::arch::interrupts::VIRTIO_NET_TX_VECTOR,
             ),
         ] {
             let entry = self.msix.table_virt + entry_index * MSIX_ENTRY_BYTES;
             unsafe {
-                write_volatile(entry as *mut u32, crate::arch::x86_64::apic::MSI_ADDRESS);
+                write_volatile(entry as *mut u32, crate::arch::apic::MSI_ADDRESS);
                 write_volatile((entry + MSIX_ADDRESS_HIGH_OFFSET) as *mut u32, 0);
                 write_volatile(
                     (entry + MSIX_MESSAGE_DATA_OFFSET) as *mut u32,
@@ -458,7 +458,7 @@ impl VirtioNet {
         );
         println!(
             "[virtio-net] MSI-X queue 0 (RX) -> table 0 -> vector 0x{:02x}",
-            crate::arch::x86_64::interrupts::VIRTIO_NET_RX_VECTOR
+            crate::arch::interrupts::VIRTIO_NET_RX_VECTOR
         );
 
         self.write_common_u16(COMMON_QUEUE_SELECT, TX_QUEUE);
@@ -470,7 +470,7 @@ impl VirtioNet {
         );
         println!(
             "[virtio-net] MSI-X queue 1 (TX) -> table 1 -> vector 0x{:02x}",
-            crate::arch::x86_64::interrupts::VIRTIO_NET_TX_VECTOR
+            crate::arch::interrupts::VIRTIO_NET_TX_VECTOR
         );
     }
 

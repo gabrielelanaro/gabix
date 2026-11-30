@@ -112,11 +112,11 @@ class LayoutAuditTests(unittest.TestCase):
 
     def test_scan_locates_duplicate_probe_source(self):
         body = ".global draw\ndraw:\n  bx lr\n"
-        driver = "crates/armv7/src/raspi2b/draw.S"
-        probe = "crates/armv7/probes/triangle.S"
+        driver = "crates/pi2/src/drivers/draw.S"
+        probe = "crates/pi2/probes/triangle.S"
         self.write(driver, body)
         self.write(probe, body)
-        self.write("crates/armv7/probes/draw.S", ".global setup\nsetup:\n  bx lr\n")
+        self.write("crates/pi2/probes/draw.S", ".global setup\nsetup:\n  bx lr\n")
 
         def duplicates():
             report = self.audit()

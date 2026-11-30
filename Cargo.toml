@@ -3,6 +3,14 @@ members = ["crates/armv7", "crates/arm-virt", "crates/pi2", "crates/x86_64", "cr
 default-members = ["crates/x86_64"]
 resolver = "2"
 
+# Allowed dependencies between workspace packages, using Cargo package names.
+[workspace.metadata.allowed-dependencies]
+gabix-kernel = []
+gabix-armv7 = ["gabix-kernel"]
+gabix-arm-virt = ["gabix-armv7", "gabix-kernel"]
+gabix-pi2 = ["gabix-armv7", "gabix-kernel"]
+mini-os = ["gabix-kernel"]
+
 [profile.dev]
 panic = "abort"
 

@@ -19,9 +19,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#[path = "rtl8188cu_calibration.rs"]
 mod calibration;
-#[path = "rtl8188cu_tables.rs"]
 mod tables;
 
 use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};

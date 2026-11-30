@@ -8,7 +8,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use crate::process::Pid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

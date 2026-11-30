@@ -7,6 +7,8 @@ Use `pstack-teach` for pstack's teaching workflow and `teach` for the existing g
 
 ## Project files
 
+Follow [Where new modules go](README.md#where-new-modules-go) when placing Rust modules or changing package dependencies.
+
 ### `learn/LEARNING.md`
 
 This file is the project's spine. It serves three purposes:
@@ -26,13 +28,13 @@ This file is the project's spine. It serves three purposes:
 ### Other files
 
 - `crates/x86_64/src/main.rs` — kernel entry point and panic/allocation handlers.
-- `crates/x86_64/src/arch/x86_64/` — x86 boot, paging, interrupts, context switching, and syscall entry.
+- `crates/x86_64/src/arch/` — x86 boot, paging, interrupts, context switching, and syscall entry.
 - `crates/x86_64/src/drivers/` — device interfaces plus PCI and virtio block/network implementations.
-- `crates/x86_64/src/fs/` — x86 VFS cache, mount state, and file descriptors.
+- `crates/x86_64/src/fs/` — x86 mount state and descriptor entries for regular files and sockets.
 - `crates/x86_64/src/net/` — protocol state, sockets, and the architecture-independent frame-device owner.
 - `crates/x86_64/src/syscall/` — file, socket, process, time, and user-memory syscall handlers; `crates/x86_64/src/syscall.rs` only dispatches numbers.
 - `crates/x86_64/src/task/` — scheduler mechanics and process lifecycle operations.
-- `crates/kernel-core/` — shared kernel code, including the filesystem interface and ext2 driver.
+- `crates/kernel-core/` — shared kernel code, including descriptor slots, open files, the inode cache, and ext2.
 - `crates/armv7/` — shared ARMv7 reset, PL011, memory management, and scheduling.
 - `crates/arm-virt/` — QEMU `virt` kernel and device adapters.
 - `crates/pi2/` — Raspberry Pi 2B kernel, firmware configuration, and device adapters.

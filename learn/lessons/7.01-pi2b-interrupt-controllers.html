@@ -86,7 +86,7 @@
 <p>This region also owns the local timer — the one interrupt source gabix actually uses on the Pi. The local timer is special: it is entirely inside this region, so it skips the GPU controller and routes straight to a core. That is why gabix's timer setup is short — three register writes and the CPU's interrupt enable:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/raspi2b/timer.rs</span> · <span class="what">gabix's only real interrupt on the Pi: the local timer</span></div>
+<div class="snip-meta"><span>crates/pi2/src/drivers/timer.rs</span> · <span class="what">gabix's only real interrupt on the Pi: the local timer</span></div>
 <pre><code>pub unsafe fn init() {
     write32(LOCAL_TIMER_ROUTE, 0);                                   <span class="c">// send the timer interrupt to core 0</span>
     write32(LOCAL_TIMER_ACK, TIMER_INTERRUPT_FLAG | TIMER_RELOAD_NOW); <span class="c">// clear and reload the countdown</span>
@@ -151,6 +151,6 @@
 <p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-draw the signal path, look up the bit number for a specific device (SD card, UART) in the manual, or walk the four debug checks against a real symptom you see on Monday.</p>
 
 </div><footer class="lesson-footer">
-<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://www.raspberrypi.org/app/uploads/2012/02/BCM2836-ARM-Peripherals.pdf">BCM2836 ARM Peripherals</a> · <a href="https://wiki.osdev.org/Raspberry_Pi_Bare_Bones">OSDev: Raspberry Pi Bare Bones</a> · gabix: <code>crates/pi2/src/raspi2b/{timer.rs,sdhci.rs}</code></p></div>
+<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://www.raspberrypi.org/app/uploads/2012/02/BCM2836-ARM-Peripherals.pdf">BCM2836 ARM Peripherals</a> · <a href="https://wiki.osdev.org/Raspberry_Pi_Bare_Bones">OSDev: Raspberry Pi Bare Bones</a> · gabix: <code>crates/pi2/src/drivers/{timer.rs,sdhci.rs}</code></p></div>
 <nav class="lesson-nav"><a href="1.02-interrupt-entry.html">← 1.02 Interrupt entry</a><a href="../reference/modules.html#m7">Module 7 ↑</a></nav>
 </footer></article></body></html>

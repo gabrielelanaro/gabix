@@ -13,3 +13,5 @@ if [ -n "$docs_paths" ]; then
     printf '%s\n' 'Do not create files under docs/. Agent-generated docs are not useful. They go stale and mislead agents.' "$docs_paths" >&2
     exit 1
 fi
+
+exec python3 "$repo_root/scripts/check-cargo-dependencies.py"

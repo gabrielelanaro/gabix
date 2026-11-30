@@ -168,7 +168,7 @@ impl Peer {
         #[cfg(feature = "pi-frame-loss-test")]
         if self.endpoints.local_port == 18081 && retry && !data.is_empty() {
             if _attempt == 1 {
-                if self.loss.sent == crate::raspi2b::v3d::FRAME_BYTES && self.loss.dropped.is_none()
+                if self.loss.sent == crate::drivers::v3d::FRAME_BYTES && self.loss.dropped.is_none()
                 {
                     self.loss.dropped = Some(sequence);
                     crate::diagnostics::event(format_args!(
@@ -278,7 +278,7 @@ pub fn receive(local_ip: [u8; 4], local_mac: [u8; 6], frame: &[u8]) {
                     remote_port: header.src_port,
                 },
                 mac: eth.src,
-                send_next: (crate::raspi2b::timer::uptime_millis() as u32).wrapping_mul(1103515245),
+                send_next: (crate::drivers::timer::uptime_millis() as u32).wrapping_mul(1103515245),
                 recv_next: header.sequence.wrapping_add(1),
                 window: header.window as usize,
                 flight: None,
@@ -298,7 +298,7 @@ pub fn flush(device: &mut impl FrameDevice, local_ip: [u8; 4]) {
     sockets(|sockets_state| {
         if let Some(peer) = sockets_state.peer.as_mut() {
             if peer.endpoints.local_ip != local_ip
-                || !peer.transmit(device, crate::raspi2b::timer::uptime_millis())
+                || !peer.transmit(device, crate::drivers::timer::uptime_millis())
             {
                 sockets_state.peer = None;
             }

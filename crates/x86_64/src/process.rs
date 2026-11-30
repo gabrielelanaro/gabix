@@ -5,7 +5,7 @@
 //! The slot vector therefore grows with total allocations, not live processes.
 
 use crate::fs::FdTable;
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use crate::memory::AddressSpace;
 use crate::println;
 use alloc::vec::Vec;

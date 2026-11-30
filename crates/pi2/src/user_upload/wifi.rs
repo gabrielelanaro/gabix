@@ -123,7 +123,7 @@ pub fn run_pending() {
             // instructions and branch predictions left by the previous image.
             core::arch::asm!("dsb sy", "mcr p15, 0, {z}, c7, c5, 0",
                 "mcr p15, 0, {z}, c7, c5, 6", "dsb sy", "isb", z = in(reg) 0u32);
-            crate::raspi2b::reset::arm_deadman(super::USER_EXECUTION_DEADMAN_SECONDS);
+            crate::drivers::reset::arm_deadman(super::USER_EXECUTION_DEADMAN_SECONDS);
             user::enter(entry, user::USER_STACK_TOP);
         }
     }

@@ -4,10 +4,34 @@ use crate::println;
 use core::arch::naked_asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use lazy_static::lazy_static;
+pub(crate) use x86_64::instructions::interrupts::{are_enabled, disable, enable, enable_and_hlt, without_interrupts};
 use x86_64::structures::idt::{
     HandlerFunc, InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode,
     PageFaultHandlerFunc,
 };
+
+/// Restore the CPU's previous interrupt-enable flag when the critical section ends.
+pub(crate) struct IrqGuard {
+    restore_interrupts: bool,
+}
+
+impl gabix_kernel::sync::InterruptGuard for IrqGuard {
+    fn enter() -> Self {
+        let restore_interrupts = are_enabled();
+        disable();
+        Self { restore_interrupts }
+    }
+}
+
+impl Drop for IrqGuard {
+    fn drop(&mut self) {
+        if self.restore_interrupts {
+            enable();
+        }
+    }
+}
+
+pub(crate) type IrqMutex<T> = gabix_kernel::sync::IrqMutex<T, IrqGuard>;
 
 /// Total number of timer ticks since boot. The handler increments this
 /// every tick. Public so other modules (e.g. main's monitoring loop)

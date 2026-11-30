@@ -65,8 +65,8 @@ fn exec_elf_with(path: &str, replace_existing: bool) -> Result<ExecContext, &'st
     println!("[exec] loading {}", path);
 
     // 1. Resolve + read via VFS (Lesson 14 path).
-    let inode = fs::resolve_path(path).ok_or("no such file")?;
-    let bytes = inode.data.lock();
+    let file = fs::open(path).ok_or("no such file")?;
+    let bytes = file.snapshot();
     println!("[exec]   {} bytes via VFS", bytes.len());
 
     // 2. Parse and validate the ELF header (Lesson 15).

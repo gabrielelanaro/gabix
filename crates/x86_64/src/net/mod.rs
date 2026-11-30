@@ -9,7 +9,7 @@ pub mod socket;
 pub mod tcp;
 pub mod udp;
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 
 // Default QEMU user-network addresses. Packet transmission reads CONFIG
 // through source_ip() and gateway_ip().

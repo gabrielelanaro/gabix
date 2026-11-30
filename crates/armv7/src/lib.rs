@@ -5,6 +5,8 @@ extern crate alloc;
 pub mod allocator;
 pub mod console;
 mod context;
+pub mod fs;
+pub mod interrupts;
 pub mod memory;
 pub mod network;
 pub mod process;

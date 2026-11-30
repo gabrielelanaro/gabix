@@ -1,7 +1,7 @@
 //! TCP active-open connection and passive sockets.
 //! Active-open sends have a retransmission queue; passive sends are submitted once.
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use crate::println;
 use crate::process::Pid;
 use alloc::collections::{BTreeMap, VecDeque};

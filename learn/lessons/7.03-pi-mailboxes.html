@@ -52,7 +52,7 @@
 <p>gabix's real call requests that the GPU power on the USB controller:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/raspi2b/mailbox.rs</span> · <span class="what">power_on_usb · mailbox.rs:43–50</span></div>
+<div class="snip-meta"><span>crates/pi2/src/drivers/mailbox.rs</span> · <span class="what">power_on_usb · mailbox.rs:43–50</span></div>
 <pre><code>pub unsafe fn power_on_usb() -&gt; Option&lt;()&gt; {
     let returned_state = exchange_id_value(
         SET_POWER_STATE,
@@ -93,12 +93,12 @@
 </div>
 
 <div class="callout">
-<strong>Primary source.</strong> The Raspberry Pi firmware wiki documents the <a href="https://github.com/raspberrypi/firmware/wiki/Mailboxes">mailboxes</a> and the <a href="https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface">property interface</a> (the message layout and the list of tags like SET_POWER_STATE). The BCM2836 ARM Peripherals manual covers the register addresses. gabix's full driver is <code>crates/pi2/src/raspi2b/mailbox.rs</code>.
+<strong>Primary source.</strong> The Raspberry Pi firmware wiki documents the <a href="https://github.com/raspberrypi/firmware/wiki/Mailboxes">mailboxes</a> and the <a href="https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface">property interface</a> (the message layout and the list of tags like SET_POWER_STATE). The BCM2836 ARM Peripherals manual covers the register addresses. gabix's full driver is <code>crates/pi2/src/drivers/mailbox.rs</code>.
 </div>
 
 <p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-explain the doorbell handshake step by step, trace a different property request (like reading the MAC address), or explain the address trick in more depth.</p>
 
 </div><footer class="lesson-footer">
-<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface">Raspberry Pi: Mailbox property interface</a> · <a href="https://github.com/raspberrypi/firmware/wiki/Mailboxes">Raspberry Pi: Mailboxes</a> · gabix: <code>crates/pi2/src/raspi2b/mailbox.rs</code></p></div>
+<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface">Raspberry Pi: Mailbox property interface</a> · <a href="https://github.com/raspberrypi/firmware/wiki/Mailboxes">Raspberry Pi: Mailboxes</a> · gabix: <code>crates/pi2/src/drivers/mailbox.rs</code></p></div>
 <nav class="lesson-nav"><a href="7.02-usb-bus-host-enumeration.html">← 7.02 USB</a><a href="../reference/modules.html#m7">Module 7 ↑</a></nav>
 </footer></article></body></html>

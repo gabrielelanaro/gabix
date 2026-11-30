@@ -5,7 +5,7 @@
 //! We mirror all `println!` output to serial so we can capture it to a
 //! file — the VGA screen scrolls, but a file does not.
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use core::fmt;
 use lazy_static::lazy_static;
 use x86_64::instructions::port::Port;

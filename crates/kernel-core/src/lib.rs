@@ -9,6 +9,10 @@ pub mod device;
 pub mod elf;
 #[cfg(feature = "kernel")]
 pub mod fs;
+#[cfg(feature = "kernel")]
+pub mod io;
+#[cfg(feature = "kernel")]
+pub mod sync;
 pub mod loader_protocol;
 pub mod boot_record;
 #[cfg(feature = "kernel")]

@@ -7,7 +7,7 @@
 //! Layout: 25 rows × 80 columns × 2 bytes/cell = 4000 bytes. Each cell is
 //! one ASCII byte followed by one color attribute byte.
 
-use crate::irq_mutex::IrqMutex;
+use crate::arch::interrupts::IrqMutex;
 use core::fmt;
 use core::ptr;
 use lazy_static::lazy_static;

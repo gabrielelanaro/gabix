@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 //! Physical Wi-Fi bring-up check: runs in RAM and returns to SD boot by watchdog.
-#[path = "../src/raspi2b/mailbox.rs"]
+#[path = "../src/drivers/mailbox.rs"]
 mod mailbox;
-#[path = "../src/raspi2b/rtl8188cu.rs"]
+#[path = "../src/drivers/rtl8188cu/mod.rs"]
 mod rtl8188cu;
-#[path = "../src/raspi2b/usb.rs"]
+#[path = "../src/drivers/usb.rs"]
 mod usb;
 use core::fmt::{self, Write};
 core::arch::global_asm!(include_str!("wifi_boot.S"));
@@ -156,17 +156,20 @@ fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), 
     Err(rtl8188cu::Error::Configuration)
 }
 
-// The packet parsers allocate nothing. kernel-core also exposes allocating
-// interfaces, so the standalone hardware check explicitly rejects allocation.
-struct NoHeap;
-unsafe impl core::alloc::GlobalAlloc for NoHeap {
-    unsafe fn alloc(&self, _: core::alloc::Layout) -> *mut u8 {
-        core::ptr::null_mut()
+// The DHCP build links the ARM runtime's allocator and leaves its heap empty.
+// The standalone radio probe supplies its own allocator with the same behavior.
+#[cfg(not(feature = "pi-wifi"))]
+mod heap {
+    struct NoHeap;
+    unsafe impl core::alloc::GlobalAlloc for NoHeap {
+        unsafe fn alloc(&self, _: core::alloc::Layout) -> *mut u8 {
+            core::ptr::null_mut()
+        }
+        unsafe fn dealloc(&self, _: *mut u8, _: core::alloc::Layout) {}
     }
-    unsafe fn dealloc(&self, _: *mut u8, _: core::alloc::Layout) {}
+    #[global_allocator]
+    static NO_HEAP: NoHeap = NoHeap;
 }
-#[global_allocator]
-static NO_HEAP: NoHeap = NoHeap;
 
 #[cfg(not(feature = "pi-wifi"))]
 fn join(
@@ -233,14 +236,13 @@ fn join(
 }
 
 #[cfg(feature = "pi-wifi")]
-#[path = "../src/raspi2b/random.rs"]
+#[path = "../src/drivers/random.rs"]
 mod random;
 
 #[cfg(feature = "pi-wifi")]
-#[path = "../../armv7/src/network.rs"]
-mod network;
+use gabix_armv7::network;
 #[cfg(feature = "pi-wifi")]
-#[path = "../src/raspi2b/wifi_ethernet.rs"]
+#[path = "../src/drivers/wifi_ethernet.rs"]
 mod wifi_ethernet;
 
 #[cfg(feature = "pi-wifi")]

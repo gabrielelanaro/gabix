@@ -1,7 +1,7 @@
 //! Process lifecycle syscall handlers.
 
 use super::user::read_user_path;
-use crate::arch::x86_64::syscall as syscall_arch;
+use crate::arch::syscall as syscall_arch;
 use crate::println;
 
 // The syscall register carries signed -1 as an unsigned 64-bit value.

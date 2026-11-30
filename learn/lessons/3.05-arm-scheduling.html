@@ -99,7 +99,7 @@ pop {r4-r11, lr}  <span class="c">// Load registers from that stack.</span>
 bx lr            <span class="c">// Continue at the restored return address.</span></code></pre>
 <p>The set of registers follows the function-call rules, also called the calling convention. Because yielding happens through a function call, the compiler already handles values in registers that a function call may overwrite.</p>
 <p>A new task has no suspended call to restore. <code>spawn</code> therefore prepares nine words on its stack in the layout that <code>pop</code> expects: eight register values and the address of <code>task_entry</code>. The first switch starts that wrapper. After those words are removed, the stack pointer is aligned to eight bytes as required at function entry.</p>
-<p>Compare the <a href="../../crates/x86_64/src/arch/x86_64/context.rs">x86 context switch</a>. For the ARM register and stack rules, see the <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst">ARM procedure-call standard</a>.</p>
+<p>Compare the <a href="../../crates/x86_64/src/arch/context.rs">x86 context switch</a>. For the ARM register and stack rules, see the <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst">ARM procedure-call standard</a>.</p>
 </details>
 
 <h2>7. What currently runs on the Pi</h2>

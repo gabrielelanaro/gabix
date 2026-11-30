@@ -4,7 +4,9 @@
 
 extern crate alloc;
 
-mod virt;
+mod drivers;
+mod memory_probe;
+mod user_image;
 
 use core::{alloc::Layout, arch::asm, panic::PanicInfo};
 use gabix_armv7::console::{write_line, Pl011};
@@ -36,7 +38,7 @@ extern "C" fn arm_kernel_entry() {
 unsafe fn boot_virt(console: &mut Pl011) {
     allocator::init();
     let mut disk_user_entry = None;
-    if virt::memory_probe::frame_is_reused() {
+    if memory_probe::frame_is_reused() {
         write_line(console, b"gabix arm virt frame reused");
     }
     if memory::enable_identity_mapping(MEMORY) {
@@ -51,7 +53,7 @@ unsafe fn boot_virt(console: &mut Pl011) {
     if scheduler::task_resumes() {
         write_line(console, b"gabix arm virt task resumed");
     }
-    virt::timer::init();
+    drivers::timer::init();
     if scheduler::timer_preempts_tasks() {
         write_line(console, b"gabix arm timer preempted two non-yielding tasks");
     } else {
@@ -63,24 +65,25 @@ unsafe fn boot_virt(console: &mut Pl011) {
     } else {
         write_line(console, b"gabix arm process isolation FAILED");
     }
-    if let Some(mut block) = virt::block::VirtioBlock::probe() {
+    if let Some(mut block) = drivers::block::VirtioBlock::probe() {
         if let Some(sector) = block.try_read_sector(1) {
             if sector.starts_with(b"GABIXARM") {
                 write_line(console, b"gabix arm virt block read");
             }
         }
         if let Ok(filesystem) = Ext2::mount(block) {
-            if let Some(file) = filesystem.read_file_at("/known-block.bin") {
+            gabix_armv7::fs::mount(filesystem, 3);
+            if let Some(file) = gabix_armv7::fs::read_boot_file("/known-block.bin") {
                 if file.starts_with(b"gabix-known-disk-data\n") {
                     write_line(console, b"gabix arm virt file read");
                 }
             }
-            if let Some(image) = filesystem.read_file_at("/init.elf") {
+            if let Some(image) = gabix_armv7::fs::read_boot_file("/init.elf") {
                 disk_user_entry = user::load_elf(&image);
             }
         }
     }
-    if let Some(mut network) = virt::network::VirtioNet::probe() {
+    if let Some(mut network) = drivers::network::VirtioNet::probe() {
         let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
         let mut frame = [0u8; 29];
         frame[..6].fill(0xff);
@@ -89,8 +92,8 @@ unsafe fn boot_virt(console: &mut Pl011) {
         frame[14..].copy_from_slice(b"gabix-arm-frame");
         network.transmit(&frame);
         session.send_discover(&mut network);
-        let deadline = virt::timer::ticks() + 10;
-        while virt::timer::ticks() < deadline {
+        let deadline = drivers::timer::ticks() + 10;
+        while drivers::timer::ticks() < deadline {
             if let Some(received) = network.receive() {
                 let bytes = received.bytes();
                 if bytes.len() >= 30 && bytes[14..].starts_with(b"gabix-host-frame") {
@@ -106,12 +109,12 @@ unsafe fn boot_virt(console: &mut Pl011) {
             asm!("wfi");
         }
     }
-    while virt::timer::ticks() < 2 {
+    while drivers::timer::ticks() < 2 {
         asm!("wfi");
     }
     write_line(console, b"gabix arm virt timer advanced");
 
-    if let Some(entry) = disk_user_entry.or_else(virt::user_image::loaded_entry) {
+    if let Some(entry) = disk_user_entry.or_else(user_image::loaded_entry) {
         memory::allow_user_section(entry);
         memory::allow_user_section(user::USER_STACK_TOP - 1);
         user::enter(entry, user::USER_STACK_TOP);
@@ -120,7 +123,7 @@ unsafe fn boot_virt(console: &mut Pl011) {
 
 extern "C" fn arm_irq_entry() {
     unsafe {
-        if virt::timer::handle_interrupt() {
+        if drivers::timer::handle_interrupt() {
             scheduler::preempt_on_timer();
         }
     }

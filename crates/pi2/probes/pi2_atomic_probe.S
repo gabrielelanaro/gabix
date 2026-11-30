@@ -7,7 +7,7 @@
 
     .equ RESET_CONTROL, 0x3f10001c
     .equ WATCHDOG, 0x3f100024
-    // Same power-manager fields as raspi2b/reset.rs::arm_deadman.
+    // Same power-manager fields as drivers/reset.rs::arm_deadman.
     .equ REGISTER_WRITE_KEY, 0x5a000000
     .equ WATCHDOG_FIVE_SECONDS, (5 << 16)
     .equ RESET_CONFIG_BITS, 0x30
