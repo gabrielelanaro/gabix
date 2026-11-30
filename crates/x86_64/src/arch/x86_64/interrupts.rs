@@ -127,9 +127,7 @@ unsafe extern "C" fn virtio_net_rx_wrapper() {
 /// completion, so receive processing runs in task context.
 extern "C" fn virtio_net_rx_inner() {
     VIRTIO_NET_RX_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
-    if let Some(pid) = crate::net::device::net_task_pid() {
-        crate::task::wake(pid);
-    }
+    crate::net::device::wake_receive();
     super::apic::end_of_interrupt();
 }
 
@@ -255,9 +253,7 @@ extern "C" fn timer_inner() {
     TICKS.fetch_add(1, Ordering::Relaxed);
     // Bounded-latency backstop for deferred RX while virtio-net MSI-X
     // delivery remains unreliable in the current QEMU configuration.
-    if let Some(pid) = crate::net::device::net_task_pid() {
-        crate::task::wake(pid);
-    }
+    crate::net::device::wake_receive();
     // Send EOI before preempting so the next tick can fire.
     unsafe {
         super::pic::PICS

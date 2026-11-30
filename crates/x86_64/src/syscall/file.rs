@@ -5,9 +5,10 @@
 //! Regular-file writes modify the cached inode data; this path has no disk
 //! writeback. File cursors belong to shared File objects, including after fork.
 
-use super::socket::{active_tcp_recv, active_tcp_send, transmit_tcp, ACTIVE_TCP_FD};
+use super::socket::{active_tcp_recv, active_tcp_send, ACTIVE_TCP_FD};
 use super::user::{is_low_half_range, read_user_path};
 use crate::fs;
+use crate::net::device as net_device;
 use crate::println;
 use crate::serial;
 use alloc::sync::Arc;
@@ -78,7 +79,7 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
         let Some(segments) = socket.send(input) else {
             return u64::MAX;
         };
-        if segments.into_iter().all(transmit_tcp) {
+        if segments.into_iter().all(net_device::send_tcp) {
             return length;
         }
         return u64::MAX;
@@ -105,7 +106,7 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
 pub(super) fn close(fd: u64) -> u64 {
     if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
         if let Some(fin) = socket.close_segment() {
-            if !transmit_tcp(fin) {
+            if !net_device::send_tcp(fin) {
                 return u64::MAX;
             }
             while !socket.is_closed() {

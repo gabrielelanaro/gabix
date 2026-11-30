@@ -23,7 +23,6 @@ mod sockaddr_in {
 const SOCKET_LENGTH_BYTES: u64 = core::mem::size_of::<u32>() as u64;
 const DEFAULT_PROTOCOL: u64 = 0;
 const IPV4_UNSPECIFIED: [u8; 4] = [0; 4];
-const IPV4_LIMITED_BROADCAST: [u8; 4] = [255; 4];
 const NO_ACTIVE_TCP_FD: u64 = u64::MAX;
 const ACTIVE_TCP_LOCAL_PORT: u16 = 49152;
 // Existing deterministic initial sequence-number calculation. Timer ticks
@@ -35,20 +34,6 @@ const POLL_IMMEDIATE: u64 = 0;
 const POLL_WAIT_FOREVER: u64 = (-1i64) as u64;
 const NET_CONFIG_READ_MAC: u64 = 0;
 const NET_CONFIG_INSTALL_LEASE: u64 = 1;
-
-pub(super) fn transmit_tcp(outbound: net::tcp::Outbound) -> bool {
-    if net_device::resolve_next_hop(outbound.dst_ip).is_none() {
-        return false;
-    }
-    matches!(
-        net_device::with_net_device(|device| device.send_ipv4_packet(
-            net::ipv4::PROTOCOL_TCP,
-            outbound.dst_ip,
-            &outbound.bytes
-        )),
-        Some(Some(()))
-    )
-}
 
 // A single global active-open connection, identified only by descriptor number.
 // The current design does not distinguish equal FD numbers in different tasks.
@@ -86,7 +71,7 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
         ACTIVE_TCP_FD.store(NO_ACTIVE_TCP_FD, Ordering::Release);
         return u64::MAX;
     };
-    if !transmit_tcp(syn) {
+    if !net_device::send_tcp(syn) {
         ACTIVE_TCP_FD.store(NO_ACTIVE_TCP_FD, Ordering::Release);
         return u64::MAX;
     }
@@ -102,7 +87,7 @@ pub(super) fn active_tcp_send(payload: &[u8]) -> Option<usize> {
         return None;
     };
     for segment in segments {
-        if !transmit_tcp(segment) {
+        if !net_device::send_tcp(segment) {
             return None;
         }
     }
@@ -186,7 +171,7 @@ fn write_sockaddr(ptr: u64, len_ptr: u64, endpoint: net::socket::Endpoint) -> bo
 }
 
 pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
-    net_device::ensure_network_task();
+    net_device::enable_receive();
     let base_kind = kind & !SOCK_NONBLOCK;
     if domain != AF_INET {
         return u64::MAX;
@@ -275,19 +260,11 @@ pub(super) fn sendto(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_l
         return u64::MAX;
     };
     let payload = unsafe { core::slice::from_raw_parts(buf as *const u8, len as usize) };
-    // Resolve the next hop BEFORE taking the device lock. A cold ARP
-    // cache means sleeping until the reply arrives, and the network task
-    // needs that same lock to deliver the reply.
-    if dst.ip != IPV4_LIMITED_BROADCAST && net_device::resolve_next_hop(dst.ip).is_none() {
-        return u64::MAX;
+    if net_device::send_udp(dst, src_port, payload) {
+        len
+    } else {
+        u64::MAX
     }
-    let result = match net_device::with_net_device(|device| {
-        device.send_udp(dst.ip, dst.port, src_port, payload)
-    }) {
-        Some(Some(())) => len,
-        _ => u64::MAX,
-    };
-    result
 }
 
 #[repr(C)]
@@ -309,7 +286,7 @@ pub(super) fn net_configure(config_ptr: u64, operation: u64) -> u64 {
     }
     let config = unsafe { &mut *(config_ptr as *mut UserNetworkConfig) };
     match operation {
-        NET_CONFIG_READ_MAC => match net_device::with_net_device(|device| device.mac()) {
+        NET_CONFIG_READ_MAC => match net_device::mac_address() {
             Some(mac) => {
                 config.mac = mac;
                 0

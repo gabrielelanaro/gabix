@@ -1,7 +1,6 @@
 //! x86 boot orchestration.
 
 use crate::println;
-use alloc::boxed::Box;
 use bootloader::BootInfo;
 
 const TIMER_TICKS_PER_SECOND: u32 = 100;
@@ -74,10 +73,7 @@ fn start_network() {
         lease_seconds: 86_400,
     });
 
-    crate::net::device::install_net_device(crate::net::device::NetDevice::new(Box::new(device)));
-    let pid = crate::task::spawn("net-rx", crate::net::device::network_task);
-    crate::task::block(pid);
-    crate::net::device::register_net_task(pid);
+    crate::net::device::start(device);
 }
 
 fn enter_init() -> ! {
