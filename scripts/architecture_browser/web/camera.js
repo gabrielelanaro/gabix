@@ -5,6 +5,14 @@ const maximumZoom = 2.8;
 
 function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
   const camera = { x: 0, y: 0, scale: 1 };
+  let panFrame = 0;
+  let panTarget;
+  const minimap = createMinimap(viewport, (x, y) => {
+    stopPan();
+    camera.x = viewport.clientWidth / 2 - x * camera.scale;
+    camera.y = viewport.clientHeight / 2 - y * camera.scale;
+    updateCamera();
+  }, onCamera);
   const toolbarBottom = () => {
     const toolbar = viewport.querySelector(".toolbar").getBoundingClientRect();
     return toolbar.bottom - viewport.getBoundingClientRect().top;
@@ -19,10 +27,44 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
     controls.zoom.value = Math.round(camera.scale * 100) + "%";
     controls.zoomIn.disabled = camera.scale >= maximumZoom;
     controls.zoomOut.disabled = camera.scale <= minimumZoom;
+    minimap.paint(camera);
     onCamera();
   }
 
+  function stopPan() {
+    cancelAnimationFrame(panFrame);
+    panFrame = 0;
+    panTarget = undefined;
+  }
+
+  function centerOn({ x, y, width, height }, animate = true) {
+    stopPan();
+    const targetX = viewport.clientWidth / 2 - (x + width / 2) * camera.scale;
+    const targetY = viewport.clientHeight / 2 - (y + height / 2) * camera.scale;
+    if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      camera.x = targetX;
+      camera.y = targetY;
+      updateCamera();
+      return;
+    }
+    const fromX = camera.x;
+    const fromY = camera.y;
+    const start = performance.now();
+    panTarget = { x: targetX, y: targetY };
+    function step(now) {
+      const progress = Math.min(1, (now - start) / 300);
+      const eased = progress * progress * (3 - 2 * progress);
+      camera.x = fromX + (targetX - fromX) * eased;
+      camera.y = fromY + (targetY - fromY) * eased;
+      updateCamera();
+      if (progress < 1) panFrame = requestAnimationFrame(step);
+      else stopPan();
+    }
+    panFrame = requestAnimationFrame(step);
+  }
+
   function zoomAt(next, x, y) {
+    stopPan();
     const scale = Math.max(minimumZoom, Math.min(maximumZoom, next));
     const ratio = scale / camera.scale;
     camera.x = x - (x - camera.x) * ratio;
@@ -46,6 +88,7 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
   viewport.addEventListener("pointerdown", event => {
     if (event.button > 1 || event.target.closest(".toolbar") ||
         event.button === 0 && event.target.closest("button") && !activePointers.size) return;
+    stopPan();
     event.preventDefault();
     viewport.focus({ preventScroll: true });
     viewport.setPointerCapture(event.pointerId);
@@ -69,12 +112,14 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     viewport.addEventListener(type, event => {
-      activePointers.delete(event.pointerId);
+      const ended = activePointers.delete(event.pointerId);
       viewport.classList.toggle("dragging", activePointers.size > 0);
+      if (ended && !activePointers.size) onCamera();
     });
   }
   viewport.addEventListener("wheel", event => {
     if (event.target.closest(".toolbar")) return;
+    stopPan();
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
     if (event.ctrlKey || event.metaKey) {
@@ -91,6 +136,7 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
     if (event.target !== viewport) return;
     const move = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[event.key];
     if (move) {
+      stopPan();
       camera.x += move[0];
       camera.y += move[1];
       updateCamera();
@@ -104,7 +150,7 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
   controls.zoomOut.onclick = () => zoomFromCenter(0.8);
   controls.fit.onclick = () => fit();
   viewport.addEventListener("focusin", event => {
-    if (!world.contains(event.target) || !event.target.matches("button:focus-visible")) return;
+    if (panFrame || !world.contains(event.target) || !event.target.matches("button:focus-visible")) return;
     const bounds = viewport.getBoundingClientRect();
     const node = event.target.getBoundingClientRect();
     if (node.top >= bounds.top + toolbarBottom() + 8 && node.bottom <= bounds.bottom - 12 &&
@@ -115,6 +161,7 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
   });
 
   function fitBounds({ x = 0, y = 0, width, height }, scaleFloor = minimumZoom) {
+    stopPan();
     const margin = viewport.clientWidth < 560 ? 22 : 44;
     const availableWidth = Math.max(1, viewport.clientWidth - 2 * margin);
     const top = toolbarBottom() + 9;
@@ -125,5 +172,18 @@ function createCamera(viewport, world, controls, fit, onCamera = () => {}) {
     updateCamera();
   }
 
-  return Object.assign(camera, { update: updateCamera, fitBounds });
+  function snapshot() {
+    const { x, y } = panTarget || camera;
+    return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, scale: camera.scale };
+  }
+
+  function restore(state) {
+    stopPan();
+    Object.assign(camera, state);
+    updateCamera();
+  }
+
+  return Object.assign(camera, {
+    update: updateCamera, fitBounds, centerOn, stopPan, snapshot, restore, setScene: minimap.setScene
+  });
 }

@@ -45,6 +45,48 @@ def entry(name, category, label, line, signature, owner=""):
     return item
 
 
+def rust_type_text(node):
+    return " ".join(node.text.decode().split()) if node is not None else ""
+
+
+def rust_callable_shape(node):
+    parameters = node.child_by_field_name("parameters")
+    types = []
+    for parameter in parameters.named_children if parameters else ():
+        if parameter.type == "self_parameter":
+            receiver = rust_type_text(parameter)
+            if receiver.endswith("self"):
+                # A by-value receiver stays Self regardless of its local binding mutability.
+                types.append(receiver[:-4] + "Self" if receiver.startswith("&") else "Self")
+        elif parameter.type == "variadic_parameter":
+            types.append("...")
+        elif annotation := parameter.child_by_field_name("type"):
+            types.append(rust_type_text(annotation))
+        elif parameter.type not in {"attribute_item", "line_comment", "block_comment", "parameter"}:
+            # Trait declarations can contain a bare type in the parameter list.
+            types.append(rust_type_text(parameter))
+    result = rust_type_text(node.child_by_field_name("return_type"))
+    return "(" + ", ".join(types) + ")" + (" → " + result if result else "")
+
+
+def rust_member_shape(node, name, category):
+    if category == "functions":
+        return name + rust_callable_shape(node)
+    annotation = rust_type_text(node.child_by_field_name("type"))
+    if annotation:
+        return name + ": " + annotation
+    if node.type == "enum_variant" and (body := node.child_by_field_name("body")):
+        if body.type == "ordered_field_declaration_list":
+            return name + "(" + ", ".join(rust_type_text(item) for item in body.children_by_field_name("type")) + ")"
+        fields = [
+            rust_type_text(field.child_by_field_name("type")) for field in body.named_children
+            if field.type == "field_declaration"
+        ]
+        if fields:
+            return name + " { " + ", ".join(fields) + " }"
+    return name
+
+
 def rust_public(node):
     return any(child.type == "visibility_modifier" and child.text == b"pub"
                for child in node.named_children)
@@ -125,6 +167,8 @@ def rust_exports(source, parser, source_path=None):
             signature = b"macro_rules! " + name.text
         item = entry(prefix + name.text.decode(), category, label or kind,
                      name.start_point[0] + 1, signature.decode().rstrip(" =;"), prefix.removesuffix("::"))
+        if prefix and category in {"functions", "members", "constants", "types"}:
+            item["compact"] = rust_member_shape(node, name.text.decode(), category)
         exports.append(item)
         return item
 

@@ -14,6 +14,10 @@
     <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="5" rx="1"/><path d="M6 8v12m0-8h8m-8 8h8"/><rect x="14" y="9.5" width="7" height="5" rx="1"/><rect x="14" y="17.5" width="7" height="5" rx="1"/></svg></span>
     <div><h1>Architecture Browser</h1><p id="project"></p></div>
   </div>
+  <nav class="history-controls" aria-label="Navigation history">
+    <button type="button" id="nav-back" aria-label="Back" title="Back" disabled>←</button>
+    <button type="button" id="nav-forward" aria-label="Forward" title="Forward" disabled>→</button>
+  </nav>
   <nav class="view-tabs" aria-label="Architecture views">
     <button type="button" data-view="tree" aria-pressed="true">Tree</button>
     <button type="button" data-view="types" aria-pressed="false">Types</button>
@@ -37,6 +41,7 @@
     </select>
     <input id="graph-search" type="search" aria-label="Filter graph nodes" autocomplete="off" spellcheck="false">
     <select id="graph-choice" aria-label="Graph node"></select>
+    <label class="graph-signatures"><input id="graph-signatures" type="checkbox"> Full signatures</label>
   </div>
   <div id="graph-viewport" data-part="viewport" tabindex="0" aria-label="Graph canvas">
     <div id="graph-content" data-part="world"></div>
@@ -50,7 +55,6 @@
       </div>
     </div>
   </div>
-  <p id="graph-coverage"></p>
 </main>
 <template id="pane-template">
 <section class="canvas-pane">
@@ -113,6 +117,9 @@
 <!-- MODEL_JS -->
 </script>
 <script>
+<!-- MINIMAP_JS -->
+</script>
+<script>
 <!-- CAMERA_JS -->
 </script>
 <script>
@@ -123,6 +130,9 @@
 </script>
 <script>
 <!-- GRAPHS_JS -->
+</script>
+<script>
+<!-- NAVIGATION_JS -->
 </script>
 <script>
 <!-- APP_JS -->

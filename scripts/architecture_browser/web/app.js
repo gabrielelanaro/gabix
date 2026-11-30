@@ -15,25 +15,54 @@ let pendingFrame = 0;
 let activeTargets = {};
 let showingChangePaths = false;
 let activeView = "tree";
-const graphs = createGraphView();
+let navigation;
+const graphs = createGraphView(cameraChanged);
 const viewButtons = [...document.querySelectorAll("[data-view]")];
 
+function activateView(view) {
+  activeView = view;
+  const showGraph = view !== "tree";
+  for (const tab of viewButtons) tab.setAttribute("aria-pressed", String(tab.dataset.view === view));
+  document.body.classList.toggle("graph-mode", showGraph);
+  document.getElementById("workspace").hidden = showGraph;
+  graphs.element.hidden = !showGraph;
+  treeView.hidden = showGraph || !activeChange;
+  if (showGraph) graphs.show(view, comparison || initial);
+  else refreshConnections();
+}
+
 for (const button of viewButtons) {
-  button.onclick = () => {
-    const wasGraph = activeView !== "tree";
-    activeView = button.dataset.view;
-    const showGraph = activeView !== "tree";
-    for (const tab of viewButtons) tab.setAttribute("aria-pressed", String(tab === button));
-    document.body.classList.toggle("graph-mode", showGraph);
-    document.getElementById("workspace").hidden = showGraph;
-    graphs.element.hidden = !showGraph;
-    treeView.hidden = showGraph || !activeChange;
-    if (showGraph) graphs.show(activeView, comparison || initial);
-    else if (wasGraph) {
-      if (showingChangePaths) for (const side of sides) canvases[side].fitTree();
-      refreshConnections();
-    }
+  button.onclick = () => activateView(button.dataset.view);
+}
+
+function cameraChanged(viewport) {
+  if (!viewport.closest("[hidden]") && !viewport.classList.contains("dragging")) navigation?.schedule();
+  if (comparison && activeView === "tree") refreshConnections();
+}
+
+function captureNavigation() {
+  if (activeView !== "tree") return { view: activeView, graph: graphs.snapshot() };
+  return {
+    view: "tree",
+    change: comparison?.changes.indexOf(activeChange) ?? -1,
+    targets: activeTargets,
+    focused: showingChangePaths,
+    panes: Object.fromEntries(Object.entries(canvases).map(([side, canvas]) => [side, canvas.snapshot()]))
   };
+}
+
+function restoreNavigation(state) {
+  activateView(state.view);
+  if (state.graph) {
+    graphs.restore(state.graph);
+    return;
+  }
+  if (comparison) {
+    const side = Object.keys(state.targets)[0];
+    jumpToChange(comparison.changes[state.change], side, state.targets[side]);
+    if (showingChangePaths !== state.focused) showChangePaths(state.focused);
+  }
+  for (const [side, pane] of Object.entries(state.panes)) canvases[side].restore(pane);
 }
 function drawConnections() {
   pendingFrame = 0;
@@ -240,7 +269,7 @@ if (initial.before) {
   for (const side of sides) {
     canvases[side] = createCanvas(side, (change, snapshot, path) => {
       if (change) jumpToChange(change, snapshot, path);
-    }, refreshConnections, () => showChangePaths(false));
+    }, cameraChanged, () => showChangePaths(false));
   }
   showComparison(initial);
   treeView.onclick = () => showChangePaths(!showingChangePaths);
@@ -259,14 +288,18 @@ if (initial.before) {
         if (payload === currentPayload) return;
         currentPayload = payload;
         showComparison(next);
+        navigation.reset();
       };
       socket.onclose = () => setTimeout(connect, 1500);
     }
     connect();
   }
 } else {
-  const tree = createCanvas("tree", () => {}, () => {});
+  const tree = createCanvas("tree", () => {}, cameraChanged);
+  canvases.tree = tree;
   document.querySelector("header").append(tree.searchBox);
   document.title = initial.root.name + " · Architecture Browser";
   tree.load(initial);
 }
+navigation = createNavigationHistory(captureNavigation, restoreNavigation);
+navigation.reset();
