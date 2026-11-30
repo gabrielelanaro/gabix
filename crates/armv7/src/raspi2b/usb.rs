@@ -125,44 +125,44 @@ const HOST_FS_LS_CLOCK_48_MHZ: u32 = 1;
 
 #[cfg(feature = "pi-hardware")]
 mod hardware_setup {
-    pub const CONNECTION_TIMEOUT_US: u32 = 1_000_000;
-    pub const CORE_RESET_SETTLE_US: u32 = 100_000;
-    pub const HOST_MODE_SETTLE_US: u32 = 50_000;
-    pub const FIFO_FLUSH_SETTLE_US: u32 = 1;
-    pub const HOST_FS_LS_CLOCK_30_OR_60_MHZ: u32 = 0;
-    pub const FIFO_DEPTH_SHIFT: u32 = 16;
-    pub const FIFO_REGION_WORDS: u32 = 1024;
-    pub const FIFO_REGION_COUNT: u32 = 3;
-    pub const RAM_ADDRESS_MASK: u32 = 0x3fff_ffff;
-    pub const VIDEOCORE_BUS_ALIAS: u32 = 0xc000_0000;
+    pub(super) const CONNECTION_TIMEOUT_US: u32 = 1_000_000;
+    pub(super) const CORE_RESET_SETTLE_US: u32 = 100_000;
+    pub(super) const HOST_MODE_SETTLE_US: u32 = 50_000;
+    pub(super) const FIFO_FLUSH_SETTLE_US: u32 = 1;
+    pub(super) const HOST_FS_LS_CLOCK_30_OR_60_MHZ: u32 = 0;
+    pub(super) const FIFO_DEPTH_SHIFT: u32 = 16;
+    pub(super) const FIFO_REGION_WORDS: u32 = 1024;
+    pub(super) const FIFO_REGION_COUNT: u32 = 3;
+    pub(super) const RAM_ADDRESS_MASK: u32 = 0x3fff_ffff;
+    pub(super) const VIDEOCORE_BUS_ALIAS: u32 = 0xc000_0000;
 }
 
 // USB setup-packet values, independent of the DWC2 register encodings above.
 mod request {
-    pub const STANDARD_DEVICE_OUT: u8 = 0x00;
-    pub const STANDARD_DEVICE_IN: u8 = 0x80;
-    pub const CLASS_HUB_IN: u8 = 0xa0;
-    pub const CLASS_PORT_OUT: u8 = 0x23;
-    pub const CLASS_PORT_IN: u8 = 0xa3;
-    pub const GET_STATUS: u8 = 0;
-    pub const CLEAR_FEATURE: u8 = 1;
-    pub const SET_FEATURE: u8 = 3;
-    pub const SET_ADDRESS: u8 = 5;
-    pub const GET_DESCRIPTOR: u8 = 6;
-    pub const SET_CONFIGURATION: u8 = 9;
+    pub(super) const STANDARD_DEVICE_OUT: u8 = 0x00;
+    pub(super) const STANDARD_DEVICE_IN: u8 = 0x80;
+    pub(super) const CLASS_HUB_IN: u8 = 0xa0;
+    pub(super) const CLASS_PORT_OUT: u8 = 0x23;
+    pub(super) const CLASS_PORT_IN: u8 = 0xa3;
+    pub(super) const GET_STATUS: u8 = 0;
+    pub(super) const CLEAR_FEATURE: u8 = 1;
+    pub(super) const SET_FEATURE: u8 = 3;
+    pub(super) const SET_ADDRESS: u8 = 5;
+    pub(super) const GET_DESCRIPTOR: u8 = 6;
+    pub(super) const SET_CONFIGURATION: u8 = 9;
     // GET_DESCRIPTOR puts the type in the high byte and descriptor index in
     // the low byte of wValue. We request index zero in each case.
-    pub const DEVICE_DESCRIPTOR: u16 = 0x0100;
-    pub const CONFIGURATION_DESCRIPTOR: u16 = 0x0200;
-    pub const HUB_DESCRIPTOR: u16 = 0x2900;
+    pub(super) const DEVICE_DESCRIPTOR: u16 = 0x0100;
+    pub(super) const CONFIGURATION_DESCRIPTOR: u16 = 0x0200;
+    pub(super) const HUB_DESCRIPTOR: u16 = 0x2900;
 }
 
 mod hub_port {
-    pub const FEATURE_RESET: u16 = 4;
-    pub const FEATURE_POWER: u16 = 8;
-    pub const FEATURE_RESET_CHANGE: u16 = 20;
-    pub const STATUS_CONNECTED: u16 = 1;
-    pub const STATUS_ENABLED: u16 = 2;
+    pub(super) const FEATURE_RESET: u16 = 4;
+    pub(super) const FEATURE_POWER: u16 = 8;
+    pub(super) const FEATURE_RESET_CHANGE: u16 = 20;
+    pub(super) const STATUS_CONNECTED: u16 = 1;
+    pub(super) const STATUS_ENABLED: u16 = 2;
 }
 
 const HUB_DEVICE_CLASS: u8 = 9;
@@ -238,7 +238,7 @@ struct BulkEndpoints {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HubEnumerationError {
+pub(crate) enum HubEnumerationError {
     NotHub = 1,
     SetConfiguration = 2,
     ReadDescriptor = 3,
@@ -309,7 +309,7 @@ impl Dwc2 {
         self.enumerate_hub_child_diagnostic(hub).ok()
     }
 
-    pub unsafe fn enumerate_hub_child_diagnostic(
+    pub(crate) unsafe fn enumerate_hub_child_diagnostic(
         &mut self,
         hub: UsbDevice,
     ) -> Result<UsbDevice, HubEnumerationError> {
@@ -324,7 +324,7 @@ impl Dwc2 {
     /// Enumerate directly attached hub children with distinct USB addresses.
     /// Return true from `visit` to inspect the next port, or false to stop.
     /// Call once after root enumeration; resetting ports interrupts their devices.
-    pub unsafe fn visit_hub_children(
+    pub(crate) unsafe fn visit_hub_children(
         &mut self,
         hub: UsbDevice,
         mut visit: impl FnMut(u8, UsbDevice) -> bool,

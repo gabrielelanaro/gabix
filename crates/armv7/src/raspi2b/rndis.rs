@@ -38,19 +38,19 @@ const CONTROL_INTERFACE: u16 = 0;
 const UNUSED_CONTROL_VALUE: u16 = 0;
 
 mod field {
-    pub const MESSAGE_TYPE: usize = 0;
-    pub const MESSAGE_LENGTH: usize = 4;
-    pub const REQUEST_ID: usize = 8;
-    pub const COMPLETION_STATUS: usize = 12;
-    pub const MAJOR_VERSION: usize = 12;
-    pub const MINOR_VERSION: usize = 16;
-    pub const MAX_TRANSFER: usize = 20;
-    pub const OID: usize = 12;
-    pub const INFO_LENGTH: usize = 16;
-    pub const INFO_OFFSET: usize = 20;
-    pub const FILTER_VALUE: usize = 28;
-    pub const DATA_OFFSET: usize = 8;
-    pub const DATA_LENGTH: usize = 12;
+    pub(super) const MESSAGE_TYPE: usize = 0;
+    pub(super) const MESSAGE_LENGTH: usize = 4;
+    pub(super) const REQUEST_ID: usize = 8;
+    pub(super) const COMPLETION_STATUS: usize = 12;
+    pub(super) const MAJOR_VERSION: usize = 12;
+    pub(super) const MINOR_VERSION: usize = 16;
+    pub(super) const MAX_TRANSFER: usize = 20;
+    pub(super) const OID: usize = 12;
+    pub(super) const INFO_LENGTH: usize = 16;
+    pub(super) const INFO_OFFSET: usize = 20;
+    pub(super) const FILTER_VALUE: usize = 28;
+    pub(super) const DATA_OFFSET: usize = 8;
+    pub(super) const DATA_LENGTH: usize = 12;
 }
 const RNDIS_HEADER_LEN: usize = 44;
 

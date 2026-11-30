@@ -24,15 +24,15 @@ const PHASE_LOADER_FILE_SIZE: u8 = 4;
 
 // Same little-endian format emitted by scripts/pi2-install.py::write_package.
 mod package_field {
-    pub const MAGIC: &[u8; 8] = b"GBXINST1";
-    pub const COUNT_OFFSET: usize = 8;
-    pub const VERSION_OFFSET: usize = 12;
-    pub const VERSION: u32 = 1;
-    pub const HEADER_SECTORS: u64 = 1;
-    pub const RECORD_SECTORS: u64 = 3; // descriptor, expected-old bytes, new bytes
-    pub const LBA_BYTES: core::ops::Range<usize> = 0..8;
-    pub const OLD_CRC_OFFSET: usize = 8;
-    pub const NEW_CRC_OFFSET: usize = 12;
+    pub(super) const MAGIC: &[u8; 8] = b"GBXINST1";
+    pub(super) const COUNT_OFFSET: usize = 8;
+    pub(super) const VERSION_OFFSET: usize = 12;
+    pub(super) const VERSION: u32 = 1;
+    pub(super) const HEADER_SECTORS: u64 = 1;
+    pub(super) const RECORD_SECTORS: u64 = 3; // descriptor, expected-old bytes, new bytes
+    pub(super) const LBA_BYTES: core::ops::Range<usize> = 0..8;
+    pub(super) const OLD_CRC_OFFSET: usize = 8;
+    pub(super) const NEW_CRC_OFFSET: usize = 12;
 }
 const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handoff.
 
@@ -208,14 +208,14 @@ fn package_record(
 }
 // Primary-entry byte ranges in sector 0, matching the host installer's layout.
 mod mbr_field {
-    pub const DISK_SIGNATURE: core::ops::Range<usize> = 440..444;
-    pub const EXISTING_PARTITIONS: core::ops::Range<usize> = 446..478;
-    pub const KERNEL_ENTRY: core::ops::Range<usize> = 478..494;
-    pub const KERNEL_TYPE: usize = 482;
-    pub const KERNEL_START: core::ops::Range<usize> = 486..490;
-    pub const KERNEL_SIZE: core::ops::Range<usize> = 490..494;
-    pub const UNUSED_ENTRY: core::ops::Range<usize> = 494..510;
-    pub const SIGNATURE: core::ops::Range<usize> = 510..512;
+    pub(super) const DISK_SIGNATURE: core::ops::Range<usize> = 440..444;
+    pub(super) const EXISTING_PARTITIONS: core::ops::Range<usize> = 446..478;
+    pub(super) const KERNEL_ENTRY: core::ops::Range<usize> = 478..494;
+    pub(super) const KERNEL_TYPE: usize = 482;
+    pub(super) const KERNEL_START: core::ops::Range<usize> = 486..490;
+    pub(super) const KERNEL_SIZE: core::ops::Range<usize> = 490..494;
+    pub(super) const UNUSED_ENTRY: core::ops::Range<usize> = 494..510;
+    pub(super) const SIGNATURE: core::ops::Range<usize> = 510..512;
 }
 
 // Exact identity/layout fingerprint of the development card, including CHS bytes.
@@ -244,24 +244,24 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 
 // FAT32 fields used by this fixed-card installer (Microsoft FAT specification).
 mod fat_field {
-    pub const BYTES_PER_SECTOR: core::ops::Range<usize> = 11..13;
-    pub const SECTORS_PER_CLUSTER: usize = 13;
-    pub const RESERVED_SECTORS: core::ops::Range<usize> = 14..16;
-    pub const FAT_COUNT: usize = 16;
-    pub const FAT_SECTORS: usize = 36;
-    pub const ROOT_CLUSTER: usize = 44;
-    pub const TYPE_LABEL: core::ops::Range<usize> = 82..90;
-    pub const DIRECTORY_ENTRY_BYTES: usize = 32;
-    pub const SHORT_NAME: core::ops::Range<usize> = 0..11;
-    pub const ATTRIBUTES: usize = 11;
-    pub const VOLUME_OR_DIRECTORY: u8 = 0x08 | 0x10;
-    pub const CLUSTER_HIGH: core::ops::Range<usize> = 20..22;
-    pub const CLUSTER_LOW: core::ops::Range<usize> = 26..28;
-    pub const FILE_SIZE: usize = 28;
-    pub const FIRST_DATA_CLUSTER: u32 = 2;
-    pub const ENTRY_BYTES: u64 = 4;
-    pub const CLUSTER_MASK: u32 = 0x0fffffff;
-    pub const END_OF_CHAIN: u32 = 0x0ffffff8;
+    pub(super) const BYTES_PER_SECTOR: core::ops::Range<usize> = 11..13;
+    pub(super) const SECTORS_PER_CLUSTER: usize = 13;
+    pub(super) const RESERVED_SECTORS: core::ops::Range<usize> = 14..16;
+    pub(super) const FAT_COUNT: usize = 16;
+    pub(super) const FAT_SECTORS: usize = 36;
+    pub(super) const ROOT_CLUSTER: usize = 44;
+    pub(super) const TYPE_LABEL: core::ops::Range<usize> = 82..90;
+    pub(super) const DIRECTORY_ENTRY_BYTES: usize = 32;
+    pub(super) const SHORT_NAME: core::ops::Range<usize> = 0..11;
+    pub(super) const ATTRIBUTES: usize = 11;
+    pub(super) const VOLUME_OR_DIRECTORY: u8 = 0x08 | 0x10;
+    pub(super) const CLUSTER_HIGH: core::ops::Range<usize> = 20..22;
+    pub(super) const CLUSTER_LOW: core::ops::Range<usize> = 26..28;
+    pub(super) const FILE_SIZE: usize = 28;
+    pub(super) const FIRST_DATA_CLUSTER: u32 = 2;
+    pub(super) const ENTRY_BYTES: u64 = 4;
+    pub(super) const CLUSTER_MASK: u32 = 0x0fffffff;
+    pub(super) const END_OF_CHAIN: u32 = 0x0ffffff8;
 }
 const MAX_ROOT_DIRECTORY_CLUSTERS: usize = 64;
 

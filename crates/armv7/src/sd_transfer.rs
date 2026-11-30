@@ -15,19 +15,19 @@ const WIRE_MAGIC: &[u8; 4] = b"GBSD";
 const HEADER_LEN: usize = 20;
 // Little-endian UDP header; requests and replies share these positions.
 mod wire_field {
-    pub const OPERATION: usize = 4;
-    pub const SESSION: usize = 8;
-    pub const ARGUMENT: usize = 12;
-    pub const VALUE_OR_STATUS: usize = 16;
+    pub(super) const OPERATION: usize = 4;
+    pub(super) const SESSION: usize = 8;
+    pub(super) const ARGUMENT: usize = 12;
+    pub(super) const VALUE_OR_STATUS: usize = 16;
 }
 const REPLY_OPERATION_BIT: u32 = 1 << 31;
 // First 24 bytes of the staging header sector; CRC covers the first 20.
 mod disk_field {
-    pub const LENGTH: usize = 8;
-    pub const IMAGE_CRC: usize = 12;
-    pub const COMPLETE: usize = 16;
-    pub const HEADER_CRC: usize = 20;
-    pub const HEADER_BYTES: usize = 24;
+    pub(super) const LENGTH: usize = 8;
+    pub(super) const IMAGE_CRC: usize = 12;
+    pub(super) const COMPLETE: usize = 16;
+    pub(super) const HEADER_CRC: usize = 20;
+    pub(super) const HEADER_BYTES: usize = 24;
 }
 const BEGIN: u32 = 1;
 const DATA: u32 = 2;
@@ -52,44 +52,44 @@ const CHECKSUM: u32 = 4;
 // Version-1 diagnostic payload consumed by scripts/pi2-manage.py.
 // Integers are little-endian. Bytes 38..40 and 168..176 remain reserved/zero.
 mod status_field {
-    pub const BYTES: usize = 176;
-    pub const FORMAT_VERSION: u32 = 1;
-    pub const VERSION: usize = 0;
-    pub const DHCP_STATE: usize = 4;
-    pub const LINK: usize = 8;
-    pub const DHCP_ATTEMPTS: usize = 40;
-    pub const NETWORK_TX_FAILURES: usize = 44;
-    pub const RECEIVED_FRAMES: usize = 48;
-    pub const REJECTED_DHCP: usize = 52;
-    pub const LEASE_LOSSES: usize = 56;
-    pub const LEASE_SECONDS: usize = 60;
-    pub const UPTIME_MS: usize = 72;
-    pub const BOOT_NUMBER: usize = 80;
-    pub const NEWEST_LOG: usize = 88;
-    pub const OLDEST_LOG: usize = 96;
-    pub const LOG_WRITE_ERRORS: usize = 104;
-    pub const DROPPED_LOG_LINES: usize = 108;
-    pub const CORRUPT_LOG_RECORDS: usize = 112;
-    pub const AUTH_REJECTIONS: usize = 116;
-    pub const REQUESTS: usize = 120;
-    pub const TX_FAILURES: usize = 124;
-    pub const LAST_REQUEST_MS: usize = 128;
-    pub const ACTIVE_COPY: usize = 136;
-    pub const PENDING_COPY: usize = 140;
-    pub const ATTEMPTED_MASK: usize = 144;
-    pub const RESET_STATUS: usize = 148;
-    pub const KERNEL_CRC: usize = 152;
-    pub const KERNEL_LIMIT_BYTES: usize = 156;
-    pub const LOG_CAPACITY_SECTORS: usize = 160;
-    pub const AUTH_ENABLED: usize = 164;
-    pub const IP: core::ops::Range<usize> = 12..16;
-    pub const SUBNET_MASK: core::ops::Range<usize> = 16..20;
-    pub const GATEWAY: core::ops::Range<usize> = 20..24;
-    pub const DHCP_SERVER: core::ops::Range<usize> = 24..28;
-    pub const DNS: core::ops::Range<usize> = 28..32;
-    pub const LEASE_ADDRESSES: core::ops::Range<usize> = 16..32;
-    pub const MAC: core::ops::Range<usize> = 32..38;
-    pub const LEASE_REMAINING_SECONDS: core::ops::Range<usize> = 64..72;
+    pub(super) const BYTES: usize = 176;
+    pub(super) const FORMAT_VERSION: u32 = 1;
+    pub(super) const VERSION: usize = 0;
+    pub(super) const DHCP_STATE: usize = 4;
+    pub(super) const LINK: usize = 8;
+    pub(super) const DHCP_ATTEMPTS: usize = 40;
+    pub(super) const NETWORK_TX_FAILURES: usize = 44;
+    pub(super) const RECEIVED_FRAMES: usize = 48;
+    pub(super) const REJECTED_DHCP: usize = 52;
+    pub(super) const LEASE_LOSSES: usize = 56;
+    pub(super) const LEASE_SECONDS: usize = 60;
+    pub(super) const UPTIME_MS: usize = 72;
+    pub(super) const BOOT_NUMBER: usize = 80;
+    pub(super) const NEWEST_LOG: usize = 88;
+    pub(super) const OLDEST_LOG: usize = 96;
+    pub(super) const LOG_WRITE_ERRORS: usize = 104;
+    pub(super) const DROPPED_LOG_LINES: usize = 108;
+    pub(super) const CORRUPT_LOG_RECORDS: usize = 112;
+    pub(super) const AUTH_REJECTIONS: usize = 116;
+    pub(super) const REQUESTS: usize = 120;
+    pub(super) const TX_FAILURES: usize = 124;
+    pub(super) const LAST_REQUEST_MS: usize = 128;
+    pub(super) const ACTIVE_COPY: usize = 136;
+    pub(super) const PENDING_COPY: usize = 140;
+    pub(super) const ATTEMPTED_MASK: usize = 144;
+    pub(super) const RESET_STATUS: usize = 148;
+    pub(super) const KERNEL_CRC: usize = 152;
+    pub(super) const KERNEL_LIMIT_BYTES: usize = 156;
+    pub(super) const LOG_CAPACITY_SECTORS: usize = 160;
+    pub(super) const AUTH_ENABLED: usize = 164;
+    pub(super) const IP: core::ops::Range<usize> = 12..16;
+    pub(super) const SUBNET_MASK: core::ops::Range<usize> = 16..20;
+    pub(super) const GATEWAY: core::ops::Range<usize> = 20..24;
+    pub(super) const DHCP_SERVER: core::ops::Range<usize> = 24..28;
+    pub(super) const DNS: core::ops::Range<usize> = 28..32;
+    pub(super) const LEASE_ADDRESSES: core::ops::Range<usize> = 16..32;
+    pub(super) const MAC: core::ops::Range<usize> = 32..38;
+    pub(super) const LEASE_REMAINING_SECONDS: core::ops::Range<usize> = 64..72;
 }
 
 struct StorageCommand<'a> {

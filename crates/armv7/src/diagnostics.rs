@@ -13,13 +13,13 @@ const SCAN_WATCHDOG_SECONDS: u32 = 15;
 // One little-endian record occupies one SD sector. Bytes 34..36 are reserved.
 // Layout is also consumed by scripts/pi2-manage.py::logs.
 mod record_field {
-    pub const SEQUENCE: usize = 8;
-    pub const BOOT: usize = 16;
-    pub const UPTIME_MS: usize = 24;
-    pub const LENGTH: core::ops::Range<usize> = 32..34;
-    pub const DROPPED_LINES: core::ops::Range<usize> = 36..40;
-    pub const TEXT: usize = 40;
-    pub const CRC: usize = 508;
+    pub(super) const SEQUENCE: usize = 8;
+    pub(super) const BOOT: usize = 16;
+    pub(super) const UPTIME_MS: usize = 24;
+    pub(super) const LENGTH: core::ops::Range<usize> = 32..34;
+    pub(super) const DROPPED_LINES: core::ops::Range<usize> = 36..40;
+    pub(super) const TEXT: usize = 40;
+    pub(super) const CRC: usize = 508;
 }
 const PAYLOAD: usize = record_field::CRC - record_field::TEXT;
 

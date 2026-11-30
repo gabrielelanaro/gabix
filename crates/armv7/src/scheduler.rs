@@ -75,7 +75,7 @@ pub unsafe fn preempt_on_timer() {
 
 /// Register a task with a private stack. Finished slots are reused only by reset.
 /// Safety: single core, outside a running scheduler. IRQs are masked here.
-pub unsafe fn spawn(entry: fn()) -> Option<usize> {
+unsafe fn spawn(entry: fn()) -> Option<usize> {
     let were_enabled = mask_irqs();
     if CURRENT_TASK != NO_CURRENT_TASK {
         restore_irqs(were_enabled);
@@ -150,7 +150,7 @@ pub unsafe fn run_until_finished() {
 /// Save this task's call stack and mark it ready for another turn.
 /// The suspended call keeps its own previous IRQ setting on its kernel stack.
 /// Timer callers resume inside the IRQ handler; its epilogue restores user state.
-pub fn yield_now() {
+fn yield_now() {
     unsafe {
         let were_enabled = mask_irqs();
         assert!(CURRENT_TASK < MAX_TASKS);

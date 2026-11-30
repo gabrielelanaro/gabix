@@ -14,12 +14,12 @@ struct HeapStorage([u8; HEAP_SIZE]);
 
 static mut HEAP_STORAGE: HeapStorage = HeapStorage([0; HEAP_SIZE]);
 
-pub struct IrqLockedHeap {
+struct IrqLockedHeap {
     inner: LockedHeap,
 }
 
 impl IrqLockedHeap {
-    pub const fn empty() -> Self {
+    const fn empty() -> Self {
         Self {
             inner: LockedHeap::empty(),
         }
@@ -27,7 +27,7 @@ impl IrqLockedHeap {
 
     /// Safety: the writable region must belong exclusively to this heap and
     /// remain valid for every allocation until the kernel stops using it.
-    pub unsafe fn init(&self, start: *mut u8, size: usize) {
+    unsafe fn init(&self, start: *mut u8, size: usize) {
         without_interrupts(|| self.inner.lock().init(start, size));
     }
 }

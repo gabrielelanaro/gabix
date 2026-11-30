@@ -128,7 +128,7 @@ impl Lan9512Ethernet {
         }
     }
 
-    pub unsafe fn transmit_frame(&mut self, frame: &[u8]) -> bool {
+    pub(super) unsafe fn transmit_frame(&mut self, frame: &[u8]) -> bool {
         let mut bytes = [0u8; TX_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
         let Some(length) = write_tx_frame(frame, &mut bytes) else {
             return false;
