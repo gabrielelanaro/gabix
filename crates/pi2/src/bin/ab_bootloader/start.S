@@ -68,7 +68,7 @@ _start:
     ldr r0, =UART_ENABLE_TX_RX
     str r0, [r4, #UART_CONTROL]
 
-    bl pi2_loader_main
+    bl pi2_ab_bootloader_main
 
 .Lpark:
     wfe

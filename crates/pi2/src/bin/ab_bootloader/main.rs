@@ -48,7 +48,7 @@ const SD_SECTOR_BYTES: u32 = 512;
 const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
 
 #[no_mangle]
-extern "C" fn pi2_loader_main() -> ! {
+extern "C" fn pi2_ab_bootloader_main() -> ! {
     clear_boot_handoff();
     let uart = Uart;
     let mut receiver = UploadReceiver::new();
