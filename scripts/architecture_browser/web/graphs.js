@@ -130,7 +130,7 @@ function createGraphView(onCamera) {
     const title = graphText("strong", titleName);
     const inlineSignature = !fullSignatures.checked && activeView === "calls" ? node.compact?.[0] : "";
     if (inlineSignature) title.append(graphText("span", inlineSignature, "graph-card-inline-signature"));
-    if (node.entrypoint) heading.append(graphText("small", "Entry point"));
+    if (node.entrypoint) heading.append(graphText("small", "Boot path"));
     else if (activeView === "types") heading.append(graphText("small", node.kind));
     heading.append(title);
     const details = graphText("span", "", "graph-card-details");
@@ -228,6 +228,55 @@ function createGraphView(onCamera) {
     return { edges: [...edges], outgoing };
   }
 
+  const entryList = document.getElementById("entry-list");
+  const entryChoice = document.getElementById("entry-choice");
+  const callerList = document.getElementById("caller-list");
+  const callerItems = document.getElementById("caller-items");
+
+  function focusFunction(id) {
+    graphSearch.value = "";
+    graphSelection.set(selectionKey(), id);
+    render(id);
+  }
+
+  entryChoice.onchange = () => {
+    if (entryChoice.value) focusFunction(entryChoice.value);
+  };
+
+  function showCallers(graph, id) {
+    const byId = new Map(graph.nodes.map(node => [node.id, node]));
+    const active = byId.get(id);
+    const incoming = graph.edges.filter(edge => edge.to === id);
+    const others = active.other_callers || [];
+    callerList.hidden = false;
+    callerList.querySelector("summary").textContent = "Called by (" + (incoming.length + others.length) + ")";
+    callerItems.replaceChildren();
+    function row(name, source, target) {
+      const item = graphText(target ? "button" : "div", name);
+      if (target) {
+        item.type = "button";
+        item.onclick = () => focusFunction(target);
+      }
+      item.append(graphText("small", source));
+      callerItems.append(item);
+    }
+    for (const edge of incoming) {
+      const caller = byId.get(edge.from);
+      row(caller.qualified_name || caller.name, edge.path +
+        (edge.lines.length ? ":" + edge.lines.join(", ") : " · linked instruction"), caller.id);
+    }
+    for (const origin of others) row(origin, "Linked instruction");
+    if (!incoming.length && !others.length) row("No known caller", "In the indexed builds");
+    if (active.references?.length || active.other_references?.length) {
+      callerItems.append(graphText("strong", "Function address used by"));
+      for (const name of active.other_references || []) row(name, "Compiler-emitted function");
+      for (const [source, line] of active.references || []) {
+        const node = byId.get(source);
+        row(node.qualified_name || node.name, node.path + (line ? ":" + line : ""), source);
+      }
+    }
+  }
+
   function render(anchor) {
     const snapshot = payload.before ? payload[graphSnapshot.value] : payload;
     const graphs = snapshot.rust_graphs;
@@ -240,9 +289,23 @@ function createGraphView(onCamera) {
     coverage.hidden = !calls || !graph;
     if (!coverage.hidden) {
       const knownTargets = new Set(graph.edges.map(edge => edge.to));
+      for (const node of graph.nodes) if (node.other_callers?.length) knownTargets.add(node.id);
       const source = graph.resolver === "rustc" ? "rustc" : "syntax";
       coverage.textContent = (graph.nodes.length - knownTargets.size) + " of " +
         graph.nodes.length + " functions have no known caller (" + source + ")";
+    }
+    entryList.hidden = !calls || !graph?.entries?.length;
+    callerList.hidden = true;
+    if (!entryList.hidden) {
+      entryChoice.replaceChildren(new Option("Choose a build…", ""), ...graph.entries.map(entry => {
+        const node = graph.nodes.find(n => n.id === entry.function);
+        const label = entry.build + " · " + (entry.symbol || entry.address || "unknown") +
+          (node && node.name !== entry.symbol ? " → " + node.name : "");
+        const option = new Option(label, node?.id || "");
+        option.disabled = !node;
+        option.title = entry.address || "";
+        return option;
+      }));
     }
     const terms = graphSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (calls && graph && !callOrder.has(graph)) callOrder.set(graph, orderCallNodes(graph));
@@ -283,6 +346,7 @@ function createGraphView(onCamera) {
       if (edge.to === active) prominent.add(edge.from);
     }
     graphActive.set(key, active);
+    if (calls) showCallers(graph, active);
     graphChoice.value = nodes.some(node => node.id === active) ? active : selected.id;
     const controls = new Map();
     const visibleNodes = graph.nodes.filter(node => neighborhood.has(node.id));

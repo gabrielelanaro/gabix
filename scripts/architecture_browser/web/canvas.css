@@ -438,7 +438,7 @@ footer {
   font-size: 12px;
 }
 .view-tabs button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--line); }
-#graph-view { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+#graph-view { display: flex; flex-direction: column; min-height: 0; }
 .graph-toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .graph-toolbar input, .graph-toolbar select {
   min-width: 0;
@@ -542,3 +542,13 @@ footer {
   .controls { margin-left: auto; }
   [data-part="hint"] { display: none; }
 }
+
+#graph-viewport { flex: 1; min-height: 0; }
+#caller-list { padding: 3px 14px; }
+#caller-list summary { cursor: pointer; }
+#caller-items {
+  max-height: 18vh;
+  overflow: auto; padding: 8px; background: Canvas; color: CanvasText; border: 1px solid var(--line);
+}
+#caller-items > * { display: block; width: 100%; padding: 5px; text-align: left; overflow-wrap: anywhere; }
+#caller-items small { display: block; }

@@ -259,7 +259,7 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
                 node_id = f"{path}:{line}:{name}"
                 node = {"id": node_id, "name": "::".join(qualified[len(module):] or (name,))
                         if qualified[:len(module)] == module else "::".join(qualified),
-                        "qualified_name": "::".join(qualified[1:]),
+                        "qualified_name": "::".join(qualified[1:]), "end_line": item.end_point[0] + 1,
                         "module": list(module[1:]),
                         "path": path, "line": line, "package": package_names[module[0]],
                         "kind": "Method" if owner else "Function", "compact": [rust_callable_shape(item)],

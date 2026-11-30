@@ -23,13 +23,24 @@ For live preview, install `websockets==15.0.1` and run `python3 -m scripts.archi
 
 `inventory.py` builds the snapshot from the layout audit and the source extractors. `comparison.py` validates change endpoints against that snapshot. `render.py` bundles the JSON and the files in `web/`. The web code draws the stored relationships.
 
-The Call graph for Gabix uses direct calls from rustc's unoptimized LLVM IR.
-The workspace manifest selects the three production kernels under
-`workspace.metadata.architecture-browser.builds`. Extraction builds each binary
-with its default features and joins compiler symbols to Rust declarations using
-debug locations. Generic instances share their source declaration. The count
-covers emitted, indexed workspace functions and excludes tests. Feature-disabled
-code, unused functions without emitted code, and external libraries fall outside
-that count. Indirect calls through function pointers or vtables, assembly calls,
-and calls through unindexed generated functions can leave a function without a
-known caller. Workspaces without configured builds use the syntax-based graph.
+In **Call graph**, select a function to see its incoming callers. Selecting a
+caller opens that function. **Function address used by** lists code that takes
+the function's address or uses a constant table containing it. These sites
+include callback registration and trait-object construction. The call count
+requires evidence of an actual call instruction or a direct tail branch.
+
+**Entry points** lists the linked ELF start symbol and address for each build.
+For an assembly start routine, the picker follows the first direct Rust call
+in its disassembly. On x86 the ELF start symbol is itself a Rust function.
+
+Extraction combines rustc LLVM IR with linked ELF disassembly from the pinned
+toolchain's llvm-tools component. Source ranges attribute calls inside closures
+to the enclosing Rust function. Linked symbols also expose assembly wrappers
+and compiler-generated callers. Counts merge source declarations across the
+configured production builds and exclude tests. Runtime indirect targets and
+unindexed source can leave a function without a known caller.
+
+The workspace manifest selects the three default kernels, the Pi SD loader,
+and the managed Pi Wi-Fi kernel under `workspace.metadata.architecture-browser.builds`.
+The analysis build uses temporary placeholder bytes for embedded firmware and
+key files. Workspaces without configured builds use the syntax-based graph.

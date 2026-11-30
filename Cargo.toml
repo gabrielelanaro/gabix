@@ -22,3 +22,19 @@ panic = "abort"
 mini-os = "crates/x86_64/x86_64-mini-os.json"
 gabix-arm-virt = "armv7a-none-eabihf"
 gabix-pi2 = "armv7a-none-eabihf"
+
+[workspace.metadata.architecture-browser.builds.pi2-sd-loader]
+package = "gabix-pi2"
+bin = "pi2-loader"
+target = "armv7a-none-eabihf"
+features = ["pi-tools", "pi-sd-loader"]
+rustflags = "-C relocation-model=static -C link-arg=-Tcrates/armv7/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x8000"
+
+[workspace.metadata.architecture-browser.builds.pi2-wifi-managed]
+package = "gabix-pi2"
+bin = "gabix-pi2"
+target = "armv7a-none-eabihf"
+features = ["pi-managed", "pi-wifi"]
+# Compile-only inputs used by include_bytes! when inspecting this variant.
+placeholder-files = ["GABIX_PI_MANAGEMENT_KEY", "GABIX_WIFI_PMK_FILE", "GABIX_WIFI_FIRMWARE"]
+env = { GABIX_WIFI_SSID = "architecture-browser" }

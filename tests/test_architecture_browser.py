@@ -56,9 +56,10 @@ struct A;
 struct B;
 impl A { fn value(&self) -> u32 { 1 } }
 impl B { fn value(&self) -> u32 { 2 } }
-fn first(a: A) -> u32 { a.value() }
+fn first(a: A) -> u32 { Some(a).map(|receiver| receiver.value()).unwrap() }
 fn second(b: B) -> u32 { b.value() }
-fn main() { std::hint::black_box(first(A) + second(B)); }
+fn callback() -> u32 { 3 }
+fn main() { std::hint::black_box(first(A) + second(B)); std::hint::black_box(callback as fn() -> u32); }
 #[cfg(test)]
 mod tests { #[test] fn only_test() { super::main(); } }
 """)
@@ -71,7 +72,35 @@ mod tests { #[test] fn only_test() { super::main(); } }
             self.assertIn(("second", "B::value"), pairs)
             self.assertNotIn(("first", "B::value"), pairs)
             self.assertNotIn("only_test", names.values())
-            self.assertEqual(graph["source_functions"], 5)
+            callback = next(n for n in graph["nodes"] if n["name"] == "callback")
+            self.assertTrue(any(names[caller] == "main" for caller, _ in callback["references"]))
+            self.assertNotIn(("main", "callback"), pairs)
+            self.assertEqual(graph["source_functions"], 6)
+
+    def test_linked_entry_and_assembly_caller_use_image_symbols(self):
+        from collections import defaultdict
+        from unittest.mock import patch
+        from scripts.architecture_browser.linked_calls import inspect_image
+
+        nodes = [{"id": name, "package": "example", "qualified_name": name}
+                 for name in ("boot", "interrupt", "handler")]
+        symbols = {"rust_boot": "boot", "rust_handler": "handler"}
+        edges, external = defaultdict(set), defaultdict(set)
+        disassembly = """
+1000 <reset_vector>:
+  1000: bl 0x2000 <rust_boot>
+2000 <rust_boot>:
+3000 <naked_wrapper>:
+  3000: bl 0x4000 <rust_handler>
+4000 <rust_handler>:
+"""
+        with patch("scripts.architecture_browser.linked_calls.subprocess.check_output",
+                   side_effect=["start address: 0x1000", "3000 t example::interrupt", disassembly]):
+            entry = inspect_image(Path("image"), Path("tools"), symbols, {}, nodes, "board",
+                                  edges, external)
+        self.assertEqual((entry["symbol"], entry["function"]), ("reset_vector", "boot"))
+        self.assertIn(("interrupt", "handler"), edges)
+        self.assertNotIn(("boot", "handler"), edges)
 
     def browser(self, *args):
         return subprocess.run(

@@ -41,9 +41,11 @@
     </select>
     <input id="graph-search" type="search" aria-label="Filter graph nodes" autocomplete="off" spellcheck="false">
     <select id="graph-choice" aria-label="Graph node"></select>
+    <label id="entry-list" hidden>Entry points <select id="entry-choice" aria-label="Executable entry points"></select></label>
     <output id="call-coverage" hidden></output>
     <label class="graph-signatures"><input id="graph-signatures" type="checkbox"> Full signatures</label>
   </div>
+  <details id="caller-list" hidden open><summary></summary><div id="caller-items"></div></details>
   <div id="graph-viewport" data-part="viewport" tabindex="0" aria-label="Graph canvas">
     <div id="graph-content" data-part="world"></div>
     <p id="graph-empty" role="status" hidden></p>
