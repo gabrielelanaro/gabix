@@ -23,12 +23,11 @@ mini-os = "crates/x86_64/x86_64-mini-os.json"
 gabix-arm-virt = "armv7a-none-eabihf"
 gabix-pi2 = "armv7a-none-eabihf"
 
-[workspace.metadata.architecture-browser.builds.pi2-sd-loader]
+[workspace.metadata.architecture-browser.builds.pi2-ab-bootloader]
 package = "gabix-pi2"
-bin = "pi2-loader"
+bin = "pi2-ab-bootloader"
 target = "armv7a-none-eabihf"
 features = ["pi-tools", "pi-sd-loader"]
-rustflags = "-C relocation-model=static -C link-arg=-Tcrates/armv7/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x8000"
 
 [workspace.metadata.architecture-browser.builds.pi2-wifi-managed]
 package = "gabix-pi2"

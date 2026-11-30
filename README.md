@@ -25,6 +25,11 @@ Types and functions can live together in the module that owns their state.
 | x86 CPU state, boot, or devices | `crates/x86_64/src/` |
 | A portable kernel interface or behavior shared across targets | `crates/kernel-core/src/` |
 
+The Pi A/B bootloader is a separate executable in
+`crates/pi2/src/bin/ab_bootloader/`. Its `start.S` calls the Rust entry in
+`main.rs`. Build the SD-slot version with `sh scripts/build-arm.sh pi2-ab-bootloader`.
+The UART recovery image builder selects the UART-only variant of the same binary.
+
 Board kernels wire devices together in `main.rs`. Put hardware drivers under
 `src/drivers/` and board services alongside that directory. For example, both
 ARM boards have a `drivers/timer.rs`. Each board acknowledges its own timer

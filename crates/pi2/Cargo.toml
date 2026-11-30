@@ -10,9 +10,9 @@ name = "gabix-pi2"
 path = "src/main.rs"
 
 [[bin]]
-name = "pi2-loader"
+name = "pi2-ab-bootloader"
 required-features = ["pi-tools"]
-path = "src/pi2_loader.rs"
+path = "src/bin/ab_bootloader/main.rs"
 
 [[bin]]
 name = "pi2-handoff-probe"

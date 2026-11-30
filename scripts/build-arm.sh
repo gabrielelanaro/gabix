@@ -5,12 +5,12 @@ set -eu
 if [ "$#" -ne 1 ] ||
     { [ "$1" != "virt" ] && [ "$1" != "raspi2b" ] &&
         [ "$1" != "raspi2b-hardware" ] && [ "$1" != "raspi2b-lifecycle" ] &&
-        [ "$1" != "raspi2b-uart-user" ] && [ "$1" != "pi2-loader" ] &&
+        [ "$1" != "raspi2b-uart-user" ] && [ "$1" != "pi2-loader" ] && [ "$1" != "pi2-uart-loader" ] && [ "$1" != "pi2-ab-bootloader" ] &&
         [ "$1" != "pi2-dev" ] && [ "$1" != "pi2-network-dev" ] &&
         [ "$1" != "pi2-managed" ] && [ "$1" != "pi2-wifi-managed" ] && [ "$1" != "pi2-wifi-dev" ] && [ "$1" != "pi2-loader-trial" ] && [ "$1" != "pi2-sd-loader" ] && [ "$1" != "pi2-sd-check" ] && [ "$1" != "pi2-sd-transfer" ] &&
         [ "$1" != "pi2-network-pre-timer-probe" ] &&
         [ "$1" != "pi2-network-no-irq-dev" ]; }; then
-    echo "usage: $0 <pi2-wifi-dev|pi2-wifi-managed|pi2-managed|pi2-loader-trial|pi2-sd-loader|pi2-sd-transfer|pi2-sd-check|virt|raspi2b|raspi2b-hardware|raspi2b-lifecycle|raspi2b-uart-user|pi2-loader|pi2-dev|pi2-network-dev|pi2-network-pre-timer-probe|pi2-network-no-irq-dev>" >&2
+    echo "usage: $0 <pi2-wifi-dev|pi2-wifi-managed|pi2-managed|pi2-loader-trial|pi2-ab-bootloader|pi2-sd-transfer|pi2-sd-check|virt|raspi2b|raspi2b-hardware|raspi2b-lifecycle|raspi2b-uart-user|pi2-uart-loader|pi2-dev|pi2-network-dev|pi2-network-pre-timer-probe|pi2-network-no-irq-dev>" >&2
     exit 2
 fi
 
@@ -49,25 +49,23 @@ case "$platform" in
         feature=pi-uart-user
         image_name=kernel-raspi2b-uart-user.img
         ;;
-    pi2-loader)
-        kernel_base=0x00008000
+    pi2-loader|pi2-uart-loader)
         feature=
-        binary=pi2-loader
+        binary=pi2-ab-bootloader
         image_name=kernel-pi2-loader.img
         ;;
     pi2-loader-trial)
-        GABIX_TRIAL_LOADER=$(sh "$script_dir/build-arm.sh" pi2-sd-loader | tail -1)
+        GABIX_TRIAL_LOADER=$(sh "$script_dir/build-arm.sh" pi2-ab-bootloader | tail -1)
         export GABIX_TRIAL_LOADER
         kernel_base=0x00100000
         feature=
         binary=pi2-loader-trial
         image_name=kernel-pi2-loader-trial.img
         ;;
-    pi2-sd-loader)
-        kernel_base=0x00008000
+    pi2-sd-loader|pi2-ab-bootloader)
         feature=pi-sd-loader
-        binary=pi2-loader
-        image_name=kernel-pi2-sd-loader.img
+        binary=pi2-ab-bootloader
+        image_name=kernel-$platform.img
         ;;
     pi2-managed|pi2-wifi-managed|pi2-wifi-dev)
         feature=pi-managed
