@@ -1,6 +1,6 @@
 //! Bounded Ethernet uploads into staging storage or the inactive kernel copy.
 //! UDP retries acknowledge only sectors already written and read back.
-use crate::raspi2b::sdhci::SdCard;
+use crate::{boot_trial::KernelTarget, raspi2b::sdhci::SdCard, sd_install};
 use gabix_kernel::boot_record::{crc32, update_crc};
 use gabix_kernel::device::WritableBlockDevice;
 
@@ -100,11 +100,25 @@ struct StorageCommand<'a> {
     data: &'a [u8],
 }
 
+enum UploadTarget {
+    Staging,
+    Kernel(KernelTarget),
+}
+
+impl UploadTarget {
+    fn data_sector(&self) -> u64 {
+        match self {
+            Self::Staging => DATA_SECTOR,
+            Self::Kernel(target) => target.image_sector(),
+        }
+    }
+}
+
 pub struct Receiver {
     #[cfg(feature = "pi-ram-probes")]
     probe: crate::ram_probe::Runner,
     card: SdCard,
-    pub journal: crate::diagnostics::Journal,
+    journal: crate::diagnostics::Journal,
     #[cfg(feature = "pi-managed")]
     authentication: crate::management_auth::Authentication,
     status: [u8; status_field::BYTES],
@@ -123,29 +137,13 @@ pub struct Receiver {
     // I/O error latch: ordinary storage requests stay disabled until reinit.
     failed: bool,
     peer: Option<([u8; 4], u16)>,
-    data_sector: u64,
-    kernel_target: Option<(u64, usize)>,
+    target: UploadTarget,
 }
 
 impl Receiver {
     pub unsafe fn initialize() -> Option<Self> {
         let mut card = SdCard::initialize()?;
-        let mbr = card.try_read_sector(0)?;
-        // This is the registered recovery image, with its first partition at
-        // sector 16384. The source image's entire preceding gap was zero-filled.
-        let expected: [u8; 32] = [
-            0, 0, 1, 128, 12, 3, 224, 255, 0, 64, 0, 0, 0, 0, 16, 0, 0, 3, 224, 255, 131, 3, 224,
-            255, 0, 64, 16, 0, 0, 64, 58, 0,
-        ];
-        if mbr[440..444] != [0x8d, 0x2d, 0x1b, 0x41]
-            || mbr[446..478] != expected
-            || (mbr[478..510] != [0; 32]
-                && gabix_kernel::boot_record::find_partition(&mbr, card.sector_count())
-                    != Some((4882432, 262144)))
-            || mbr[510..] != [0x55, 0xaa]
-        {
-            return None;
-        }
+        sd_install::validate_staging_card(&mut card)?;
         let header = card.try_read_sector(HEADER_SECTOR)?;
         // A valid header identifies previously claimed staging storage. It does
         // not recheck the payload CRC here; verified is restored from its flag.
@@ -177,19 +175,14 @@ impl Receiver {
         if journal.boot == 0 {
             return None;
         }
-        if let Some(bytes) = unsafe { card.try_read_sector(crate::sd_install::KERNEL_START) } {
-            if let Some(record) = gabix_kernel::boot_record::BootRecord::decode(
-                &bytes,
-                crate::sd_install::KERNEL_SECTORS,
-            ) {
-                crate::diagnostics::event(format_args!(
-                    "boot selection active={} pending={} attempted={} running={}",
-                    record.active_copy,
-                    record.pending_copy,
-                    record.attempted_mask,
-                    record.running_copy
-                ));
-            }
+        if let Some(record) = sd_install::read_boot_record(&mut card) {
+            crate::diagnostics::event(format_args!(
+                "boot selection active={} pending={} attempted={} running={}",
+                record.active_copy,
+                record.pending_copy,
+                record.attempted_mask,
+                record.running_copy
+            ));
         }
         crate::diagnostics::event(format_args!(
             "reset_status_raw={:#x}",
@@ -222,8 +215,7 @@ impl Receiver {
             verified,
             failed: false,
             peer: None,
-            data_sector: DATA_SECTOR,
-            kernel_target: None,
+            target: UploadTarget::Staging,
         })
     }
 
@@ -388,7 +380,7 @@ impl Receiver {
             status = OK;
         } else if operation == READ_SECTOR
             && data.is_empty()
-            && crate::sd_install::readable(argument as u64)
+            && sd_install::readable(argument as u64)
         {
             if let Some(sector) = unsafe { self.card.try_read_sector(argument as u64) } {
                 reply[20..532].copy_from_slice(&sector);
@@ -436,10 +428,12 @@ impl Receiver {
             DATA if argument % SECTOR_BYTES == 0 && argument < self.length => {
                 status = self.store_data(argument, value, data);
             }
-            INSTALL if data.is_empty() && self.verified && self.kernel_target.is_none() => {
-                status = if crate::sd_install::apply(&mut self.card, DATA_SECTOR, self.length)
-                    .is_some()
-                {
+            INSTALL
+                if data.is_empty()
+                    && self.verified
+                    && matches!(self.target, UploadTarget::Staging) =>
+            {
+                status = if sd_install::apply(&mut self.card, DATA_SECTOR, self.length).is_some() {
                     OK
                 } else {
                     INVALID
@@ -458,7 +452,7 @@ impl Receiver {
             {
                 status = match unsafe {
                     self.card.try_read_sector(
-                        self.data_sector + argument as u64 / SECTOR_BYTES as u64,
+                        self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64,
                     )
                 } {
                     Some(sector) => {
@@ -489,7 +483,7 @@ impl Receiver {
         if self.peer == Some(peer) && self.session == session {
             status = if self.length == argument
                 && self.expected_crc == value
-                && self.kernel_target.is_some() == kernel
+                && matches!(self.target, UploadTarget::Kernel(_)) == kernel
             {
                 OK
             } else {
@@ -497,13 +491,12 @@ impl Receiver {
             };
         } else {
             let target = if kernel {
-                self.inactive_kernel(argument)
+                KernelTarget::select(&mut self.card, argument).map(UploadTarget::Kernel)
             } else {
-                Some((DATA_SECTOR, None))
+                Some(UploadTarget::Staging)
             };
-            if let Some((data_sector, kernel_target)) = target {
-                self.data_sector = data_sector;
-                self.kernel_target = kernel_target;
+            if let Some(target) = target {
+                self.target = target;
                 self.peer = Some(peer);
                 self.session = session;
                 self.length = argument;
@@ -534,7 +527,7 @@ impl Receiver {
         if argument > self.next {
             return ORDER;
         }
-        let lba = self.data_sector + argument as u64 / SECTOR_BYTES as u64;
+        let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
         if argument < self.next {
             // A lost ACK must not cause another flash write.
             return match unsafe { self.card.try_read_sector(lba) } {
@@ -562,7 +555,7 @@ impl Receiver {
     fn finish_transfer(&mut self) -> u32 {
         let mut crc = !0;
         for offset in (0..self.length).step_by(SECTOR_BYTES as usize) {
-            let lba = self.data_sector + offset as u64 / SECTOR_BYTES as u64;
+            let lba = self.target.data_sector() + offset as u64 / SECTOR_BYTES as u64;
             let Some(sector) = (unsafe { self.card.try_read_sector(lba) }) else {
                 return IO_ERROR;
             };
@@ -687,11 +680,7 @@ impl Receiver {
         }
         // If reading/decoding fails, preserve the previous boot fields (initially
         // zero). The current format has no validity flag for these cached values.
-        if let Some(record) = unsafe { self.card.try_read_sector(crate::sd_install::KERNEL_START) }
-            .and_then(|b| {
-                gabix_kernel::boot_record::BootRecord::decode(&b, crate::sd_install::KERNEL_SECTORS)
-            })
-        {
+        if let Some(record) = sd_install::read_boot_record(&mut self.card) {
             for (at, value) in [
                 (status_field::ACTIVE_COPY, record.active_copy as u32),
                 (status_field::PENDING_COPY, record.pending_copy),
@@ -710,50 +699,14 @@ impl Receiver {
         crate::boot_trial::confirm(&mut self.card)
     }
 
-    // Choose the other copy relative to the last confirmed active copy. The
-    // returned pair identifies its boot-record sector and descriptor index.
-    fn inactive_kernel(&mut self, length: u32) -> Option<(u64, Option<(u64, usize)>)> {
-        use gabix_kernel::boot_record::{find_partition, BootRecord};
-        unsafe {
-            let mbr = self.card.try_read_sector(0)?;
-            let (start, count) = find_partition(&mbr, self.card.sector_count())?;
-            let record = BootRecord::decode(&self.card.try_read_sector(start)?, count)?;
-            let index = 1 - record.active_copy;
-            let copy = record.copies[index];
-            if length as u64 > copy.capacity_sectors * SECTOR_BYTES as u64 {
-                return None;
-            }
-            Some((start + copy.offset_sectors, Some((start, index))))
-        }
-    }
-
-    // Persist either staging metadata or the inactive kernel's boot descriptor.
-    // complete=false invalidates that kernel copy before upload; true publishes
-    // it as pending trial. active_copy changes only through boot confirmation.
-    // A failed read-back may follow a completed write; callers latch I/O failure.
+    // A failed read-back may follow a completed write. Callers latch I/O failure.
     fn persist_upload_state(&mut self, complete: bool) -> bool {
-        if let Some((start, index)) = self.kernel_target {
-            use gabix_kernel::boot_record::{find_partition, BootRecord, NO_COPY};
-            return (|| unsafe {
-                let mbr = self.card.try_read_sector(0)?;
-                let (actual, count) = find_partition(&mbr, self.card.sector_count())?;
-                if actual != start {
-                    return None;
-                }
-                let mut record = BootRecord::decode(&self.card.try_read_sector(start)?, count)?;
-                if record.active_copy == index {
-                    return None;
-                }
-                record.copies[index].image_bytes = if complete { self.length } else { 0 };
-                record.copies[index].image_crc32 = if complete { self.expected_crc } else { 0 };
-                record.pending_copy = if complete { index as u32 } else { NO_COPY };
-                record.attempted_mask = 0;
-                record.running_copy = NO_COPY;
-                let bytes = record.encode();
-                self.card.write_sector(start, &bytes).ok()?;
-                (self.card.try_read_sector(start)? == bytes).then_some(())
-            })()
-            .is_some();
+        if let UploadTarget::Kernel(target) = &self.target {
+            return if complete {
+                target.publish(&mut self.card, self.expected_crc)
+            } else {
+                target.invalidate(&mut self.card)
+            };
         }
         let mut header = [0; 512];
         header[..8].copy_from_slice(DISK_MAGIC);

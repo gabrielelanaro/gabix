@@ -1,11 +1,12 @@
 //! Bounded development installer. Packages contain expected-old and new sectors.
 //! Preflight checks every record before any write; boot-file writes come last.
 use crate::raspi2b::sdhci::SdCard;
-use gabix_kernel::boot_record::{crc32, BootRecord, PARTITION_TYPE};
+use gabix_kernel::boot_record::{crc32, find_partition, BootRecord, PARTITION_TYPE};
 use gabix_kernel::device::WritableBlockDevice;
 
-pub const KERNEL_START: u64 = 4_882_432;
-pub const KERNEL_SECTORS: u64 = 262_144;
+const KERNEL_START: u64 = 4_882_432;
+const KERNEL_SECTORS: u64 = 262_144;
+const JOURNAL_OFFSET_SECTORS: u64 = 133_120;
 const FAT_START: u64 = 16_384;
 const FAT_SECTORS: u64 = 1_048_576;
 const SECTOR_BYTES: u64 = 512;
@@ -34,6 +35,30 @@ mod package_field {
     pub const NEW_CRC_OFFSET: usize = 12;
 }
 const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handoff.
+
+/// Allow staging on the registered development layout, including before the
+/// kernel partition has been installed.
+pub fn validate_staging_card(card: &mut SdCard) -> Option<()> {
+    let mbr = read(card, 0)?;
+    (known_card(&mbr)
+        && (mbr[mbr_field::KERNEL_ENTRY.start..mbr_field::UNUSED_ENTRY.end] == [0; 32]
+            || has_fixed_kernel_partition(&mbr, card.sector_count())))
+    .then_some(())
+}
+
+/// Return the journal's first sector if the fixed kernel partition is present.
+pub fn journal_start(mbr: &[u8; 512], card_sectors: u64) -> Option<u64> {
+    has_fixed_kernel_partition(mbr, card_sectors).then_some(KERNEL_START + JOURNAL_OFFSET_SECTORS)
+}
+
+fn has_fixed_kernel_partition(mbr: &[u8; 512], card_sectors: u64) -> bool {
+    find_partition(mbr, card_sectors) == Some((KERNEL_START, KERNEL_SECTORS))
+}
+
+/// Read the boot record at the development layout's reserved sector.
+pub fn read_boot_record(card: &mut SdCard) -> Option<BootRecord> {
+    BootRecord::decode(&read(card, KERNEL_START)?, KERNEL_SECTORS)
+}
 
 /// Installer inspection allowlist: MBR, fixed FAT partition and kernel region.
 /// This does not check card capacity; the subsequent device read can still fail.
@@ -195,15 +220,19 @@ mod mbr_field {
 
 // Exact identity/layout fingerprint of the development card, including CHS bytes.
 // Boot code and bytes outside these fields are not part of this identity check.
-fn known_mbr(mbr: &[u8; 512]) -> bool {
+fn known_card(mbr: &[u8; 512]) -> bool {
     const EXPECTED_FIRST_TWO_PARTITIONS: [u8; 32] = [
         0, 0, 1, 128, 12, 3, 224, 255, 0, 64, 0, 0, 0, 0, 16, 0, 0, 3, 224, 255, 131, 3, 224, 255,
         0, 64, 16, 0, 0, 64, 58, 0,
     ];
     mbr[mbr_field::DISK_SIGNATURE] == [0x8d, 0x2d, 0x1b, 0x41]
         && mbr[mbr_field::EXISTING_PARTITIONS] == EXPECTED_FIRST_TWO_PARTITIONS
-        && mbr[mbr_field::UNUSED_ENTRY] == [0; 16]
         && mbr[mbr_field::SIGNATURE] == [0x55, 0xaa]
+}
+
+fn known_mbr(mbr: &[u8; 512]) -> bool {
+    known_card(mbr)
+        && mbr[mbr_field::UNUSED_ENTRY] == [0; 16]
         && (mbr[mbr_field::KERNEL_ENTRY] == [0; 16]
             || (mbr[mbr_field::KERNEL_TYPE] == PARTITION_TYPE
                 && word(mbr, mbr_field::KERNEL_START.start) as u64 == KERNEL_START

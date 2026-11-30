@@ -3,7 +3,6 @@
 use crate::raspi2b::sdhci::SdCard;
 use gabix_kernel::{boot_record::crc32, device::WritableBlockDevice};
 
-const FIRST_SECTOR: u64 = crate::sd_install::KERNEL_START + 133_120;
 pub const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
 const MAGIC: &[u8; 8] = b"GBXLOG01";
 const QUEUE_BYTES: usize = 2048;
@@ -57,6 +56,7 @@ pub struct Journal {
     pub write_errors: u32,
     pub dropped_lines: u32,
     pub corrupt_records: u32,
+    first_sector: u64,
     buffer: [u8; PAYLOAD],
     used: usize,
     last_flush: u64,
@@ -69,12 +69,7 @@ impl Journal {
     /// logging, which the managed receiver refuses for authenticated service.
     pub fn open(card: &mut SdCard, now: u64) -> Option<Self> {
         let mbr = unsafe { card.try_read_sector(0)? };
-        if gabix_kernel::boot_record::find_partition(&mbr, card.sector_count())
-            != Some((
-                crate::sd_install::KERNEL_START,
-                crate::sd_install::KERNEL_SECTORS,
-            ))
-        {
+        let Some(first_sector) = crate::sd_install::journal_start(&mbr, card.sector_count()) else {
             // Private-link bootstrap kernels can install the partition first.
             // They must not touch unallocated storage just to start logging.
             return Some(Self {
@@ -83,11 +78,12 @@ impl Journal {
                 write_errors: 0,
                 dropped_lines: 0,
                 corrupt_records: 0,
+                first_sector: 0,
                 buffer: [0; PAYLOAD],
                 used: 0,
                 last_flush: now,
             });
-        }
+        };
         let mut latest = 0;
         let mut previous_boot = 0;
         let mut corrupt = 0;
@@ -95,7 +91,7 @@ impl Journal {
             if index % SCAN_WATCHDOG_INTERVAL_SECTORS == 0 {
                 crate::raspi2b::reset::arm_deadman(SCAN_WATCHDOG_SECONDS);
             }
-            let bytes = unsafe { card.try_read_sector(FIRST_SECTOR + index)? };
+            let bytes = unsafe { card.try_read_sector(first_sector + index)? };
             if valid_record(&bytes) {
                 let sequence = number(&bytes, record_field::SEQUENCE);
                 if sequence > latest {
@@ -112,6 +108,7 @@ impl Journal {
             write_errors: 0,
             dropped_lines: 0,
             corrupt_records: corrupt,
+            first_sector,
             buffer: [0; PAYLOAD],
             used: 0,
             last_flush: now,
@@ -183,7 +180,7 @@ impl Journal {
             .copy_from_slice(&self.buffer[..self.used]);
         let crc = crc32(&bytes[..record_field::CRC]);
         bytes[record_field::CRC..].copy_from_slice(&crc.to_le_bytes());
-        let sector = FIRST_SECTOR + (sequence - 1) % SECTOR_COUNT;
+        let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
         self.last_flush = now;
         if card.write_sector(sector, &bytes).is_err()
             || unsafe { card.try_read_sector(sector) } != Some(bytes)
@@ -200,7 +197,8 @@ impl Journal {
         if sequence == 0 || sequence > self.sequence || self.sequence - sequence >= SECTOR_COUNT {
             return None;
         }
-        let bytes = unsafe { card.try_read_sector(FIRST_SECTOR + (sequence - 1) % SECTOR_COUNT)? };
+        let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
+        let bytes = unsafe { card.try_read_sector(sector)? };
         (valid_record(&bytes) && number(&bytes, record_field::SEQUENCE) == sequence)
             .then_some(bytes)
     }
