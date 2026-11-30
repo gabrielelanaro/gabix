@@ -68,8 +68,22 @@ fn test_lease_renews_rebinds_and_expires() {
     session.poll(&mut device, 0, true);
     session.poll(&mut device, 4, true);
     assert_eq!(session.attempts, 2);
+    let server = NetworkInterface::new(SERVER_MAC, SERVER);
+    let discover = server.receive_udp(device.sent.last().unwrap()).unwrap();
+    assert_eq!(discover.payload.len(), 300);
+    assert_eq!(&discover.payload[10..12], &[0x80, 0]);
+    assert_eq!(&discover.payload[12..16], &[0; 4]);
+    assert_eq!(&discover.payload[240..243], &[53, 1, 1]);
+
     session.handle_frame(&mut device, &reply(2, 7, ADDRESS));
     assert_eq!(session.state, LeaseState::Requesting);
+    let request = server.receive_udp(device.sent.last().unwrap()).unwrap();
+    assert_eq!(request.payload.len(), 300);
+    assert_eq!(&request.payload[10..12], &[0x80, 0]);
+    assert_eq!(&request.payload[240..243], &[53, 1, 3]);
+    assert!(options(request.payload).contains(&50));
+    assert!(options(request.payload).contains(&54));
+
     assert!(matches!(
         session.handle_frame(&mut device, &reply(5, 7, ADDRESS)),
         NetworkEvent::Configured
@@ -77,8 +91,9 @@ fn test_lease_renews_rebinds_and_expires() {
     assert_eq!(session.lease.unwrap().dns, SERVER);
     session.poll(&mut device, 34, true);
     assert_eq!(session.state, LeaseState::Renewing);
-    let server = NetworkInterface::new(SERVER_MAC, SERVER);
     let request = server.receive_udp(device.sent.last().unwrap()).unwrap();
+    assert_eq!(request.payload.len(), 300);
+    assert_eq!(&request.payload[10..12], &[0, 0]);
     assert_eq!(&request.payload[12..16], &ADDRESS);
     assert_eq!(request.source_ip, ADDRESS);
     assert!(!options(request.payload).contains(&50));

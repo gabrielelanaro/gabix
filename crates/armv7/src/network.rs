@@ -4,7 +4,9 @@
 //! matching server reply; retries and lease expiry advance even without replies.
 
 use gabix_kernel::device::FrameDevice;
-use gabix_kernel::net::dhcp::{DhcpClient, DhcpReply, ACK, CLIENT_PORT, NAK, OFFER, SERVER_PORT};
+use gabix_kernel::net::dhcp::{
+    DhcpClient, DhcpLease, DhcpOffer, DhcpReply, CLIENT_PORT, SERVER_PORT,
+};
 use gabix_kernel::net::stack::{NetworkInterface, MAX_FRAME_LEN};
 
 // Client retry policy. Discovery/request back off exponentially; renewal and
@@ -12,12 +14,9 @@ use gabix_kernel::net::stack::{NetworkInterface, MAX_FRAME_LEN};
 const INITIAL_RETRY_SECONDS: u64 = 4;
 const MAX_DISCOVERY_RETRY_SECONDS: u64 = 64;
 const MIN_LEASE_RETRY_SECONDS: u64 = 60;
-const DHCP_PACKET_BUFFER_BYTES: usize = 320;
 const UNSPECIFIED_IP: [u8; 4] = [0; 4];
 const BROADCAST_IP: [u8; 4] = [255; 4];
 const BROADCAST_MAC: [u8; 6] = [0xff; 6];
-const FIRST_MULTICAST_OCTET: u8 = 224;
-const LOOPBACK_OCTET: u8 = 127;
 
 pub enum NetworkEvent {
     None,
@@ -44,8 +43,8 @@ pub struct DhcpSession {
     interface: NetworkInterface,
     mdns: gabix_kernel::net::mdns::Host,
     client: DhcpClient,
-    offer: Option<DhcpReply>,
-    pub lease: Option<DhcpReply>,
+    offer: Option<DhcpOffer>,
+    pub lease: Option<DhcpLease>,
     pub state: LeaseState,
     server_mac: [u8; 6],
     now: u64,
@@ -149,29 +148,19 @@ impl DhcpSession {
         if now < self.next_retry {
             return;
         }
-        let mut payload = [0u8; DHCP_PACKET_BUFFER_BYTES];
         let sent = match self.state {
             LeaseState::Selecting => self.send_discover(device),
-            LeaseState::Requesting => {
-                let length = self
-                    .offer
-                    .and_then(|offer| self.client.write_request(&mut payload, &offer));
-                length
-                    .map(|n| self.send_dhcp(device, &payload[..n]))
-                    .unwrap_or(false)
-            }
+            LeaseState::Requesting => self
+                .offer
+                .is_some_and(|offer| self.send_dhcp(device, &self.client.request(offer))),
             LeaseState::Renewing | LeaseState::Rebinding => {
-                let length = self.client.write_renewal(&mut payload, self.address());
-                length
-                    .map(|n| {
-                        let (mac, ip) = if self.state == LeaseState::Renewing {
-                            (self.server_mac, self.lease.unwrap().server)
-                        } else {
-                            (BROADCAST_MAC, BROADCAST_IP)
-                        };
-                        self.send_dhcp_to(device, self.address(), mac, ip, &payload[..n])
-                    })
-                    .unwrap_or(false)
+                let source = self.address();
+                let (mac, ip) = if self.state == LeaseState::Renewing {
+                    (self.server_mac, self.lease.unwrap().server)
+                } else {
+                    (BROADCAST_MAC, BROADCAST_IP)
+                };
+                self.send_dhcp_to(device, source, mac, ip, &self.client.renewal(source))
             }
             LeaseState::Bound => return,
         };
@@ -200,11 +189,7 @@ impl DhcpSession {
     }
 
     pub fn send_discover(&self, device: &mut impl FrameDevice) -> bool {
-        let mut payload = [0u8; DHCP_PACKET_BUFFER_BYTES];
-        self.client
-            .write_discover(&mut payload)
-            .map(|n| self.send_dhcp(device, &payload[..n]))
-            .unwrap_or(false)
+        self.send_dhcp(device, &self.client.discover())
     }
 
     pub fn handle_frame(&mut self, device: &mut impl FrameDevice, bytes: &[u8]) -> NetworkEvent {
@@ -228,43 +213,39 @@ impl DhcpSession {
         if datagram.source_port != SERVER_PORT || datagram.destination_port != CLIENT_PORT {
             return NetworkEvent::None;
         }
-        let Some(message) = self.client.parse_reply(datagram.payload) else {
-            self.rejected_dhcp = self.rejected_dhcp.saturating_add(1);
-            return NetworkEvent::None;
-        };
-        if message.message_type == OFFER
-            && self.state == LeaseState::Selecting
-            && usable_address(message.address)
-            && usable_address(message.server)
-        {
-            self.offer = Some(message);
-            self.state = LeaseState::Requesting;
-            self.retry_delay = INITIAL_RETRY_SECONDS;
-            self.next_retry = self.now + INITIAL_RETRY_SECONDS;
-            let mut payload = [0u8; DHCP_PACKET_BUFFER_BYTES];
-            if let Some(n) = self.client.write_request(&mut payload, &message) {
+        match self.client.parse_reply(datagram.payload) {
+            Some(DhcpReply::Offer(offer)) if self.state == LeaseState::Selecting => {
+                self.offer = Some(offer);
+                self.state = LeaseState::Requesting;
+                self.retry_delay = INITIAL_RETRY_SECONDS;
+                self.next_retry = self.now + INITIAL_RETRY_SECONDS;
                 self.attempts = self.attempts.saturating_add(1);
-                if !self.send_dhcp(device, &payload[..n]) {
+                if !self.send_dhcp(device, &self.client.request(offer)) {
                     self.tx_failures = self.tx_failures.saturating_add(1);
                 }
             }
-        } else {
-            let selected_server = self.offer.or(self.lease).map(|lease| lease.server);
-            let server_matches =
-                self.state == LeaseState::Rebinding || selected_server == Some(message.server);
-            if message.message_type == NAK && server_matches && self.state != LeaseState::Selecting
+            Some(DhcpReply::Nak { server })
+                if self.state != LeaseState::Selecting && self.server_matches(server) =>
             {
                 self.restart("server rejected lease");
-            } else if message.message_type == ACK && server_matches && message.lease_seconds > 0 {
-                return self.accept_lease(message, datagram.source_mac);
-            } else {
-                self.rejected_dhcp = self.rejected_dhcp.saturating_add(1);
             }
+            Some(DhcpReply::Ack(lease)) if self.server_matches(lease.server) => {
+                return self.accept_lease(lease, datagram.source_mac);
+            }
+            _ => self.rejected_dhcp = self.rejected_dhcp.saturating_add(1),
         }
         NetworkEvent::None
     }
 
-    fn accept_lease(&mut self, message: DhcpReply, server_mac: [u8; 6]) -> NetworkEvent {
+    fn server_matches(&self, server: [u8; 4]) -> bool {
+        let selected = self
+            .offer
+            .map(|offer| offer.server)
+            .or(self.lease.map(|lease| lease.server));
+        self.state == LeaseState::Rebinding || selected == Some(server)
+    }
+
+    fn accept_lease(&mut self, lease: DhcpLease, server_mac: [u8; 6]) -> NetworkEvent {
         let expected = if self.state == LeaseState::Requesting {
             self.offer.map(|o| o.address)
         } else if matches!(self.state, LeaseState::Renewing | LeaseState::Rebinding) {
@@ -272,34 +253,17 @@ impl DhcpSession {
         } else {
             None
         };
-        let address = if message.address == UNSPECIFIED_IP {
-            self.address()
-        } else {
-            message.address
-        };
-        if expected != Some(address) || !usable_address(address) {
+        let Some(address) = lease
+            .address(self.address())
+            .filter(|&address| expected == Some(address))
+        else {
             self.rejected_dhcp += 1;
             return NetworkEvent::None;
-        }
-        let mut lease = message;
-        lease.address = address;
-        let duration = lease.lease_seconds as u64;
-        // RFC 2131: T1 starts renewal halfway through the lease;
-        // T2 starts rebinding at seven eighths. Preserve the existing
-        // one-second minimum for this client's short-lease handling.
-        let default_t1 = (duration / 2).max(1);
-        let default_t2 = (duration * 7 / 8).max(default_t1);
-        let (t1, t2) = if lease.renewal_seconds > 0
-            && lease.renewal_seconds < lease.rebinding_seconds
-            && lease.rebinding_seconds < lease.lease_seconds
-        {
-            (lease.renewal_seconds as u64, lease.rebinding_seconds as u64)
-        } else {
-            (default_t1, default_t2)
         };
-        self.renew_at = self.now + t1;
-        self.rebind_at = self.now + t2;
-        self.expires_at = self.now + duration;
+        let (renewal, rebinding) = lease.renewal_delays();
+        self.renew_at = self.now + renewal;
+        self.rebind_at = self.now + rebinding;
+        self.expires_at = self.now + u64::from(lease.lease_seconds);
         self.server_mac = server_mac;
         self.interface.configure(address);
         self.lease = Some(lease);
@@ -374,9 +338,4 @@ impl DhcpSession {
             .map(|n| device.transmit(&frame[..n]))
             .unwrap_or(false)
     }
-}
-fn usable_address(address: [u8; 4]) -> bool {
-    // This filter excludes zero-network, multicast/reserved, and loopback
-    // addresses. It does not validate a subnet's usable host range.
-    address[0] != 0 && address[0] < FIRST_MULTICAST_OCTET && address[0] != LOOPBACK_OCTET
 }
