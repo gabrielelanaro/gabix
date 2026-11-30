@@ -117,12 +117,12 @@ function createGraphView(onCamera) {
   }
 
   function graphCard(node, selected, relationships) {
-    const card = document.createElement("button");
-    card.type = "button";
+    const card = document.createElement(node.external ? "div" : "button");
+    if (!node.external) card.type = "button";
     card.className = "graph-card";
     card.style.width = graphNodeWidth + "px";
     card.setAttribute("aria-current", String(selected));
-    card.title = [node.path + ":" + node.line, ...relationships].join("\n");
+    card.title = [node.path + (node.line ? ":" + node.line : ""), ...relationships].join("\n");
     const heading = graphText("span", "", "graph-card-heading");
     const qualifiedName = node.qualified_name || node.name;
     const modulePrefix = node.module?.length ? node.module.join("::") + "::" : "";
@@ -144,8 +144,9 @@ function createGraphView(onCamera) {
     }
     card.append(heading);
     if (details.childElementCount) card.append(details);
+    if (node.external) return card;
     card.onclick = () => {
-      if (activeView === "types" && !selected) {
+      if (node.id !== currentRoot) {
         graphSelection.set(selectionKey(), node.id);
         graphSearch.value = "";
       }
@@ -230,8 +231,6 @@ function createGraphView(onCamera) {
 
   const entryList = document.getElementById("entry-list");
   const entryChoice = document.getElementById("entry-choice");
-  const callerList = document.getElementById("caller-list");
-  const callerItems = document.getElementById("caller-items");
 
   function focusFunction(id) {
     graphSearch.value = "";
@@ -243,38 +242,34 @@ function createGraphView(onCamera) {
     if (entryChoice.value) focusFunction(entryChoice.value);
   };
 
-  function showCallers(graph, id) {
+  function incomingEvidence(graph, selected, edges) {
+    const external = new Map();
+    const callers = new Set(edges.filter(edge => edge.to === selected.id).map(edge => edge.from));
+    const uses = new Map();
+    function externalId(name, kind) {
+      const id = JSON.stringify([kind, name]);
+      external.set(id, {id, name, package: kind, external: true, path: name, line: ""});
+      return id;
+    }
+    function addressUse(id, line) {
+      if (callers.has(id)) return;
+      if (!uses.has(id)) uses.set(id, new Set());
+      if (line) uses.get(id).add(line);
+    }
+    for (const name of selected.other_callers || []) {
+      edges.push({from: externalId(name, "Linked instructions"), to: selected.id,
+        label: "calls", path: name, lines: []});
+    }
+    for (const [source, line] of selected.references || []) addressUse(source, line);
+    for (const name of selected.other_references || []) {
+      addressUse(externalId(name, "Compiler-emitted functions"));
+    }
     const byId = new Map(graph.nodes.map(node => [node.id, node]));
-    const active = byId.get(id);
-    const incoming = graph.edges.filter(edge => edge.to === id);
-    const others = active.other_callers || [];
-    callerList.hidden = false;
-    callerList.querySelector("summary").textContent = "Called by (" + (incoming.length + others.length) + ")";
-    callerItems.replaceChildren();
-    function row(name, source, target) {
-      const item = graphText(target ? "button" : "div", name);
-      if (target) {
-        item.type = "button";
-        item.onclick = () => focusFunction(target);
-      }
-      item.append(graphText("small", source));
-      callerItems.append(item);
+    for (const [source, lines] of uses) {
+      edges.push({from: source, to: selected.id, label: "uses address",
+        path: (byId.get(source) || external.get(source)).path, lines: [...lines]});
     }
-    for (const edge of incoming) {
-      const caller = byId.get(edge.from);
-      row(caller.qualified_name || caller.name, edge.path +
-        (edge.lines.length ? ":" + edge.lines.join(", ") : " · linked instruction"), caller.id);
-    }
-    for (const origin of others) row(origin, "Linked instruction");
-    if (!incoming.length && !others.length) row("No known caller", "In the indexed builds");
-    if (active.references?.length || active.other_references?.length) {
-      callerItems.append(graphText("strong", "Function address used by"));
-      for (const name of active.other_references || []) row(name, "Compiler-emitted function");
-      for (const [source, line] of active.references || []) {
-        const node = byId.get(source);
-        row(node.qualified_name || node.name, node.path + (line ? ":" + line : ""), source);
-      }
-    }
+    return [...external.values()];
   }
 
   function render(anchor) {
@@ -295,7 +290,6 @@ function createGraphView(onCamera) {
         graph.nodes.length + " functions have no known caller (" + source + ")";
     }
     entryList.hidden = !calls || !graph?.entries?.length;
-    callerList.hidden = true;
     if (!entryList.hidden) {
       entryChoice.replaceChildren(new Option("Choose a build…", ""), ...graph.entries.map(entry => {
         const node = graph.nodes.find(n => n.id === entry.function);
@@ -337,6 +331,7 @@ function createGraphView(onCamera) {
       edges: graph.edges.filter(edge => edge.from === selected.id || edge.to === selected.id),
       outgoing: new Map()
     };
+    const extraNodes = calls ? incomingEvidence(graph, selected, edges) : [];
     const neighborhood = new Set([selected.id, ...edges.flatMap(edge => [edge.from, edge.to])]);
     const previousActive = graphActive.get(key);
     const active = neighborhood.has(anchor) ? anchor : neighborhood.has(previousActive) ? previousActive : selected.id;
@@ -346,10 +341,9 @@ function createGraphView(onCamera) {
       if (edge.to === active) prominent.add(edge.from);
     }
     graphActive.set(key, active);
-    if (calls) showCallers(graph, active);
     graphChoice.value = nodes.some(node => node.id === active) ? active : selected.id;
     const controls = new Map();
-    const visibleNodes = graph.nodes.filter(node => neighborhood.has(node.id));
+    const visibleNodes = graph.nodes.filter(node => neighborhood.has(node.id)).concat(extraNodes);
     const cards = visibleNodes.map(node => {
       const relationships = edges.filter(edge => edge.from === node.id || edge.to === node.id).map(edge =>
         edge.label + " · " + edge.path + ":" + edge.lines.join(", "));

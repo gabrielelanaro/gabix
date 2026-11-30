@@ -24,8 +24,8 @@ For live preview, install `websockets==15.0.1` and run `python3 -m scripts.archi
 `inventory.py` builds the snapshot from the layout audit and the source extractors. `comparison.py` validates change endpoints against that snapshot. `render.py` bundles the JSON and the files in `web/`. The web code draws the stored relationships.
 
 In **Call graph**, select a function to see its incoming callers. Selecting a
-caller opens that function. **Function address used by** lists code that takes
-the function's address or uses a constant table containing it. These sites
+caller opens that function. A dashed **uses address** edge connects code that takes
+the function's address or uses a constant table containing it to the selected function. These sites
 include callback registration and trait-object construction. The call count
 requires evidence of an actual call instruction or a direct tail branch.
 
