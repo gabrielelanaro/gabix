@@ -39,7 +39,7 @@ const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handof
 /// Allow staging on the registered development layout, including before the
 /// kernel partition has been installed.
 pub fn validate_staging_card(card: &mut SdCard) -> Option<()> {
-    let mbr = read(card, 0)?;
+    let mbr = card.try_read_sector(0)?;
     (known_card(&mbr)
         && (mbr[mbr_field::KERNEL_ENTRY.start..mbr_field::UNUSED_ENTRY.end] == [0; 32]
             || has_fixed_kernel_partition(&mbr, card.sector_count())))
@@ -57,7 +57,7 @@ fn has_fixed_kernel_partition(mbr: &[u8; 512], card_sectors: u64) -> bool {
 
 /// Read the boot record at the development layout's reserved sector.
 pub fn read_boot_record(card: &mut SdCard) -> Option<BootRecord> {
-    BootRecord::decode(&read(card, KERNEL_START)?, KERNEL_SECTORS)
+    BootRecord::decode(&card.try_read_sector(KERNEL_START)?, KERNEL_SECTORS)
 }
 
 /// Installer inspection allowlist: MBR, fixed FAT partition and kernel region.
@@ -75,7 +75,7 @@ pub fn readable(lba: u64) -> bool {
 /// Failure may leave an applied prefix; sectors already equal to new are accepted
 /// on retry. This is not a transactional or power-loss-atomic operation.
 pub fn apply(card: &mut SdCard, package_start: u64, bytes: u32) -> Option<u32> {
-    let header = read(card, package_start)?;
+    let header = card.try_read_sector(package_start)?;
     if &header[..package_field::MAGIC.len()] != package_field::MAGIC
         || word(&header, package_field::VERSION_OFFSET) != package_field::VERSION
     {
@@ -93,12 +93,12 @@ pub fn apply(card: &mut SdCard, package_start: u64, bytes: u32) -> Option<u32> {
     if card.sector_count() < KERNEL_START + KERNEL_SECTORS {
         return None;
     }
-    let mbr = read(card, 0)?;
+    let mbr = card.try_read_sector(0)?;
     if !known_mbr(&mbr) {
         return None;
     }
     let boot = BootFile::read(card)?;
-    let existing = read(card, KERNEL_START)?;
+    let existing = card.try_read_sector(KERNEL_START)?;
     // An undecodable record is treated as a fresh install. Active-copy protection
     // below applies only when an existing record decodes successfully.
     let active = BootRecord::decode(&existing, KERNEL_SECTORS);
@@ -112,7 +112,7 @@ pub fn apply(card: &mut SdCard, package_start: u64, bytes: u32) -> Option<u32> {
             }
         }
         last = Some((phase, lba));
-        let actual = read(card, lba)?;
+        let actual = card.try_read_sector(lba)?;
         if actual != old && actual != new {
             return None;
         }
@@ -130,9 +130,9 @@ pub fn apply(card: &mut SdCard, package_start: u64, bytes: u32) -> Option<u32> {
     // Once a write fails, return immediately; the sender can inspect and retry.
     for index in 0..count {
         let (lba, _, new) = package_record(card, package_start, index)?;
-        if read(card, lba)? != new {
+        if card.try_read_sector(lba)? != new {
             card.write_sector(lba, &new).ok()?;
-            if read(card, lba)? != new {
+            if card.try_read_sector(lba)? != new {
                 return None;
             }
         }
@@ -195,10 +195,10 @@ fn package_record(
     index: u32,
 ) -> Option<(u64, [u8; 512], [u8; 512])> {
     let base = start + package_field::HEADER_SECTORS + index as u64 * package_field::RECORD_SECTORS;
-    let descriptor = read(card, base)?;
+    let descriptor = card.try_read_sector(base)?;
     let lba = u64::from_le_bytes(descriptor[package_field::LBA_BYTES].try_into().unwrap());
-    let old = read(card, base + 1)?;
-    let new = read(card, base + 2)?;
+    let old = card.try_read_sector(base + 1)?;
+    let new = card.try_read_sector(base + 2)?;
     if crc32(&old) != word(&descriptor, package_field::OLD_CRC_OFFSET)
         || crc32(&new) != word(&descriptor, package_field::NEW_CRC_OFFSET)
     {
@@ -238,9 +238,6 @@ fn known_mbr(mbr: &[u8; 512]) -> bool {
                 && word(mbr, mbr_field::KERNEL_START.start) as u64 == KERNEL_START
                 && word(mbr, mbr_field::KERNEL_SIZE.start) as u64 == KERNEL_SECTORS))
 }
-fn read(card: &mut SdCard, lba: u64) -> Option<[u8; 512]> {
-    unsafe { card.try_read_sector(lba) }
-}
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
@@ -279,7 +276,7 @@ impl BootFile {
     // Locate the fixed 8.3 name using the first FAT. This checks selected fields;
     // it does not derive FAT type from cluster count or validate the full BPB.
     fn read(card: &mut SdCard) -> Option<Self> {
-        let boot = read(card, FAT_START)?;
+        let boot = card.try_read_sector(FAT_START)?;
         if boot[fat_field::BYTES_PER_SECTOR] != 512u16.to_le_bytes()
             || &boot[fat_field::TYPE_LABEL] != b"FAT32   "
         {
@@ -307,7 +304,7 @@ impl BootFile {
         'directory: for _ in 0..MAX_ROOT_DIRECTORY_CLUSTERS {
             let start = cluster_lba(root)?;
             for sector in start..start + cluster_sectors {
-                let entries = read(card, sector)?;
+                let entries = card.try_read_sector(sector)?;
                 for offset in (0..SECTOR_BYTES as usize).step_by(fat_field::DIRECTORY_ENTRY_BYTES) {
                     let entry = &entries[offset..offset + fat_field::DIRECTORY_ENTRY_BYTES];
                     if entry[0] == 0 {
@@ -369,7 +366,7 @@ fn next_cluster(card: &mut SdCard, fat_start: u64, fat_size: u64, cluster: u32) 
     }
     Some(
         word(
-            &read(card, fat_start + offset / SECTOR_BYTES)?,
+            &card.try_read_sector(fat_start + offset / SECTOR_BYTES)?,
             (offset % SECTOR_BYTES) as usize,
         ) & fat_field::CLUSTER_MASK,
     )

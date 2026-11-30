@@ -40,11 +40,11 @@ extern "C" fn check() {
         hex(&mut console, (card.sector_count() >> 32) as u32);
         hex(&mut console, card.sector_count() as u32);
         write_line(&mut console, b"");
-        if unsafe { card.try_read_sector(card.sector_count() - 1) }.is_some() {
+        if card.try_read_sector(card.sector_count() - 1).is_some() {
             write_line(&mut console, b"SD check: final sector readable");
         }
         write_line(&mut console, b"SD check: initialized; reading MBR");
-        if let Some(sector) = unsafe { card.try_read_sector(0) } {
+        if let Some(sector) = card.try_read_sector(0) {
             write_line(
                 &mut console,
                 b"SD check: MBR read; partition type/start/count",
@@ -101,7 +101,7 @@ extern "C" fn check() {
             } else {
                 use gabix_kernel::device::WritableBlockDevice;
                 let lba = if managed {
-                    let bytes = unsafe { card.try_read_sector(MANAGED_START) }.unwrap();
+                    let bytes = card.try_read_sector(MANAGED_START).unwrap();
                     let record =
                         gabix_kernel::boot_record::BootRecord::decode(&bytes, MANAGED_SECTORS)
                             .unwrap();
@@ -115,9 +115,9 @@ extern "C" fn check() {
                 } else {
                     8192
                 };
-                let original = unsafe { card.try_read_sector(lba) }.unwrap();
-                let before = unsafe { card.try_read_sector(lba - 1) }.unwrap();
-                let after = unsafe { card.try_read_sector(lba + 1) }.unwrap();
+                let original = card.try_read_sector(lba).unwrap();
+                let before = card.try_read_sector(lba - 1).unwrap();
+                let after = card.try_read_sector(lba + 1).unwrap();
                 assert!(original == [0; 512] && before == [0; 512] && after == [0; 512]);
                 let mut pattern = [0; 512];
                 for (i, byte) in pattern.iter_mut().enumerate() {
@@ -138,11 +138,11 @@ extern "C" fn check() {
                         );
                     }
                 }
-                let matches = unsafe { card.try_read_sector(lba) } == Some(pattern);
+                let matches = card.try_read_sector(lba) == Some(pattern);
                 let restored = card.write_sector(lba, &original).is_ok()
-                    && unsafe { card.try_read_sector(lba) } == Some(original);
-                let guards = unsafe { card.try_read_sector(lba - 1) } == Some(before)
-                    && unsafe { card.try_read_sector(lba + 1) } == Some(after);
+                    && card.try_read_sector(lba) == Some(original);
+                let guards = card.try_read_sector(lba - 1) == Some(before)
+                    && card.try_read_sector(lba + 1) == Some(after);
                 if written.is_ok() && matches && restored && guards {
                     write_line(&mut console, b"SD check: PASS write/read/restore/neighbors");
                 } else {

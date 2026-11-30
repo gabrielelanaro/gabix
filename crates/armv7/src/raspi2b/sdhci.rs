@@ -6,34 +6,34 @@
 use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 
 mod card_command {
-    pub const GO_IDLE: u16 = 0;
-    pub const ALL_SEND_CID: u16 = 2;
-    pub const SEND_RELATIVE_ADDRESS: u16 = 3;
-    pub const SELECT_CARD: u16 = 7;
-    pub const SEND_INTERFACE_CONDITION: u16 = 8;
-    pub const SEND_CSD: u16 = 9;
-    pub const SEND_STATUS: u16 = 13;
-    pub const SET_BLOCK_LENGTH: u16 = 16;
-    pub const READ_SINGLE_BLOCK: u16 = 17;
-    pub const WRITE_SINGLE_BLOCK: u16 = 24;
-    pub const APPLICATION_OPERATING_CONDITION: u16 = 41;
-    pub const APPLICATION_PREFIX: u16 = 55;
+    pub(super) const GO_IDLE: u16 = 0;
+    pub(super) const ALL_SEND_CID: u16 = 2;
+    pub(super) const SEND_RELATIVE_ADDRESS: u16 = 3;
+    pub(super) const SELECT_CARD: u16 = 7;
+    pub(super) const SEND_INTERFACE_CONDITION: u16 = 8;
+    pub(super) const SEND_CSD: u16 = 9;
+    pub(super) const SEND_STATUS: u16 = 13;
+    pub(super) const SET_BLOCK_LENGTH: u16 = 16;
+    pub(super) const READ_SINGLE_BLOCK: u16 = 17;
+    pub(super) const WRITE_SINGLE_BLOCK: u16 = 24;
+    pub(super) const APPLICATION_OPERATING_CONDITION: u16 = 41;
+    pub(super) const APPLICATION_PREFIX: u16 = 55;
 }
 
 // Card-Specific Data (CSD) field positions after restoring the response shift.
 mod csd_field {
-    pub const FORMAT_SHIFT: u32 = 126;
-    pub const STANDARD_CAPACITY: u128 = 0;
-    pub const HIGH_CAPACITY: u128 = 1;
-    pub const READ_BLOCK_EXPONENT_SHIFT: u32 = 80;
-    pub const READ_BLOCK_EXPONENT_MASK: u128 = 0xf;
-    pub const STANDARD_SIZE_SHIFT: u32 = 62;
-    pub const STANDARD_SIZE_MASK: u128 = 0xfff;
-    pub const SIZE_MULTIPLIER_SHIFT: u32 = 47;
-    pub const SIZE_MULTIPLIER_MASK: u128 = 7;
-    pub const HIGH_CAPACITY_SIZE_SHIFT: u32 = 48;
-    pub const HIGH_CAPACITY_SIZE_MASK: u128 = 0x3f_ffff;
-    pub const SECTORS_PER_CAPACITY_UNIT: u64 = 1024; // 512 KiB / 512 bytes.
+    pub(super) const FORMAT_SHIFT: u32 = 126;
+    pub(super) const STANDARD_CAPACITY: u128 = 0;
+    pub(super) const HIGH_CAPACITY: u128 = 1;
+    pub(super) const READ_BLOCK_EXPONENT_SHIFT: u32 = 80;
+    pub(super) const READ_BLOCK_EXPONENT_MASK: u128 = 0xf;
+    pub(super) const STANDARD_SIZE_SHIFT: u32 = 62;
+    pub(super) const STANDARD_SIZE_MASK: u128 = 0xfff;
+    pub(super) const SIZE_MULTIPLIER_SHIFT: u32 = 47;
+    pub(super) const SIZE_MULTIPLIER_MASK: u128 = 7;
+    pub(super) const HIGH_CAPACITY_SIZE_SHIFT: u32 = 48;
+    pub(super) const HIGH_CAPACITY_SIZE_MASK: u128 = 0x3f_ffff;
+    pub(super) const SECTORS_PER_CAPACITY_UNIT: u64 = 1024; // 512 KiB / 512 bytes.
 }
 
 const CLOCK_DIVIDER_MAX: u32 = 0x3ff;
@@ -111,6 +111,11 @@ pub struct SdCard {
 }
 
 impl SdCard {
+    /// Reset the controller and select the card for sector I/O.
+    ///
+    /// # Safety
+    /// The Pi SDHCI, mailbox and timer registers must be mapped. The caller
+    /// must ensure exclusive controller access for the lifetime of the card.
     pub unsafe fn initialize() -> Option<Self> {
         let source_clock_hz = super::mailbox::emmc_clock_rate()?;
         write8(SOFTWARE_RESET, RESET_ALL);
@@ -207,39 +212,36 @@ impl SdCard {
         self.sector_count
     }
 
-    pub unsafe fn try_read_sector(&mut self, sector: u64) -> Option<[u8; SECTOR_BYTES]> {
-        if sector >= self.sector_count {
-            return None;
-        }
-        let sector = u32::try_from(sector).ok()?;
-        let argument = if self.high_capacity {
-            sector
-        } else {
-            sector.checked_mul(SECTOR_BYTES as u32)?
-        };
-        wait_until(|| read32(PRESENT_STATE) & (COMMAND_INHIBIT | DATA_INHIBIT) == 0)?;
-        write16(BLOCK_SIZE, SECTOR_BYTES as u16);
-        write16(BLOCK_COUNT, 1);
-        write32(INTERRUPT_STATUS, u32::MAX);
-        write32(ARGUMENT, argument);
-        write16(TRANSFER_MODE, TRANSFER_READ);
-        write16(
-            COMMAND,
-            (card_command::READ_SINGLE_BLOCK << COMMAND_NUMBER_SHIFT)
-                | RESPONSE_48
-                | COMMAND_CRC
-                | COMMAND_INDEX
-                | COMMAND_DATA,
-        );
-        wait_interrupt(INTERRUPT_COMMAND_COMPLETE)?;
-        wait_interrupt(INTERRUPT_BUFFER_READ_READY)?;
+    pub fn try_read_sector(&mut self, sector: u64) -> Option<[u8; SECTOR_BYTES]> {
+        let argument = self.sector_argument(sector).ok()?;
+        unsafe {
+            wait_data_idle().ok()?;
+            start_single_block(card_command::READ_SINGLE_BLOCK, argument, TRANSFER_READ);
+            wait_interrupt(INTERRUPT_COMMAND_COMPLETE)?;
+            wait_interrupt(INTERRUPT_BUFFER_READ_READY)?;
 
-        let mut sector = [0u8; SECTOR_BYTES];
-        for chunk in sector.chunks_exact_mut(DATA_WORD_BYTES) {
-            chunk.copy_from_slice(&read32(BUFFER_DATA).to_le_bytes());
+            let mut sector = [0u8; SECTOR_BYTES];
+            for chunk in sector.chunks_exact_mut(DATA_WORD_BYTES) {
+                chunk.copy_from_slice(&read32(BUFFER_DATA).to_le_bytes());
+            }
+            wait_interrupt(INTERRUPT_TRANSFER_COMPLETE)?;
+            Some(sector)
         }
-        wait_interrupt(INTERRUPT_TRANSFER_COMPLETE)?;
-        Some(sector)
+    }
+
+    fn sector_argument(&self, sector: u64) -> Result<u32, BlockError> {
+        if sector >= self.sector_count {
+            return Err(BlockError::AddressOutOfRange);
+        }
+        let sector = u32::try_from(sector).map_err(|_| BlockError::AddressOutOfRange)?;
+        // SDHC/SDXC cards take a sector number; standard-capacity cards take bytes.
+        if self.high_capacity {
+            Ok(sector)
+        } else {
+            sector
+                .checked_mul(SECTOR_BYTES as u32)
+                .ok_or(BlockError::AddressOutOfRange)
+        }
     }
 }
 
@@ -272,42 +274,21 @@ fn sectors_from_csd(csd: u128) -> Option<u64> {
     }
 }
 
-unsafe impl Send for SdCard {}
-
 impl BlockDevice for SdCard {
     fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
-        unsafe { self.try_read_sector(sector).unwrap_or([0; SECTOR_BYTES]) }
+        self.try_read_sector(sector).unwrap_or([0; SECTOR_BYTES])
     }
 }
 
 impl WritableBlockDevice for SdCard {
     fn write_sector(&mut self, sector: u64, data: &[u8; SECTOR_BYTES]) -> Result<(), BlockError> {
-        if sector >= self.sector_count {
-            return Err(BlockError::AddressOutOfRange);
-        }
-        let sector = u32::try_from(sector).map_err(|_| BlockError::AddressOutOfRange)?;
-        // SDHC/SDXC cards take a sector number; standard-capacity cards take bytes.
-        let argument = if self.high_capacity {
-            sector
-        } else {
-            sector
-                .checked_mul(SECTOR_BYTES as u32)
-                .ok_or(BlockError::AddressOutOfRange)?
-        };
+        let argument = self.sector_argument(sector)?;
         unsafe {
             wait_data_idle()?;
-            write16(BLOCK_SIZE, SECTOR_BYTES as u16);
-            write16(BLOCK_COUNT, 1);
-            write32(INTERRUPT_STATUS, u32::MAX);
-            write32(ARGUMENT, argument);
-            write16(TRANSFER_MODE, TRANSFER_SINGLE_BLOCK_WRITE_PIO);
-            write16(
-                COMMAND,
-                (card_command::WRITE_SINGLE_BLOCK << COMMAND_NUMBER_SHIFT)
-                    | RESPONSE_48
-                    | COMMAND_CRC
-                    | COMMAND_INDEX
-                    | COMMAND_DATA,
+            start_single_block(
+                card_command::WRITE_SINGLE_BLOCK,
+                argument,
+                TRANSFER_SINGLE_BLOCK_WRITE_PIO,
             );
             wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
             check_card_status(read32(RESPONSE_0))?;
@@ -324,15 +305,11 @@ impl WritableBlockDevice for SdCard {
             // transfer state before we report success to the caller.
             let started = microseconds();
             loop {
-                write32(INTERRUPT_STATUS, u32::MAX);
-                write32(ARGUMENT, self.relative_address);
-                write16(TRANSFER_MODE, 0);
-                write16(
-                    COMMAND,
-                    (card_command::SEND_STATUS << COMMAND_NUMBER_SHIFT)
-                        | RESPONSE_48
-                        | COMMAND_CRC
-                        | COMMAND_INDEX,
+                start_command(
+                    card_command::SEND_STATUS,
+                    self.relative_address,
+                    RESPONSE_48 | COMMAND_CRC | COMMAND_INDEX,
+                    0,
                 );
                 wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
                 let status = read32(RESPONSE_0);
@@ -409,12 +386,27 @@ unsafe fn command(index: u16, argument: u32, flags: u16) -> Option<u32> {
         COMMAND_INHIBIT
     };
     wait_until(|| read32(PRESENT_STATE) & inhibit == 0)?;
-    write32(INTERRUPT_STATUS, u32::MAX);
-    write32(ARGUMENT, argument);
-    write16(TRANSFER_MODE, 0);
-    write16(COMMAND, (index << COMMAND_NUMBER_SHIFT) | flags);
+    start_command(index, argument, flags, 0);
     wait_interrupt(INTERRUPT_COMMAND_COMPLETE)?;
     Some(read32(RESPONSE_0))
+}
+
+unsafe fn start_single_block(index: u16, argument: u32, transfer_mode: u16) {
+    write16(BLOCK_SIZE, SECTOR_BYTES as u16);
+    write16(BLOCK_COUNT, 1);
+    start_command(
+        index,
+        argument,
+        RESPONSE_48 | COMMAND_CRC | COMMAND_INDEX | COMMAND_DATA,
+        transfer_mode,
+    );
+}
+
+unsafe fn start_command(index: u16, argument: u32, flags: u16, transfer_mode: u16) {
+    write32(INTERRUPT_STATUS, u32::MAX);
+    write32(ARGUMENT, argument);
+    write16(TRANSFER_MODE, transfer_mode);
+    write16(COMMAND, (index << COMMAND_NUMBER_SHIFT) | flags);
 }
 
 unsafe fn set_clock(source_hz: u32, maximum_hz: u32) -> Option<()> {

@@ -382,7 +382,7 @@ impl Receiver {
             && data.is_empty()
             && sd_install::readable(argument as u64)
         {
-            if let Some(sector) = unsafe { self.card.try_read_sector(argument as u64) } {
+            if let Some(sector) = self.card.try_read_sector(argument as u64) {
                 reply[20..532].copy_from_slice(&sector);
                 reply_data_len = 512;
                 status = OK;
@@ -450,11 +450,8 @@ impl Receiver {
                 && argument % SECTOR_BYTES == 0
                 && argument < self.length =>
             {
-                status = match unsafe {
-                    self.card.try_read_sector(
-                        self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64,
-                    )
-                } {
+                let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
+                status = match self.card.try_read_sector(lba) {
                     Some(sector) => {
                         reply_data_len = (self.length - argument).min(SECTOR_BYTES) as usize;
                         reply[HEADER_LEN..HEADER_LEN + reply_data_len]
@@ -530,7 +527,7 @@ impl Receiver {
         let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
         if argument < self.next {
             // A lost ACK must not cause another flash write.
-            return match unsafe { self.card.try_read_sector(lba) } {
+            return match self.card.try_read_sector(lba) {
                 Some(stored) if stored[..data.len()] == *data => OK,
                 Some(_) => CHECKSUM,
                 None => IO_ERROR,
@@ -544,7 +541,7 @@ impl Receiver {
         let mut sector = [0; 512];
         sector[..data.len()].copy_from_slice(data);
         if self.card.write_sector(lba, &sector).is_err()
-            || unsafe { self.card.try_read_sector(lba) } != Some(sector)
+            || self.card.try_read_sector(lba) != Some(sector)
         {
             return IO_ERROR;
         }
@@ -556,7 +553,7 @@ impl Receiver {
         let mut crc = !0;
         for offset in (0..self.length).step_by(SECTOR_BYTES as usize) {
             let lba = self.target.data_sector() + offset as u64 / SECTOR_BYTES as u64;
-            let Some(sector) = (unsafe { self.card.try_read_sector(lba) }) else {
+            let Some(sector) = self.card.try_read_sector(lba) else {
                 return IO_ERROR;
             };
             crc = update_crc(crc, &sector[..(self.length - offset).min(SECTOR_BYTES) as usize]);
@@ -720,7 +717,7 @@ impl Receiver {
         header[disk_field::HEADER_CRC..disk_field::HEADER_BYTES]
             .copy_from_slice(&checksum.to_le_bytes());
         self.card.write_sector(HEADER_SECTOR, &header).is_ok()
-            && unsafe { self.card.try_read_sector(HEADER_SECTOR) } == Some(header)
+            && self.card.try_read_sector(HEADER_SECTOR) == Some(header)
     }
 }
 

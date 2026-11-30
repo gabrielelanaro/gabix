@@ -133,17 +133,17 @@ fn read_partition_record(
     card: &mut SdCard,
     expected_sector: Option<u64>,
 ) -> Option<(u64, BootRecord)> {
-    let mbr = unsafe { card.try_read_sector(0)? };
+    let mbr = card.try_read_sector(0)?;
     let (start, count) = find_partition(&mbr, card.sector_count())?;
     if expected_sector.is_some_and(|sector| sector != start) {
         return None;
     }
-    let bytes = unsafe { card.try_read_sector(start)? };
+    let bytes = card.try_read_sector(start)?;
     Some((start, BootRecord::decode(&bytes, count)?))
 }
 
 fn write_partition_record(card: &mut SdCard, sector: u64, record: &BootRecord) -> Option<()> {
     let bytes = record.encode();
     card.write_sector(sector, &bytes).ok()?;
-    (unsafe { card.try_read_sector(sector)? } == bytes).then_some(())
+    (card.try_read_sector(sector)? == bytes).then_some(())
 }

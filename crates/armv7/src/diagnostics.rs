@@ -68,7 +68,7 @@ impl Journal {
     /// are counted and skipped. A missing kernel partition yields boot=0 disabled
     /// logging, which the managed receiver refuses for authenticated service.
     pub fn open(card: &mut SdCard, now: u64) -> Option<Self> {
-        let mbr = unsafe { card.try_read_sector(0)? };
+        let mbr = card.try_read_sector(0)?;
         let Some(first_sector) = crate::sd_install::journal_start(&mbr, card.sector_count()) else {
             // Private-link bootstrap kernels can install the partition first.
             // They must not touch unallocated storage just to start logging.
@@ -91,7 +91,7 @@ impl Journal {
             if index % SCAN_WATCHDOG_INTERVAL_SECTORS == 0 {
                 crate::raspi2b::reset::arm_deadman(SCAN_WATCHDOG_SECONDS);
             }
-            let bytes = unsafe { card.try_read_sector(first_sector + index)? };
+            let bytes = card.try_read_sector(first_sector + index)?;
             if valid_record(&bytes) {
                 let sequence = number(&bytes, record_field::SEQUENCE);
                 if sequence > latest {
@@ -183,7 +183,7 @@ impl Journal {
         let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
         self.last_flush = now;
         if card.write_sector(sector, &bytes).is_err()
-            || unsafe { card.try_read_sector(sector) } != Some(bytes)
+            || card.try_read_sector(sector) != Some(bytes)
         {
             self.write_errors = self.write_errors.saturating_add(1);
             return false;
@@ -198,7 +198,7 @@ impl Journal {
             return None;
         }
         let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
-        let bytes = unsafe { card.try_read_sector(sector)? };
+        let bytes = card.try_read_sector(sector)?;
         (valid_record(&bytes) && number(&bytes, record_field::SEQUENCE) == sequence)
             .then_some(bytes)
     }
