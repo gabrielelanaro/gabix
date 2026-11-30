@@ -39,7 +39,7 @@ pub(crate) fn start(device: impl FrameDevice + 'static) {
     );
     let pid = crate::task::spawn("net-rx", network_task);
     crate::task::block(pid);
-    NET_TASK_PID.store(pid.0, Ordering::Release);
+    NET_TASK_PID.store(pid.as_u64(), Ordering::Release);
 }
 
 pub(crate) fn mac_address() -> Option<[u8; 6]> {
@@ -93,7 +93,7 @@ pub(crate) fn enable_receive() {
     let raw = NET_TASK_PID.load(Ordering::Acquire);
     if raw != UNREGISTERED_NET_TASK {
         NET_TASK_ENABLED.store(true, Ordering::Release);
-        crate::task::wake(crate::process::Pid(raw));
+        crate::task::wake(crate::process::Pid::from_raw(raw));
     }
 }
 
@@ -101,7 +101,7 @@ pub(crate) fn wake_receive() {
     if NET_TASK_ENABLED.load(Ordering::Acquire) {
         let raw = NET_TASK_PID.load(Ordering::Acquire);
         if raw != UNREGISTERED_NET_TASK {
-            crate::task::wake(crate::process::Pid(raw));
+            crate::task::wake(crate::process::Pid::from_raw(raw));
         }
     }
 }

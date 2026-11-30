@@ -27,7 +27,6 @@ pub fn run(boot_info: &'static BootInfo) -> ! {
     crate::frame_allocator::init(&boot_info.memory_map);
     crate::memory::init(boot_info);
     super::apic::init();
-    crate::process::init();
     crate::task::init_main();
     x86_64::instructions::interrupts::enable();
 
@@ -84,8 +83,7 @@ fn enter_init() -> ! {
     let user_code = super::gdt::GDT.1.user_code.0 as u64;
     let user_data = super::gdt::GDT.1.user_data.0 as u64;
 
-    crate::task::replace_current_address_space(context.aspace, "init.elf");
-    let pml4_frame = crate::task::current_pml4_frame();
+    let pml4_frame = crate::task::replace_current_address_space(context.aspace, "init.elf");
     unsafe {
         x86_64::registers::control::Cr3::write(
             pml4_frame,

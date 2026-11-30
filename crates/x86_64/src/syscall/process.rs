@@ -13,14 +13,14 @@ const INITIAL_USER_RFLAGS: u64 = RFLAGS_RESERVED_ONE | RFLAGS_INTERRUPTS_ENABLED
 pub(super) fn getpid() -> u64 {
     let pid = crate::task::current_pid();
     println!("[syscall] sys_getpid -> {}", pid);
-    pid.into()
+    pid.as_u64()
 }
 
 pub(super) fn exit(exit_code: u64) -> u64 {
     println!("[syscall] sys_exit({})", exit_code);
     crate::task::mark_current_zombie(exit_code as i64);
     #[cfg(feature = "qemu-exit")]
-    if crate::task::current_pid() == crate::process::Pid(0) {
+    if crate::task::current_pid() == crate::process::Pid::ZERO {
         crate::qemu_exit::exit_qemu(if exit_code == 0 {
             crate::qemu_exit::EXIT_SUCCESS
         } else {
@@ -42,7 +42,7 @@ pub(super) fn wait(target_pid_raw: u64, exit_status_ptr: u64) -> u64 {
     let target = if target_pid_raw == WAIT_ANY_CHILD {
         WaitTarget::Any
     } else if target_pid_raw > 0 {
-        WaitTarget::Specific(Pid::new(target_pid_raw))
+        WaitTarget::Specific(Pid::from_raw(target_pid_raw))
     } else {
         println!(
             "[syscall] sys_wait4 unsupported target pid={} (parent pid={})",
@@ -57,7 +57,7 @@ pub(super) fn wait(target_pid_raw: u64, exit_status_ptr: u64) -> u64 {
     );
 
     loop {
-        match crate::task::wait_for_zombie_child(parent_pid, target) {
+        match crate::task::wait_for_zombie_child(target) {
             WaitResult::Reaped {
                 child_pid,
                 exit_status,
@@ -71,7 +71,7 @@ pub(super) fn wait(target_pid_raw: u64, exit_status_ptr: u64) -> u64 {
                         core::ptr::write_volatile(exit_status_ptr as *mut i64, exit_status);
                     }
                 }
-                return child_pid.into();
+                return child_pid.as_u64();
             }
             WaitResult::NoChildren => return u64::MAX,
             WaitResult::WouldBlock => crate::task::yield_now(),
@@ -113,7 +113,7 @@ pub(super) fn fork() -> u64 {
     if was_enabled {
         crate::arch::interrupts::enable();
     }
-    child_pid.into()
+    child_pid.as_u64()
 }
 
 pub(super) fn exec_elf(path_ptr: u64) -> u64 {
@@ -135,8 +135,7 @@ pub(super) fn exec_elf(path_ptr: u64) -> u64 {
     let entry = context.entry;
     let stack_top = context.stack_top;
     let name = path.rsplit('/').next().unwrap_or(path.as_str());
-    crate::task::replace_current_address_space(context.aspace, name);
-    let pml4_frame = crate::task::current_pml4_frame();
+    let pml4_frame = crate::task::replace_current_address_space(context.aspace, name);
     unsafe {
         x86_64::registers::control::Cr3::write(
             pml4_frame,

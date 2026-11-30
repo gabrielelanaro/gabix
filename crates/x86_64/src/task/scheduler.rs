@@ -9,16 +9,16 @@ use crate::frame_allocator;
 use crate::irq_mutex::IrqMutex;
 use crate::memory;
 use crate::println;
-use crate::process::{Pid, Process, PROCESS_TABLE};
+use crate::process::{self, Pid};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use lazy_static::lazy_static;
 use gabix_kernel::memory::FRAME_SIZE;
+use lazy_static::lazy_static;
 use x86_64::structures::paging::PageTableFlags;
 use x86_64::{PhysAddr, VirtAddr};
 
 /// Size of each task's kernel stack: 64 KB.
-pub const STACK_SIZE: u64 = 64 * 1024;
+const STACK_SIZE: u64 = 64 * 1024;
 
 /// Virtual address where task stacks begin. Each new task gets a 64 KB
 /// region at `TASK_STACK_BASE + id * STACK_SIZE`. Picked to be far from
@@ -28,7 +28,7 @@ const TASK_STACK_BASE: u64 = 0x5000_0000_0000;
 
 /// Task states for the scheduler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskState {
+enum TaskState {
     /// Paused but ready to run, waiting for its turn.
     Ready,
     /// Currently executing on the CPU.
@@ -55,17 +55,14 @@ impl TaskState {
 /// memory, files) to `Process` in `src/process.rs`. `Task` keeps a `pid`
 /// back-reference so the scheduler can reach the process table when it
 /// needs address-space or fd-table information.
-pub struct Task {
+struct Task {
     /// Back-reference to this task's process. Set at task creation and
     /// never changes. The scheduler locks SCHEDULER to read this, drops
     /// the lock, then locks PROCESS_TABLE to read whatever process-side
     /// field it needs — never holds both at once.
-    pub pid: Pid,
-    pub state: TaskState,
-    pub context: TaskContext,
-    /// Virtual address of the very top of this task's kernel stack. Kept
-    /// so we can free the stack frames later when the task exits.
-    pub stack_top: u64,
+    pid: Pid,
+    state: TaskState,
+    context: TaskContext,
     /// The user-provided entry function. Not called directly — `switch`
     /// jumps into `trampoline`, which looks this up and calls it after
     /// enabling interrupts. See `trampoline` for why. Unused for fork
@@ -92,9 +89,8 @@ impl Task {
     /// No guard page or stack reclamation is provided here.
     ///
     /// Process-side state (parent, address space, fd table, name) is
-    /// allocated separately via `Process::new` + `PROCESS_TABLE::allocate`
-    /// — the caller passes the resulting `Pid` here.
-    pub fn new(pid: Pid, entry_fn: unsafe extern "C" fn()) -> Self {
+    /// allocated separately. The caller passes the resulting PID here.
+    fn new(pid: Pid, entry_fn: unsafe extern "C" fn()) -> Self {
         let stack_top = TASK_STACK_BASE + (pid.as_u64() + 1) * STACK_SIZE;
         let stack_bottom = stack_top - STACK_SIZE;
 
@@ -148,6 +144,7 @@ impl Task {
             core::ptr::write_volatile(base_ptr.add(saved_stack::R12), 0); // saved R12
             core::ptr::write_volatile(base_ptr.add(saved_stack::RBP), 0); // saved RBP
             core::ptr::write_volatile(base_ptr.add(saved_stack::RBX), 0); // saved RBX
+
             // `ret` starts the trampoline, which enables interrupts and calls
             // the entry_fn stored in this task.
             core::ptr::write_volatile(
@@ -171,7 +168,6 @@ impl Task {
             pid,
             state: TaskState::Ready,
             context: TaskContext { rsp: init_rsp },
-            stack_top,
             entry_fn,
             // Kernel threads don't make syscalls (no user mode), so they
             // can share the dedicated syscall stack. Set to 0; yield_now
@@ -214,12 +210,12 @@ unsafe extern "C" fn trampoline() {
 
 /// Round-robin scheduler storage. Selection scans for runnable tasks,
 /// wrapping around the list; blocked and completed tasks are skipped.
-pub(super) struct Scheduler {
+struct Scheduler {
     /// All tasks, including the main task at index 0. Boxed so the Task
     /// addresses are stable even if the Vec reallocates.
-    pub(super) tasks: Vec<Box<Task>>,
+    tasks: Vec<Box<Task>>,
     /// Index into `tasks` of the currently-running task.
-    pub(super) current: usize,
+    current: usize,
 }
 
 impl Scheduler {
@@ -232,7 +228,7 @@ impl Scheduler {
 }
 
 lazy_static! {
-    pub(super) static ref SCHEDULER: IrqMutex<Scheduler> = IrqMutex::new(Scheduler::new());
+    static ref SCHEDULER: IrqMutex<Scheduler> = IrqMutex::new(Scheduler::new());
 }
 
 /// Register the currently-running code as the "main" task and add it to
@@ -244,16 +240,14 @@ lazy_static! {
 /// field is never used because main never goes through the trampoline
 /// (it's already running when init_main is called).
 ///
-/// Lesson 17: the matching `Process` for the boot process is allocated
-/// by `process::init()` (PID 0) before this runs. `init_main` only
-/// registers the scheduler-side `Task` and points it at `Pid::ZERO`.
-pub fn init_main() {
+/// Register the boot process first so the main task can refer to PID 0.
+pub(crate) fn init_main() {
+    process::init();
     let mut sched = SCHEDULER.lock();
     sched.tasks.push(Box::new(Task {
         pid: Pid::ZERO,
         state: TaskState::Running,
         context: TaskContext { rsp: 0 },
-        stack_top: 0,
         entry_fn: main_never_called,
         // Main uses the dedicated syscall stack allocated by `syscall::init`.
         entry_stack_top: crate::arch::x86_64::syscall::SYSCALL_STACK_TOP,
@@ -274,22 +268,8 @@ unsafe extern "C" fn main_never_called() {
 ///
 /// Used for kernel threads. User processes are created by `sys_fork`
 /// via `spawn_fork_child` instead.
-pub fn spawn(name: &str, entry_fn: unsafe extern "C" fn()) -> Pid {
-    // Get the parent pid before locking PROCESS_TABLE — current_pid
-    // locks SCHEDULER, and we never hold SCHEDULER + PROCESS_TABLE
-    // at the same time.
-    let parent_pid = current_pid();
-
-    let pid = x86_64::instructions::interrupts::without_interrupts(|| {
-        let mut table = PROCESS_TABLE.lock();
-        let proc = Process::new(
-            name,
-            Some(parent_pid),
-            crate::memory::AddressSpace::from_current(),
-            crate::fs::FdTable::new(),
-        );
-        table.allocate(proc)
-    });
+pub(crate) fn spawn(name: &str, entry_fn: unsafe extern "C" fn()) -> Pid {
+    let pid = process::allocate_kernel_task(name, current_pid());
 
     // Build the stack before publishing the Task to the runnable list.
     // IrqMutex protects scheduler access; the outer interrupt-disabled block
@@ -331,7 +311,7 @@ pub fn spawn(name: &str, entry_fn: unsafe extern "C" fn()) -> Pid {
 /// at the moment deep_clone runs. So we allocate+map the kernel stack
 /// FIRST, then create the AS + deep_clone (which inherits the new
 /// mappings), then build the Task struct using that AS.
-pub fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeSaves) -> Pid {
+pub(crate) fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeSaves) -> Pid {
     // Keep the child unpublished to the scheduler until its stacks, address
     // space and parent link are ready. The syscall caller already disables
     // interrupts; other callers must also keep the supplied snapshot valid.
@@ -340,26 +320,7 @@ pub fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeSaves) -
         x86_64::instructions::interrupts::disable();
     }
 
-    // Step 1: allocate the child Process with a placeholder AS. We get
-    // the child's pid out of this; we'll overwrite address_space below
-    // once deep_clone has built the real one.
-    let pid = {
-        let mut table = PROCESS_TABLE.lock();
-        let child_fd_table = table
-            .get(parent_pid)
-            .expect("spawn_fork_child: parent process missing")
-            .fd_table
-            .clone_shallow();
-        let proc = Process::new(
-            "fork-child",
-            Some(parent_pid),
-            // Placeholder — deep_clone_from_current() below produces the
-            // real AS, then we write it back into the Process.
-            memory::AddressSpace::from_current(),
-            child_fd_table,
-        );
-        table.allocate(proc)
-    };
+    let pid = process::allocate_fork_child(parent_pid);
 
     // Derive a unique stack range from the monotonically allocated PID.
     // Reaped process slots are never reused, so their ranges remain reserved.
@@ -489,21 +450,7 @@ pub fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeSaves) -
     let mut address_space = crate::memory::AddressSpace::new();
     address_space.deep_clone_from_current();
 
-    // Write the real AS back into the child Process (replacing the
-    // placeholder we allocated in step 1) and add the child to the
-    // parent's children list. Both process-table mutations in one lock
-    // acquisition.
-    {
-        let mut table = PROCESS_TABLE.lock();
-        let child_proc = table
-            .get_mut(pid)
-            .expect("spawn_fork_child: child process disappeared");
-        child_proc.address_space = address_space;
-        let parent_proc = table
-            .get_mut(parent_pid)
-            .expect("spawn_fork_child: parent process disappeared");
-        parent_proc.children.push(pid);
-    }
+    process::finish_fork(parent_pid, pid, address_space);
 
     // Build the Task struct. entry_fn is unused for fork children (they
     // go through fork_trampoline, not trampoline), but the field needs
@@ -516,7 +463,6 @@ pub fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeSaves) -
         pid,
         state: TaskState::Ready,
         context: TaskContext { rsp: init_rsp },
-        stack_top,
         entry_fn: fork_child_unused_entry,
         entry_stack_top: child_entry_stack_top,
     };
@@ -547,20 +493,20 @@ pub fn spawn_fork_child(parent_pid: Pid, saved_callee_saves: SavedCalleeSaves) -
 /// flags. Copying it onto the child's stack isolates the child from later
 /// changes to those globals. Preemption before the snapshot is taken remains
 /// a separate concurrency concern; this struct does not resolve it.
-pub struct SavedCalleeSaves {
+pub(crate) struct SavedCalleeSaves {
     // The six callee-saved registers restored by the switch stack. Other
     // general-purpose registers are absent from the child's initial snapshot.
-    pub rbx: u64,
-    pub rbp: u64,
-    pub r12: u64,
-    pub r13: u64,
-    pub r14: u64,
-    pub r15: u64,
+    pub(crate) rbx: u64,
+    pub(crate) rbp: u64,
+    pub(crate) r12: u64,
+    pub(crate) r13: u64,
+    pub(crate) r14: u64,
+    pub(crate) r15: u64,
     // User-mode state at the moment of the syscall. The child needs these
     // to do `sysretq` back to user mode at the right place.
-    pub user_rip: u64,
-    pub user_rsp: u64,
-    pub user_rflags: u64,
+    pub(crate) user_rip: u64,
+    pub(crate) user_rsp: u64,
+    pub(crate) user_rflags: u64,
 }
 
 /// Return the currently-running task's ID.
@@ -573,7 +519,7 @@ pub struct SavedCalleeSaves {
 /// Linux's `spin_lock_irqsave` — disable interrupts on this CPU before
 /// acquiring the lock, restore on release. All public SCHEDULER accessors
 /// that syscall handlers can reach must do this.
-pub fn current_pid() -> Pid {
+pub(crate) fn current_pid() -> Pid {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let sched = SCHEDULER.lock();
         sched.tasks[sched.current].pid
@@ -581,7 +527,7 @@ pub fn current_pid() -> Pid {
 }
 
 /// Mark the current task Blocked. Execution continues until the caller yields.
-pub fn block_current() {
+pub(crate) fn block_current() {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut sched = SCHEDULER.lock();
         let current = sched.current;
@@ -593,7 +539,7 @@ pub fn block_current() {
 /// in one interrupt-disabled critical section. The callback runs with SCHEDULER
 /// locked, so it must not yield or reacquire that lock. This function does not
 /// switch tasks; the caller decides when to yield and how to protect that gap.
-pub fn block_current_if(register: impl FnOnce(Pid) -> bool) -> bool {
+pub(crate) fn block_current_if(register: impl FnOnce(Pid) -> bool) -> bool {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let mut sched = SCHEDULER.lock();
         let current = sched.current;
@@ -609,7 +555,7 @@ pub fn block_current_if(register: impl FnOnce(Pid) -> bool) -> bool {
 
 /// Change a matching Blocked task to Ready. It runs on a later scheduling
 /// decision. Missing PIDs and tasks in other states are left unchanged.
-pub fn wake(pid: Pid) {
+pub(crate) fn wake(pid: Pid) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         if let Some(task) = SCHEDULER
             .lock()
@@ -626,7 +572,7 @@ pub fn wake(pid: Pid) {
 
 /// Set the matching task to Blocked, regardless of its previous state.
 /// Callers must use this only for live tasks; it performs no state validation.
-pub fn block(pid: Pid) {
+pub(crate) fn block(pid: Pid) {
     x86_64::instructions::interrupts::without_interrupts(|| {
         if let Some(task) = SCHEDULER
             .lock()
@@ -643,42 +589,41 @@ pub fn block(pid: Pid) {
 /// with its Process's descriptor table under PROCESS_TABLE. Interrupts stay
 /// disabled across both lookups and the closure. `f` must not yield or reenter
 /// PROCESS_TABLE; it may clone handles for use after this function returns.
-pub fn with_current_fd_table<F, R>(f: F) -> R
+pub(crate) fn with_current_fd_table<F, R>(f: F) -> R
 where
     F: FnOnce(&mut crate::fs::FdTable) -> R,
 {
     x86_64::instructions::interrupts::without_interrupts(|| {
-        let pid = {
-            let sched = SCHEDULER.lock();
-            sched.tasks[sched.current].pid
-        };
-        let mut table = PROCESS_TABLE.lock();
-        let proc = table
-            .get_mut(pid)
-            .expect("with_current_fd_table: current process missing");
-        f(&mut proc.fd_table)
+        process::with_fd_table(current_pid(), f)
     })
 }
 
-/// Read the PML4 frame of the currently-running task's address space.
-/// Used by `sys_exec` to switch CR3 to the (just-replaced) AS.
-/// Returns the frame as a `PhysFrame` so it can be passed to `Cr3::write`.
-///
-/// **Interrupt safety:** see `current_pid` — `without_interrupts` around
-/// the SCHEDULER access.
-pub fn current_pml4_frame() -> x86_64::structures::paging::PhysFrame {
-    x86_64::instructions::interrupts::without_interrupts(|| {
-        let pid = {
-            let sched = SCHEDULER.lock();
-            sched.tasks[sched.current].pid
-        };
-        let table = PROCESS_TABLE.lock();
-        table
-            .get(pid)
-            .expect("current_pml4_frame: current process missing")
-            .address_space
-            .pml4_frame()
-    })
+/// Mark the current task as exited and return its PID.
+pub(super) fn mark_current_exited() -> Pid {
+    let mut scheduler = SCHEDULER.lock();
+    let current = scheduler.current;
+    scheduler.tasks[current].state = TaskState::Zombie;
+    scheduler.tasks[current].pid
+}
+
+pub(super) fn zombie_pids() -> Vec<Pid> {
+    SCHEDULER
+        .lock()
+        .tasks
+        .iter()
+        .filter(|task| task.state == TaskState::Zombie)
+        .map(|task| task.pid)
+        .collect()
+}
+
+pub(super) fn retire_zombie(pid: Pid) {
+    SCHEDULER
+        .lock()
+        .tasks
+        .iter_mut()
+        .find(|task| task.pid == pid)
+        .expect("retire_zombie: child task disappeared")
+        .state = TaskState::Dead;
 }
 
 /// Scan forward, wrapping around the task list, for the next runnable task.
@@ -700,7 +645,7 @@ pub fn current_pml4_frame() -> x86_64::structures::paging::PhysFrame {
 /// raw pointers to the two contexts. The lock is dropped *before* the
 /// switch, so we never hold it across a context switch (which would
 /// deadlock the system — the other task couldn't lock it either).
-pub fn yield_now() {
+pub(crate) fn yield_now() {
     // Disable interrupts for the duration. Remember whether they were
     // on so we can restore the original state on the way out.
     let was_enabled = x86_64::instructions::interrupts::are_enabled();
@@ -817,33 +762,14 @@ pub fn yield_now() {
             crate::arch::x86_64::gdt::set_rsp0(new_entry_rsp);
         }
 
-        let new_as_frame = {
-            let table = PROCESS_TABLE.lock();
-            table
-                .get(new_pid)
-                .expect("yield_now: next process missing")
-                .address_space
-                .pml4_frame()
-                .start_address()
-                .as_u64()
-        };
+        let new_as_frame = process::pml4_frame(new_pid);
 
-        // Switch address space if the new task's PML4 differs from the
-        // one currently in CR3. Skipping the write when ASes match saves
-        // a TLB flush — important when switching between kernel threads
-        // (which all share the kernel AS).
-        let current_as_frame = x86_64::registers::control::Cr3::read()
-            .0
-            .start_address()
-            .as_u64();
-        if current_as_frame != new_as_frame {
-            // SAFETY: new_as_frame came from a valid AddressSpace that
-            // owns a properly initialized PML4. Writing CR3 to it is safe.
+        // Switching CR3 only when the PML4 changes avoids a TLB flush.
+        if x86_64::registers::control::Cr3::read().0 != new_as_frame {
+            // SAFETY: the process owns a valid PML4 at new_as_frame.
             unsafe {
                 x86_64::registers::control::Cr3::write(
-                    x86_64::structures::paging::PhysFrame::containing_address(
-                        x86_64::PhysAddr::new(new_as_frame),
-                    ),
+                    new_as_frame,
                     x86_64::registers::control::Cr3Flags::empty(),
                 );
             }
