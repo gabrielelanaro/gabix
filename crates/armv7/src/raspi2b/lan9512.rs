@@ -1,7 +1,7 @@
 //! LAN9512 register commands use USB control transfers; Ethernet frames use
 //! the bulk endpoints. Field definitions follow Linux smsc95xx.h/.c.
 
-use super::usb::{Dwc2, UsbDevice};
+use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN};
 use gabix_kernel::net::smsc95xx::{read_rx_frame, write_tx_frame, RX_HEADER_LEN, TX_HEADER_LEN};
 
@@ -57,9 +57,7 @@ const FCS_LEN: usize = 4;
 pub struct Lan9512Ethernet {
     host: Dwc2,
     device: UsbDevice,
-    bulk_in_endpoint: u8,
-    bulk_out_endpoint: u8,
-    bulk_max_packet: u16,
+    bulk: BulkDevice,
     mac: [u8; 6],
     tx_pid: u32,
     rx_pid: u32,
@@ -68,7 +66,7 @@ pub struct Lan9512Ethernet {
 impl Lan9512Ethernet {
     pub unsafe fn configure(mut host: Dwc2, device: UsbDevice) -> Option<Self> {
         // Configure USB endpoints, then wait for the adapter's internal reset.
-        let endpoints = host.configure_bulk_device(device)?;
+        let bulk = host.configure_bulk_device(device)?;
         write_register(&mut host, device, HW_CFG, LITE_RESET_REQUEST)?;
         wait_register_clear(&mut host, device, HW_CFG, LITE_RESET_REQUEST)?;
 
@@ -114,9 +112,7 @@ impl Lan9512Ethernet {
         Some(Self {
             host,
             device,
-            bulk_in_endpoint: endpoints.input,
-            bulk_out_endpoint: endpoints.output,
-            bulk_max_packet: endpoints.max_packet_size,
+            bulk,
             mac,
             tx_pid: DATA0,
             rx_pid: DATA0,
@@ -140,9 +136,8 @@ impl Lan9512Ethernet {
         if self
             .host
             .bulk_out(
-                self.device,
-                self.bulk_out_endpoint,
-                self.bulk_max_packet,
+                &self.bulk,
+                BulkOutput::Last,
                 self.tx_pid,
                 &bytes[..length],
             )
@@ -150,7 +145,7 @@ impl Lan9512Ethernet {
         {
             return false;
         }
-        Self::update_pid(&mut self.tx_pid, length, self.bulk_max_packet as usize);
+        Self::update_pid(&mut self.tx_pid, length, self.bulk.packet_size());
         true
     }
 
@@ -174,16 +169,8 @@ impl FrameDevice for Lan9512Ethernet {
 
     fn receive(&mut self) -> Option<EthernetFrame> {
         let mut bytes = [0u8; RX_HEADER_LEN + MAX_ETHERNET_FRAME_LEN + FCS_LEN];
-        let length = unsafe {
-            self.host.bulk_in(
-                self.device,
-                self.bulk_in_endpoint,
-                self.bulk_max_packet,
-                self.rx_pid,
-                &mut bytes,
-            )?
-        };
-        Self::update_pid(&mut self.rx_pid, length, self.bulk_max_packet as usize);
+        let length = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut bytes)? };
+        Self::update_pid(&mut self.rx_pid, length, self.bulk.packet_size());
         let frame = read_rx_frame(&bytes[..length])?;
         Some(EthernetFrame::from_bytes(frame))
     }

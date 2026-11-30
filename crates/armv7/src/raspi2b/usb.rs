@@ -192,19 +192,49 @@ static mut SETUP: DmaBuffer = DmaBuffer([0; CONTROL_BUFFER_BYTES]);
 static mut DATA: DmaBuffer = DmaBuffer([0; CONTROL_BUFFER_BYTES]);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UsbDevice {
-    pub address: u8,
-    pub max_packet_size: u8,
+    address: u8,
+    max_packet_size: u8,
     pub device_class: u8,
     pub vendor_id: u16,
     pub product_id: u16,
 }
 
-pub struct BulkEndpoints {
-    pub input: u8,
-    pub output: u8,
-    pub outputs: [u8; 3],
-    pub output_count: usize,
-    pub max_packet_size: u16,
+/// Bulk transfer parameters obtained from an addressed device's descriptors.
+pub(super) struct BulkDevice {
+    address: u8,
+    endpoints: BulkEndpoints,
+}
+
+pub(super) enum BulkOutput {
+    /// Use the last bulk OUT endpoint in the configuration descriptor.
+    Last,
+    /// Select an OUT pipe by its zero-based position in the descriptor.
+    Pipe(usize),
+}
+
+impl BulkDevice {
+    pub(super) fn output_count(&self) -> usize {
+        self.endpoints.output_count
+    }
+
+    pub(super) fn packet_size(&self) -> usize {
+        self.endpoints.max_packet_size.into()
+    }
+
+    #[cfg(not(feature = "pi-wifi"))]
+    pub(super) fn endpoint_numbers(&self) -> (u8, u8) {
+        (
+            self.endpoints.input,
+            self.endpoints.outputs[self.output_count() - 1],
+        )
+    }
+}
+
+struct BulkEndpoints {
+    input: u8,
+    outputs: [u8; 3],
+    output_count: usize,
+    max_packet_size: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,7 +252,7 @@ pub enum HubEnumerationError {
     EnumerateChild = 11,
 }
 
-pub struct Dwc2;
+pub struct Dwc2(());
 
 impl Dwc2 {
     /// Snapshot the most recent channel result for a failed device operation.
@@ -268,7 +298,7 @@ impl Dwc2 {
         write32(HPRT, port_value() & !PORT_RESET | PORT_POWER);
         delay_us(ROOT_RESET_RECOVERY_US);
         wait_until(|| read32(HPRT) & PORT_ENABLE != 0)?;
-        Some(Self)
+        Some(Self(()))
     }
 
     pub unsafe fn enumerate_root(&mut self) -> Option<UsbDevice> {
@@ -523,7 +553,10 @@ impl Dwc2 {
         )
     }
 
-    pub unsafe fn configure_bulk_device(&mut self, device: UsbDevice) -> Option<BulkEndpoints> {
+    pub(super) unsafe fn configure_bulk_device(
+        &mut self,
+        device: UsbDevice,
+    ) -> Option<BulkDevice> {
         let mut header = [0u8; CONFIGURATION_HEADER_BYTES];
         self.control_read(
             device,
@@ -563,22 +596,30 @@ impl Dwc2 {
             header[5] as u16,
             0,
         );
-        Some(endpoints)
+        Some(BulkDevice {
+            address: device.address,
+            endpoints,
+        })
     }
 
-    pub unsafe fn bulk_out(
+    pub(super) unsafe fn bulk_out(
         &mut self,
-        device: UsbDevice,
-        endpoint: u8,
-        max_packet_size: u16,
+        device: &BulkDevice,
+        output: BulkOutput,
         data_pid: u32,
         bytes: &[u8],
     ) -> Option<usize> {
+        let endpoints = &device.endpoints;
+        let outputs = &endpoints.outputs[..endpoints.output_count];
+        let endpoint = *match output {
+            BulkOutput::Last => outputs.last(),
+            BulkOutput::Pipe(pipe) => outputs.get(pipe),
+        }?;
         transfer(
             device.address,
             endpoint,
             ENDPOINT_TYPE_BULK,
-            max_packet_size,
+            endpoints.max_packet_size,
             Direction::HostToDevice,
             data_pid,
             bytes.as_ptr(),
@@ -587,19 +628,17 @@ impl Dwc2 {
         )
     }
 
-    pub unsafe fn bulk_in(
+    pub(super) unsafe fn bulk_in(
         &mut self,
-        device: UsbDevice,
-        endpoint: u8,
-        max_packet_size: u16,
+        device: &BulkDevice,
         data_pid: u32,
         bytes: &mut [u8],
     ) -> Option<usize> {
         transfer(
             device.address,
-            endpoint,
+            device.endpoints.input,
             ENDPOINT_TYPE_BULK,
-            max_packet_size,
+            device.endpoints.max_packet_size,
             Direction::DeviceToHost,
             data_pid,
             bytes.as_mut_ptr(),
@@ -1131,7 +1170,6 @@ unsafe fn write32(offset: usize, value: u32) {
 // interface/alternate-setting selection is outside its current scope.
 fn parse_bulk_endpoints(descriptors: &[u8]) -> Option<BulkEndpoints> {
     let mut input = None;
-    let mut output = None;
     let mut outputs = [0; 3];
     let mut output_count = 0;
     let mut max_packet_size = 0;
@@ -1151,7 +1189,6 @@ fn parse_bulk_endpoints(descriptors: &[u8]) -> Option<BulkEndpoints> {
             if endpoint & ENDPOINT_ADDRESS_IN != 0 {
                 input = Some(endpoint & ENDPOINT_ADDRESS_NUMBER_MASK);
             } else {
-                output = Some(endpoint & ENDPOINT_ADDRESS_NUMBER_MASK);
                 if output_count >= outputs.len() {
                     return None;
                 }
@@ -1161,9 +1198,11 @@ fn parse_bulk_endpoints(descriptors: &[u8]) -> Option<BulkEndpoints> {
         }
         offset += length;
     }
+    if output_count == 0 {
+        return None;
+    }
     Some(BulkEndpoints {
         input: input?,
-        output: output?,
         outputs,
         output_count,
         max_packet_size: max_packet_size.max(1),

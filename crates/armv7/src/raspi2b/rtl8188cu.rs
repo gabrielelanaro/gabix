@@ -24,7 +24,7 @@ mod calibration;
 #[path = "rtl8188cu_tables.rs"]
 mod tables;
 
-use super::usb::{BulkEndpoints, Dwc2, UsbDevice};
+use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
 
 // These are addresses inside the USB dongle. read*/write* access them through
 // USB control messages; they are separate from the Pi USB-controller registers.
@@ -549,7 +549,7 @@ pub(super) enum CcmpKey<'a> {
 pub(super) struct Rtl8188cu {
     usb: Dwc2,
     device: UsbDevice,
-    endpoints: BulkEndpoints,
+    bulk: BulkDevice,
     factory_rom: [u8; efuse::LOGICAL_BYTES],
     rx_iq_calibrated: bool,
     rx_pid: u32,
@@ -608,13 +608,13 @@ impl Rtl8188cu {
         if (device.vendor_id, device.product_id) != (0x0bda, 0x8176) {
             return Err(Error::WrongDevice);
         }
-        let endpoints = usb
+        let bulk = usb
             .configure_bulk_device(device)
             .ok_or(Error::Configuration)?;
         Ok(Self {
             usb,
             device,
-            endpoints,
+            bulk,
             factory_rom: [efuse::EMPTY; efuse::LOGICAL_BYTES],
             rx_iq_calibrated: false,
             rx_pid: 0,
@@ -971,7 +971,7 @@ impl Rtl8188cu {
         use packet_memory::*;
 
         self.phase = "packet memory";
-        if self.endpoints.output_count != REQUIRED_OUT_PIPES {
+        if self.bulk.output_count() != REQUIRED_OUT_PIPES {
             return Err(Error::Configuration);
         }
         // Pages 0..248 end with an end-of-list marker; 249..255 form a ring.
@@ -1215,18 +1215,8 @@ impl Rtl8188cu {
 
     /// Receive a USB transfer containing the device descriptor and raw frame.
     fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
-        let length = unsafe {
-            self.usb.bulk_in(
-                self.device,
-                self.endpoints.input,
-                self.endpoints.max_packet_size,
-                self.rx_pid,
-                buffer,
-            )
-        }?;
-        let packets = length
-            .max(1)
-            .div_ceil(self.endpoints.max_packet_size as usize);
+        let length = unsafe { self.usb.bulk_in(&self.bulk, self.rx_pid, buffer) }?;
+        let packets = length.max(1).div_ceil(self.bulk.packet_size());
         if packets & 1 != 0 {
             self.rx_pid ^= USB_DATA_PID_TOGGLE;
         }
@@ -1485,12 +1475,10 @@ impl Rtl8188cu {
         descriptor[tx_descriptor::CHECKSUM_BYTES].copy_from_slice(&checksum.to_le_bytes());
         packet.0[tx_descriptor::BYTES..tx_descriptor::BYTES + frame.len()].copy_from_slice(frame);
         let length = frame.len() + tx_descriptor::BYTES;
-        let endpoint = self.endpoints.outputs[pipe];
         let sent = unsafe {
             self.usb.bulk_out(
-                self.device,
-                endpoint,
-                self.endpoints.max_packet_size,
+                &self.bulk,
+                BulkOutput::Pipe(pipe),
                 self.tx_pid[pipe],
                 &packet.0[..length],
             )
@@ -1498,17 +1486,16 @@ impl Rtl8188cu {
         if sent != Some(length) {
             return Err(Error::UsbTransmit(self.usb.channel_status()));
         }
-        if length.div_ceil(self.endpoints.max_packet_size as usize) & 1 != 0 {
+        if length.div_ceil(self.bulk.packet_size()) & 1 != 0 {
             self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
         }
         // A short USB packet terminates each adapter transmission. An exact
         // multiple of the endpoint size therefore needs a zero-length packet.
-        if length % self.endpoints.max_packet_size as usize == 0 {
+        if length % self.bulk.packet_size() == 0 {
             if unsafe {
                 self.usb.bulk_out(
-                    self.device,
-                    endpoint,
-                    self.endpoints.max_packet_size,
+                    &self.bulk,
+                    BulkOutput::Pipe(pipe),
                     self.tx_pid[pipe],
                     &packet.0[..0],
                 )
@@ -1715,11 +1702,13 @@ pub(super) mod diagnostics {
         console: &mut impl Write,
     ) -> Result<Option<Rtl8188cu>, Error> {
         let mut radio = Rtl8188cu::attach(usb, device)?;
-        let endpoints = &radio.endpoints;
+        let (input, output) = radio.bulk.endpoint_numbers();
         let _ = writeln!(
             console,
             "WIFI endpoints in={} out={} packet={}",
-            endpoints.input, endpoints.output, endpoints.max_packet_size
+            input,
+            output,
+            radio.bulk.packet_size()
         );
         let identity = radio.identify()?;
         let _ = writeln!(

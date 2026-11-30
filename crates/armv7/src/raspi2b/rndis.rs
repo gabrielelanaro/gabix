@@ -3,7 +3,7 @@
 //! RNDIS packet header followed by Ethernet bytes. Integers are little-endian.
 //! This adapter uses the fixed MAC configured by the QEMU test scripts.
 
-use super::usb::{Dwc2, UsbDevice};
+use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN};
 
 const DATA0: u32 = 0;
@@ -56,10 +56,7 @@ const RNDIS_HEADER_LEN: usize = 44;
 
 pub struct RndisEthernet {
     host: Dwc2,
-    device: UsbDevice,
-    bulk_in_endpoint: u8,
-    bulk_out_endpoint: u8,
-    bulk_max_packet: u16,
+    bulk: BulkDevice,
     mac: [u8; 6],
     tx_pid: u32,
     rx_pid: u32,
@@ -67,7 +64,7 @@ pub struct RndisEthernet {
 
 impl RndisEthernet {
     pub unsafe fn configure(mut host: Dwc2, device: UsbDevice) -> Option<Self> {
-        let endpoints = host.configure_bulk_device(device)?;
+        let bulk = host.configure_bulk_device(device)?;
 
         let mut initialize = [0u8; INITIALIZE_BYTES];
         put_u32(&mut initialize, field::MESSAGE_TYPE, RNDIS_INITIALIZE);
@@ -123,10 +120,7 @@ impl RndisEthernet {
 
         Some(Self {
             host,
-            device,
-            bulk_in_endpoint: endpoints.input,
-            bulk_out_endpoint: endpoints.output,
-            bulk_max_packet: endpoints.max_packet_size,
+            bulk,
             mac: QEMU_TEST_MAC,
             tx_pid: DATA0,
             rx_pid: DATA0,
@@ -169,15 +163,14 @@ impl FrameDevice for RndisEthernet {
             if self
                 .host
                 .bulk_out(
-                    self.device,
-                    self.bulk_out_endpoint,
-                    self.bulk_max_packet,
+                    &self.bulk,
+                    BulkOutput::Last,
                     self.tx_pid,
                     &message[..message_len],
                 )
                 .is_some()
             {
-                Self::update_pid(&mut self.tx_pid, message_len, self.bulk_max_packet as usize);
+                Self::update_pid(&mut self.tx_pid, message_len, self.bulk.packet_size());
                 true
             } else {
                 false
@@ -187,20 +180,12 @@ impl FrameDevice for RndisEthernet {
 
     fn receive(&mut self) -> Option<EthernetFrame> {
         let mut message = [0u8; RNDIS_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
-        let message_len = unsafe {
-            self.host.bulk_in(
-                self.device,
-                self.bulk_in_endpoint,
-                self.bulk_max_packet,
-                self.rx_pid,
-                &mut message,
-            )?
-        };
+        let message_len = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut message)? };
         if message_len < RNDIS_HEADER_LEN || get_u32(&message, field::MESSAGE_TYPE) != RNDIS_PACKET
         {
             return None;
         }
-        Self::update_pid(&mut self.rx_pid, message_len, self.bulk_max_packet as usize);
+        Self::update_pid(&mut self.rx_pid, message_len, self.bulk.packet_size());
         // DataOffset is relative to its own field, not the message beginning.
         let data_offset = get_u32(&message, field::DATA_OFFSET) as usize + field::DATA_OFFSET;
         let data_len = get_u32(&message, field::DATA_LENGTH) as usize;
