@@ -1,0 +1,266 @@
+"""Extract Rust type and direct-call graphs for the Architecture Browser."""
+
+from collections import defaultdict
+from pathlib import Path
+import re
+import tomllib
+
+from .symbols import rust_parser, rust_use_items
+
+
+PATH = re.compile(r"(?:r#)?\w+(?:::(?:r#)?\w+)*")
+TYPE_LABELS = {"Struct", "Enum", "Union", "Trait", "Type alias"}
+
+
+def text(node):
+    return node.text.decode() if node else ""
+
+
+def field(node, name):
+    return node.child_by_field_name(name)
+
+
+def path_parts(value):
+    value = "".join(value.split())
+    if PATH.fullmatch(value):
+        return tuple(part.removeprefix("r#") for part in value.split("::"))
+    return ()
+
+
+def nominal(node):
+    return field(node, "type") if node and node.type == "generic_type" else node
+
+
+def absolute_path(parts, module, aliases, owner):
+    first, *rest = parts
+    if first == "Self":
+        return (*owner, *rest) if owner else ()
+    if first == "crate":
+        return (module[0], *rest)
+    if first == "self":
+        return (*module, *rest)
+    if first == "super":
+        hops = 1
+        while hops - 1 < len(rest) and rest[hops - 1] == "super":
+            hops += 1
+        return (*module[:-hops], *rest[hops - 1:]) if hops < len(module) else ()
+    if first in aliases:
+        return (*aliases[first], *rest) if aliases[first] else ()
+    return ()
+
+
+def collect_imports(scope, module):
+    choices = defaultdict(set)
+    for item in scope.named_children:
+        if item.type != "use_declaration":
+            continue
+        argument = field(item, "argument")
+        if argument is not None:
+            for alias, label, value, _ in rust_use_items(argument):
+                if label == "Glob re-export":
+                    continue
+                parts = path_parts(value.split(" as ", 1)[0].removesuffix("::self"))
+                if parts:
+                    choices[alias.removeprefix("r#")].add(absolute_path(parts, module, {}, ()) or parts)
+    return {alias: next(iter(paths)) if len(paths) == 1 else () for alias, paths in choices.items()}
+
+
+def calls_in(body, module, aliases):
+    stack = [body]
+    while stack:
+        item = stack.pop()
+        if item is not body:
+            if item.type in {"function_item", "closure_expression", "async_block", "const_block", "macro_invocation"}:
+                continue
+            if item.type == "block":
+                local = collect_imports(item, module)
+                if local:
+                    yield from calls_in(item, module, {**aliases, **local})
+                    continue
+        if item.type == "call_expression":
+            function = field(item, "function")
+            if function is not None and function.type == "generic_function":
+                function = field(function, "function")
+            parts = path_parts(text(function)) if function is not None and function.type in {
+                "identifier", "scoped_identifier"
+            } else ()
+            yield parts, aliases, item.start_point[0] + 1
+        stack.extend(reversed(item.named_children))
+
+
+def local_bindings(function, body):
+    """Conservatively exclude names that could be shadowed by local bindings."""
+    names = set()
+    stack = [field(function, "parameters"), body]
+    while stack:
+        item = stack.pop()
+        if item is None:
+            continue
+        if item.type == "function_item":
+            names.add(text(field(item, "name")))
+            continue
+        pattern = field(item, "pattern")
+        if pattern:
+            pending = [pattern]
+            while pending:
+                part = pending.pop()
+                if part.type in {"identifier", "shorthand_field_identifier"}:
+                    names.add(text(part).removeprefix("r#"))
+                else:
+                    pending.extend(part.named_children)
+        stack.extend(item.named_children)
+    return names
+
+
+def graph_inventory(inventory, read):
+    """Build a graph payload using only files from the supplied inventory snapshot."""
+    parser = rust_parser()
+    if parser is None:
+        return None
+    try:
+        manifest = tomllib.loads(read("Cargo.toml").decode())
+    except FileNotFoundError:
+        return None
+    workspace = manifest.get("workspace", {})
+    members = workspace.get("members", [])
+    packages = {}
+    for member in [".", *members]:
+        if any(token in member for token in "*?["):
+            continue
+        directory = Path(member)
+        try:
+            package = tomllib.loads(read((directory / "Cargo.toml").as_posix()).decode()).get("package")
+        except OSError:
+            continue
+        if package:
+            packages[directory / "src"] = package["name"].replace("-", "_")
+
+    types = {"nodes": [], "edges": []}
+    calls = {"nodes": [], "edges": []}
+    type_ids = defaultdict(list)
+    callable_ids = defaultdict(list)
+    known_types = set()
+    call_sites = []
+    type_references = []
+    partial = []
+    scanned = 0
+
+    def module_for(path):
+        source = Path(path)
+        for directory, package in packages.items():
+            if source.is_relative_to(directory):
+                parts = source.relative_to(directory).with_suffix("").parts
+                if parts[-1] in {"main", "lib", "mod"}:
+                    parts = parts[:-1]
+                return (package, *parts)
+        return ()
+
+    def target_for(parts, module, aliases, owner, candidates):
+        if not parts:
+            return ()
+        absolute = absolute_path(parts, module, aliases, owner)
+        if absolute or parts[0] in aliases:
+            return absolute
+        local = (*module, *parts)
+        return local if local in candidates else parts if parts[0] in packages.values() else ()
+
+    def visit_scope(scope, module, path, owner=(), trait_impl=False, imports=None):
+        aliases = {**(imports or {}), **collect_imports(scope, module)}
+        for item in scope.named_children:
+            body = field(item, "body")
+            name = text(field(item, "name")).removeprefix("r#")
+            if item.type == "mod_item" and name and body:
+                visit_scope(body, (*module, name), path)
+            elif item.type == "impl_item" and body:
+                target = path_parts(text(nominal(field(item, "type"))))
+                if not target:
+                    continue
+                trait = path_parts(text(nominal(field(item, "trait"))))
+                identity = target_for(target, module, aliases, (), known_types) or (*module, *target)
+                if trait:
+                    type_references.append((identity, trait, module, aliases, path, item.start_point[0] + 1, "implements"))
+                visit_scope(body, module, path, identity, bool(trait), aliases)
+            elif item.type == "trait_item" and name:
+                bounds = field(item, "bounds")
+                for bound in bounds.named_children if bounds else ():
+                    target = path_parts(text(nominal(bound)))
+                    if target:
+                        type_references.append(((*module, name), target, module, aliases, path,
+                                                bound.start_point[0] + 1, "extends"))
+            elif item.type == "function_item" and body and name:
+                line = item.start_point[0] + 1
+                qualified = (*(owner or module), name)
+                # The declaration site keeps cfg variants and trait methods distinct.
+                node_id = f"{path}:{line}:{name}"
+                node = {"id": node_id, "name": "::".join(qualified[len(module):] or (name,))
+                        if qualified[:len(module)] == module else "::".join(qualified),
+                        "path": path, "line": line, "kind": "Method" if owner else "Function",
+                        "signature": " ".join(item.text[:body.start_byte - item.start_byte].decode().split())}
+                calls["nodes"].append(node)
+                if not trait_impl:
+                    callable_ids[qualified].append(node_id)
+                body_aliases = {**aliases, **collect_imports(body, module)}
+                call_sites.append((node, module, owner, local_bindings(item, body),
+                                   list(calls_in(body, module, body_aliases))))
+
+    sources = []
+
+    def collect(node):
+        path = node["path"]
+        if "children" in node:
+            for child in node["children"].values():
+                collect(child)
+            return
+        if not path.endswith(".rs") or node.get("kind") != "file" or not (module := module_for(path)):
+            return
+        sources.append((node, module))
+        for entry in node.get("exports", []):
+            if entry["label"] not in TYPE_LABELS:
+                continue
+            identity = (*module, *path_parts(entry["name"]))
+            graph_id = f"{path}:{entry['line']}:{entry['name']}"
+            type_ids[identity].append(graph_id)
+            known_types.add(identity)
+            types["nodes"].append({
+                "id": graph_id, "name": entry["name"], "kind": entry["label"], "path": path,
+                "line": entry["line"], "signature": entry["signature"],
+                "members": [member["signature"] for member in node["exports"]
+                            if member.get("owner") == entry["name"]],
+            })
+
+    collect(inventory["root"])
+    for node, module in sources:
+        path = node["path"]
+        try:
+            syntax = parser.parse(read(path)).root_node
+        except OSError:
+            partial.append(path)
+            continue
+        scanned += 1
+        if syntax.has_error:
+            partial.append(path)
+        visit_scope(syntax, module, path)
+
+    for owner, trait, module, aliases, path, line, relationship in type_references:
+        target = target_for(trait, module, aliases, (), type_ids)
+        if len(type_ids[owner]) == len(type_ids[target]) == 1 and owner != target:
+            types["edges"].append({"from": type_ids[owner][0], "to": type_ids[target][0],
+                                   "label": relationship, "path": path, "lines": [line]})
+
+    for node, module, owner, bindings, sites in call_sites:
+        resolved = defaultdict(set)
+        skipped = 0
+        for parts, aliases, line in sites:
+            target = () if len(parts) == 1 and parts[0] in bindings else target_for(
+                parts, module, aliases, owner, callable_ids)
+            matches = callable_ids.get(target, ())
+            if len(matches) == 1:
+                resolved[matches[0]].add(line)
+            else:
+                skipped += 1
+        for target, lines in sorted(resolved.items()):
+            calls["edges"].append({"from": node["id"], "to": target, "label": "calls",
+                                   "path": node["path"], "lines": sorted(lines)})
+        if skipped:
+            node["unresolved_calls"] = skipped
+    return {"types": types, "calls": calls, "scanned_files": scanned, "partial_files": partial}

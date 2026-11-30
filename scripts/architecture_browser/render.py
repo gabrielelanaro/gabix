@@ -1,0 +1,29 @@
+"""Bundle the browser and its inventory into a standalone HTML file."""
+
+import json
+from pathlib import Path
+import re
+
+
+WEB = Path(__file__).resolve().parent / "web"
+ASSETS = {
+    "CANVAS_CSS": "canvas.css",
+    "MODEL_JS": "model.js",
+    "EDITOR_JS": "editor.js",
+    "GRAPHS_JS": "graphs.js",
+    "APP_JS": "app.js",
+}
+PLACEHOLDER = re.compile(r"<!-- ([A-Z_]+) -->")
+
+
+def render(snapshot):
+    values = {key: (WEB / asset).read_text(encoding="utf-8") for key, asset in ASSETS.items()}
+    # A source path or symbol can contain text that would close the JSON script.
+    values["AUDIT_JSON"] = json.dumps(snapshot, separators=(",", ":")).replace("<", "\\u003c")
+    page = (WEB / "index.html").read_text(encoding="utf-8")
+    return PLACEHOLDER.sub(lambda match: values[match[1]], page)
+
+
+def write_html(snapshot, output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(render(snapshot), encoding="utf-8")

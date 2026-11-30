@@ -237,7 +237,8 @@ def build_audit(root=ROOT):
                     source = (prefix + stream.read()).decode("utf-8", errors="replace")
                 else:
                     kind = "binary"
-        loc = sum(bool(line.strip()) for line in source.splitlines()) if p.suffix.lower() in CODE or source.startswith("#!") else 0
+        source_lines = source.splitlines()
+        loc = sum(bool(line.strip()) for line in source_lines) if p.suffix.lower() in CODE or source.startswith("#!") else 0
         if path.startswith("scripts/") and p.suffix == ".sh":
             build_commands[path] = source
         policy = output_placement(path) or layout_kernel.classify(path, source) or nonkernel(path, source)
@@ -247,7 +248,8 @@ def build_audit(root=ROOT):
             policy = placement("Unavailable working-tree entry", None, "review")
         if kind == "repository":
             policy = placement("Nested repository", path, "external")
-        files.append(dict(path=path, kind=kind, tracked=path in tracked, loc=loc, **policy))
+        files.append(dict(path=path, kind=kind, tracked=path in tracked, loc=loc,
+                          lines=len(source_lines) if kind == "file" else None, **policy))
     linker_inputs = build_linker_inputs(set(paths), build_commands)
     for file in files:
         if file["path"] in linker_inputs and file["kind"] == "file":

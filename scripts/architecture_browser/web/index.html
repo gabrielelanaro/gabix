@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Architecture Browser</title>
+<style>
+<!-- CANVAS_CSS -->
+</style>
+</head>
+<body>
+<header>
+  <div class="identity">
+    <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="5" rx="1"/><path d="M6 8v12m0-8h8m-8 8h8"/><rect x="14" y="9.5" width="7" height="5" rx="1"/><rect x="14" y="17.5" width="7" height="5" rx="1"/></svg></span>
+    <div><h1>Architecture Browser</h1><p id="project"></p></div>
+  </div>
+  <nav class="view-tabs" aria-label="Architecture views">
+    <button type="button" data-view="tree" aria-pressed="true">Tree</button>
+    <button type="button" data-view="types" aria-pressed="false">Types</button>
+    <button type="button" data-view="calls" aria-pressed="false">Call graph</button>
+  </nav>
+  <button type="button" id="tree-view" hidden>Browse trees</button>
+</header>
+<div id="workspace">
+<main id="panes" aria-label="Project trees">
+  <svg id="cross-pane-links" aria-hidden="true" hidden></svg>
+</main>
+<aside id="comparison" aria-labelledby="comparison-title" hidden>
+  <h2 id="comparison-title"></h2>
+  <div id="changes"></div>
+</aside>
+</div>
+<main id="graph-view" hidden aria-label="Rust graph">
+  <div class="graph-toolbar">
+    <select id="graph-snapshot" aria-label="Graph snapshot" hidden>
+      <option value="after">After</option><option value="before">Before</option>
+    </select>
+    <input id="graph-search" type="search" aria-label="Filter graph nodes" autocomplete="off" spellcheck="false">
+    <select id="graph-choice" aria-label="Graph node"></select>
+  </div>
+  <div id="graph-content" aria-live="polite"></div>
+  <p id="graph-coverage"></p>
+</main>
+<template id="pane-template">
+<section class="canvas-pane">
+  <div class="pane-bar"><h2 data-part="pane-heading"></h2><span data-part="diff-status" aria-live="polite" hidden></span>
+  <div class="search">
+    <label for="search">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+      <input data-part="search" type="search" placeholder="Find a path or symbol…" aria-label="Find a path or symbol"
+             aria-controls="results" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="results" data-part="results" hidden></div>
+  </div>
+</div>
+<div data-part="viewport" data-heat-style="badge" tabindex="0" aria-label="Project tree canvas" aria-describedby="hint">
+  <div data-part="world">
+    <svg data-part="edges" width="1" height="1" aria-hidden="true"></svg>
+    <div data-part="nodes"></div>
+  </div>
+  <div class="toolbar">
+    <div class="view-options">
+      <select data-part="measure" aria-label="Node counts">
+        <option value="layout">Layout counts</option>
+        <option value="symbols">Public symbols</option>
+      </select>
+      <select data-part="symbol-filter" aria-label="Public symbol filter" hidden>
+        <option value="all">All kinds</option>
+        <option value="functions">Functions</option>
+        <option value="types">Types &amp; classes</option>
+      </select>
+      <select data-part="heat-style" aria-label="Heat style">
+        <option value="badge">Heat: Badge</option>
+        <option value="fill">Heat: Fill</option>
+        <option value="off">Heat: Off</option>
+      </select>
+      <div class="heat-legend" data-part="heat-legend" role="img" aria-label="Heat scale">
+        <div class="heat-scale" aria-hidden="true">
+          <span data-heat="0"></span><span data-heat="1"></span><span data-heat="2"></span>
+          <span data-heat="3"></span><span data-heat="4"></span>
+        </div>
+        <span data-part="heat-label">Folder totals · File lines</span>
+      </div>
+    </div>
+    <div class="controls" role="group" aria-label="Canvas view">
+      <button type="button" data-part="zoom-out" aria-label="Zoom out">−</button>
+      <output data-part="zoom" aria-label="Zoom level">100%</output>
+      <button type="button" data-part="zoom-in" aria-label="Zoom in">+</button>
+      <button type="button" data-part="fit" aria-label="Fit tree">Fit tree</button>
+    </div>
+  </div>
+</div>
+<footer>
+  <div data-part="selection" aria-live="polite"><span data-part="path"></span><span data-part="facts"></span><button data-part="trait-link" type="button" hidden></button></div>
+  <span data-part="symbol-scope" hidden></span>
+  <span data-part="hint">Drag to pan · Ctrl/⌘ + scroll to zoom</span>
+</footer>
+</section>
+</template>
+<script type="application/json" id="inventory"><!-- AUDIT_JSON --></script>
+<script>
+<!-- MODEL_JS -->
+</script>
+<script>
+<!-- EDITOR_JS -->
+</script>
+<script>
+<!-- GRAPHS_JS -->
+</script>
+<script>
+<!-- APP_JS -->
+</script>
+</body>
+</html>

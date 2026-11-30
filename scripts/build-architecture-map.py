@@ -1,11 +1,16 @@
 """Build the offline gabix architecture map from the current Git working tree."""
+import argparse
 import json
-from runpy import run_path
 from pathlib import Path
+
+from architecture_browser.inventory import (
+    INVENTORY_NAME, assemble_tree, extract_inventory, load_inventory, read_audit, write_inventory,
+)
+
+from architecture_browser.render import write_html
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "scripts/templates/architecture-map.html"
-OUTPUT = ROOT / "target/architecture-map.html"
 
 # One count per reviewed design issue. All anchors must still match in order.
 # Re-review the evidence when either implementation changes.
@@ -40,54 +45,69 @@ def findings(path, lines):
 
 
 def build_map(root, audit):
-    """Use the audit's inventory and findings as the only source of layout data."""
-    directories = {}
-    for record in audit["directories"]:
-        path = Path(record["path"])
-        directories[path] = {
-            **record,
-            "name": path.name or root.name,
-            "children": {},
-            "behavior_count": 0,
-        }
-    for path, directory in directories.items():
-        if path != Path("."):
-            directories[path.parent]["children"][path.name] = directory
-
+    """Add source-backed observations to the legacy architecture map."""
+    tree = assemble_tree(root, audit)
     behavior_paths = {check[3] for check in CHECKS}
-    for record in audit["files"]:
-        path = Path(record["path"])
-        if path in directories and record["kind"] == "repository":
-            # A submodule Git entry also has a directory row. Preserve that boundary in the index.
-            directories[path]["kind"] = "repository"
-            continue
-        issues = []
-        if record["kind"] == "file" and record["path"] in behavior_paths:
-            issues = findings(record["path"], (root / path).read_text(errors="replace").splitlines())
-        directories[path.parent]["children"][path.name] = {
-            **record,
-            "name": path.name,
-            "behavior": issues,
-            "behavior_count": len(issues),
-        }
-        if issues:
-            for parent in path.parents:
-                directories[parent]["behavior_count"] += len(issues)
 
-    return {"root": directories[Path(".")], "rules": audit["rules"]}
+    def add_behavior(node):
+        if "children" in node:
+            count = sum(add_behavior(child) for child in node["children"].values())
+        else:
+            path = node["path"]
+            issues = []
+            if node["kind"] == "file" and path in behavior_paths:
+                issues = findings(path, (root / path).read_text(errors="replace").splitlines())
+            node["behavior"] = issues
+            count = len(issues)
+        node["behavior_count"] = count
+        return count
+
+    add_behavior(tree)
+    return {"root": tree, "rules": audit["rules"]}
+
+
+def render_html(data, template, output):
+    # Escaping '<' keeps data from ending the HTML script element.
+    payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(template.read_text().replace("<!-- AUDIT_JSON -->", payload, 1), encoding="utf-8")
 
 
 def main():
-    build_audit = run_path(str(ROOT / "scripts/audit-layout.py"))["build_audit"]
-    audit = build_audit(ROOT)
-    data = build_map(ROOT, audit)
-    # Escaping '<' prevents a file name or evidence line from ending the JSON script.
-    payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
-    OUTPUT.parent.mkdir(exist_ok=True)
-    OUTPUT.write_text(TEMPLATE.read_text().replace("<!-- AUDIT_JSON -->", payload))
-    root = data["root"]
-    print(f"{OUTPUT}: {len(audit['directories']):,} directories, {root['files']:,} files, "
-          f"{root['findings']:,} layout findings, {root['behavior_count']} behavioral observations")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--canvas", action="store_true", help="Build the interactive directory canvas.")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--root", type=Path, default=ROOT, help="Git checkout to inspect.")
+    source.add_argument("--inventory", type=Path, help="Render the canvas from a saved project inventory.")
+    parser.add_argument("--output", type=Path, help="Destination for the standalone HTML file.")
+    args = parser.parse_args()
+
+    if args.inventory and not args.canvas:
+        parser.error("--inventory requires --canvas")
+    root_path = args.root.resolve()
+    if args.canvas:
+        inventory_path = args.inventory or root_path / "target" / INVENTORY_NAME
+        output = args.output or inventory_path.with_name("layout-canvas.html")
+        if output.resolve() == inventory_path.resolve():
+            parser.error("the HTML output must use a different path from the JSON inventory")
+        if args.inventory is None:
+            write_inventory(extract_inventory(root_path), inventory_path)
+        try:
+            data = load_inventory(inventory_path)
+        except (OSError, ValueError) as error:
+            parser.error(f"{inventory_path}: {error}")
+        write_html(data, output)
+        root = data["root"]
+        print(f"{output.resolve()}: {data['directory_count']:,} directories, {root['files']:,} files"
+              f" · inventory {inventory_path.resolve()}")
+    else:
+        audit = read_audit(root_path)
+        data = build_map(root_path, audit)
+        output = args.output or root_path / "target" / "architecture-map.html"
+        render_html(data, TEMPLATE, output)
+        root = data["root"]
+        print(f"{output.resolve()}: {len(audit['directories']):,} directories, {root['files']:,} files, "
+              f"{root['findings']:,} layout findings, {root['behavior_count']} behavioral observations")
 
 
 if __name__ == "__main__":
