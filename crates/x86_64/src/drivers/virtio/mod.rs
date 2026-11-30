@@ -81,8 +81,8 @@ mod network;
 mod queue;
 mod transport;
 
-pub use block::VirtioBlk;
-pub use network::VirtioNet;
+pub(crate) use block::VirtioBlk;
+pub(crate) use network::VirtioNet;
 
 use queue::VirtQueue;
 use transport::{parse_msix_capability, parse_virtio_capabilities, MsixCap};

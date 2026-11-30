@@ -25,12 +25,12 @@ const CAP_CONTROL_SHIFT: u32 = 16;
 /// capability (cfg_type = VIRTIO_CAP_NOTIFY); other types retain an unused
 /// value read at the same offset. The parser does not validate cap lengths.
 #[derive(Debug, Clone, Copy)]
-pub struct VirtioCap {
-    pub cfg_type: u8,
-    pub bar: u8,
-    pub offset: u32,
-    pub length: u32,
-    pub notify_off_multiplier: u32,
+pub(super) struct VirtioCap {
+    pub(super) cfg_type: u8,
+    pub(super) bar: u8,
+    pub(super) offset: u32,
+    pub(super) length: u32,
+    pub(super) notify_off_multiplier: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,7 +93,11 @@ fn cap_type_name(cfg_type: u8) -> &'static str {
 ///
 /// Non-vendor-specific caps (Power Management, MSI, MSI-X, etc.) are skipped.
 /// Returns the list of virtio caps, in the order they appear in the list.
-pub fn parse_virtio_capabilities(bus: u8, device: u8, func: u8) -> alloc::vec::Vec<VirtioCap> {
+pub(super) fn parse_virtio_capabilities(
+    bus: u8,
+    device: u8,
+    func: u8,
+) -> alloc::vec::Vec<VirtioCap> {
     let mut caps = alloc::vec::Vec::new();
 
     // Read the capabilities pointer at offset 0x34. Low byte of the u32.

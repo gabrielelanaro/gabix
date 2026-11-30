@@ -1,3 +1,4 @@
+use super::queue::DmaBuffer;
 use super::*;
 use gabix_kernel::memory::FRAME_SIZE;
 
@@ -20,13 +21,8 @@ const SECTOR_BYTES: usize = 512;
 
 /// Driver state for the virtio-blk device.
 ///
-/// Holds the PCI coordinates and the virtual addresses of the
-/// capability regions we use: common config (handshake + queue
-/// configuration) and notifications (for kicking the device).
-pub struct VirtioBlk {
-    bus: u8,
-    device: u8,
-    func: u8,
+/// Holds the queues and mapped PCI regions used for sector requests.
+pub(crate) struct VirtioBlk {
     /// Virtual address of the common config region (mapped via `map_mmio`).
     common_virt: u64,
     /// Virtual address of the notification capability region. The kick
@@ -43,13 +39,11 @@ pub struct VirtioBlk {
 }
 
 impl VirtioBlk {
-    /// Find the virtio-blk device on the PCI bus, parse its capabilities,
-    /// map the common config region into kernel memory, and return a
-    /// `VirtioBlk` ready for the handshake.
+    /// Find the virtio-blk device and initialize it for sector reads.
     ///
     /// Requires a block device with common/notification regions and MSI-X.
     /// Returns `None` if discovery cannot find any required capability.
-    pub fn probe() -> Option<Self> {
+    pub(crate) fn probe(queue_size: u16) -> Option<Self> {
         let (bus, device, func) = pci::find_virtio_blk()?;
         let caps = parse_virtio_capabilities(bus, device, func);
         let msix = parse_msix_capability(bus, device, func)?;
@@ -80,21 +74,23 @@ impl VirtioBlk {
             notify_cap.notify_off_multiplier,
         );
 
-        Some(Self {
-            bus,
-            device,
-            func,
+        let mut driver = Self {
             common_virt,
             notify_virt,
             notify_off_multiplier: notify_cap.notify_off_multiplier,
             queue: None,
             msix,
-        })
+        };
+        driver.reset_and_acknowledge();
+        driver.negotiate_features();
+        driver.set_driver_ok();
+        driver.setup_queue(queue_size);
+        Some(driver)
     }
 
     /// Allocate the request queue and route its completions through MSI-X.
     /// The handle retains the queue for subsequent sector reads.
-    pub fn setup_queue(&mut self, queue_size: u16) {
+    fn setup_queue(&mut self, queue_size: u16) {
         let queue = VirtQueue::new(queue_size);
         self.configure_queue_at(REQUEST_QUEUE, &queue, "virtio-blk request");
         self.configure_queue_interrupt();
@@ -132,19 +128,20 @@ impl VirtioBlk {
     ///
     /// Each call allocates three frames (12 KiB) that are currently retained.
     /// Repeated reads therefore consume memory; buffer reclamation is pending.
-    pub fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
+    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
         println!("[virtio] read_sector({})", sector);
         let buffers = BlkBuffers::new();
         let req = VirtioBlkReq::new_read(sector);
         buffers.write_header(&req);
 
-        let (head, mid, tail) = self
-            .queue
-            .as_mut()
-            .expect("queue not set up")
-            .build_read_chain(buffers.header_phys, buffers.data_phys, buffers.status_phys);
-
-        self.queue.as_mut().unwrap().submit_chain(head);
+        let chain = self.queue.as_mut().expect("queue not set up").submit([
+            DmaBuffer::device_reads(
+                buffers.header_phys,
+                core::mem::size_of::<VirtioBlkReq>() as u32,
+            ),
+            DmaBuffer::device_writes(buffers.data_phys, SECTOR_BYTES as u32),
+            DmaBuffer::device_writes(buffers.status_phys, 1),
+        ]);
         self.kick();
 
         let completion = loop {
@@ -174,10 +171,7 @@ impl VirtioBlk {
             sector, status, completion.0, completion.1
         );
 
-        let queue = self.queue.as_mut().unwrap();
-        queue.free_descriptor(head);
-        queue.free_descriptor(mid);
-        queue.free_descriptor(tail);
+        self.queue.as_mut().unwrap().reclaim(chain);
 
         let mut block = [0u8; SECTOR_BYTES];
         let data_view = buffers.read_data_prefix(SECTOR_BYTES);
@@ -242,13 +236,13 @@ impl VirtioBlk {
     // ---------- Handshake helpers ----------
 
     /// Read the device_status byte from common config.
-    pub fn read_status(&self) -> u8 {
+    fn read_status(&self) -> u8 {
         self.read_common_u8(COMMON_DEVICE_STATUS)
     }
 
     /// Write the device_status byte. Replaces the previous value entirely
     /// (each handshake step writes a fresh value, not OR'd in).
-    pub fn write_status(&self, value: u8) {
+    fn write_status(&self, value: u8) {
         self.write_common_u8(COMMON_DEVICE_STATUS, value);
     }
 
@@ -256,7 +250,7 @@ impl VirtioBlk {
 
     /// Reset the device, acknowledge discovery, then identify driver support.
     /// Each status write retains the bits from earlier initialization steps.
-    pub fn reset_and_acknowledge(&self) {
+    fn reset_and_acknowledge(&self) {
         let before = self.read_status();
         println!("[virtio]   device_status before reset: 0x{:02X}", before);
 
@@ -289,7 +283,7 @@ impl VirtioBlk {
     /// Read both feature words and offer the supported modern-transport bit.
     /// FEATURES_OK readback confirms that the device accepted our selection.
     /// This driver does not request optional block features.
-    pub fn negotiate_features(&self) {
+    fn negotiate_features(&self) {
         // Read what the device supports, both halves
         self.write_common_u32(COMMON_DEVICE_FEATURE_SELECT, FEATURE_WORD_LOW);
         let device_features_low = self.read_common_u32(COMMON_DEVICE_FEATURE);
@@ -351,7 +345,7 @@ impl VirtioBlk {
     }
 
     /// Set DRIVER_OK to permit device operation, then check status for errors.
-    pub fn set_driver_ok(&self) {
+    fn set_driver_ok(&self) {
         self.write_status(
             STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK,
         );
@@ -375,7 +369,7 @@ impl VirtioBlk {
 
     /// Select a queue, set its size and three physical addresses, then enable it.
     /// The caller must keep that storage allocated while the queue is enabled.
-    pub fn configure_queue_at(&self, queue_index: u16, queue: &VirtQueue, label: &str) {
+    fn configure_queue_at(&self, queue_index: u16, queue: &VirtQueue, label: &str) {
         println!(
             "[virtio] configuring virtqueue {} ({}) in common config",
             queue_index, label
@@ -472,9 +466,9 @@ struct VirtioBlkReq {
     /// Operation code (VIRTIO_BLK_T_IN, _OUT, _FLUSH).
     type_: u32,
     /// Reserved by the spec; driver must zero, device ignores.
-    pub reserved: u32,
+    reserved: u32,
     /// Starting sector number (sectors are always 512 B for virtio-blk).
-    pub sector: u64,
+    sector: u64,
 }
 
 impl VirtioBlkReq {
@@ -489,30 +483,24 @@ impl VirtioBlkReq {
 
 /// Three DMA buffers: request header, sector bytes, and completion status.
 /// Each uses one allocator frame so its physical address is directly available.
-/// The saved frame numbers support future reclamation; currently there is no
-/// Drop implementation, so every request retains its three frames.
+/// Every request currently retains its three frames.
 struct BlkBuffers {
     /// Virtual addresses — kernel-side access via the direct map.
-    pub header_virt: u64,
+    header_virt: u64,
     data_virt: u64,
     status_virt: u64,
 
     /// Physical addresses — written into descriptors for the device.
-    pub header_phys: u64,
-    pub data_phys: u64,
-    pub status_phys: u64,
-
-    // Frame numbers (for future cleanup).
-    header_frame: u64,
-    data_frame: u64,
-    status_frame: u64,
+    header_phys: u64,
+    data_phys: u64,
+    status_phys: u64,
 }
 
 impl BlkBuffers {
     /// Allocate one fresh frame for each of header / data / status, zero
     /// them, and return the bundle. Caller writes the request header
     /// into `header_virt` before submitting.
-    pub fn new() -> Self {
+    fn new() -> Self {
         let header_frame =
             crate::frame_allocator::allocate().expect("out of frames for blk request header");
         let data_frame =
@@ -546,9 +534,6 @@ impl BlkBuffers {
             header_phys,
             data_phys,
             status_phys,
-            header_frame,
-            data_frame,
-            status_frame,
         }
     }
 
@@ -566,7 +551,7 @@ impl BlkBuffers {
 
     /// Read the 1-byte status from the status buffer. Should be called
     /// only after `poll_completion` returns Some for this request's head.
-    pub fn read_status(&self) -> u8 {
+    fn read_status(&self) -> u8 {
         // SAFETY: status_virt points at a 4096-byte buffer; reading the
         // first byte is in bounds.
         unsafe { core::ptr::read_volatile(self.status_virt as *const u8) }

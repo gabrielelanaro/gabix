@@ -52,28 +52,18 @@ fn enable_sse() {
 }
 
 fn mount_root_filesystem() {
-    let mut device =
-        crate::drivers::virtio::VirtioBlk::probe().expect("virtio-blk device is required");
-    device.reset_and_acknowledge();
-    device.negotiate_features();
-    device.set_driver_ok();
-    device.setup_queue(DEVICE_QUEUE_ENTRIES);
-    let ext2 = gabix_kernel::fs::ext2::Ext2::mount(device).expect("root disk must be readable ext2");
+    let device = crate::drivers::virtio::VirtioBlk::probe(DEVICE_QUEUE_ENTRIES)
+        .expect("virtio-blk device is required");
+    let ext2 =
+        gabix_kernel::fs::ext2::Ext2::mount(device).expect("root disk must be readable ext2");
     crate::fs::mount(ext2);
 }
 
 fn start_network() {
-    let Some(mut device) = crate::drivers::virtio::VirtioNet::probe() else {
+    let Some(device) = crate::drivers::virtio::VirtioNet::probe(DEVICE_QUEUE_ENTRIES) else {
         println!("[net] virtio-net device is unavailable");
         return;
     };
-
-    device.reset_and_acknowledge();
-    device.negotiate_features();
-    device.read_mac();
-    device.setup_queues(DEVICE_QUEUE_ENTRIES);
-    device.post_initial_rx_buffers();
-    device.set_driver_ok();
 
     // Fixed initial configuration for QEMU user networking.
     crate::net::configure(crate::net::NetworkConfig {

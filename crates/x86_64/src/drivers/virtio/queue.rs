@@ -14,13 +14,10 @@ const RING_FIXED_BYTES: usize = 6; // flags + index + optional event field
 const AVAILABLE_ENTRY_BYTES: usize = 2; // descriptor head index
 const USED_ENTRY_BYTES: usize = 8; // descriptor head (u32), written bytes (u32)
 const USED_LENGTH_OFFSET: u64 = 4;
-const BLOCK_HEADER_BYTES: u32 = 16;
-const BLOCK_SECTOR_BYTES: u32 = 512;
-const BLOCK_STATUS_BYTES: u32 = 1;
 
 // Descriptor flags (bits in the `flags` field).
 const VIRTQ_DESC_F_NEXT: u16 = 0x01;
-pub(super) const VIRTQ_DESC_F_DEVICE_WRITES: u16 = 0x02;
+const VIRTQ_DESC_F_DEVICE_WRITES: u16 = 0x02;
 
 /// Layout of one descriptor entry. `repr(C)` guarantees the fields land
 /// at the spec-mandated offsets: addr at 0, len at 8, flags at 12, next at 14.
@@ -31,6 +28,43 @@ struct VirtqDesc {
     flags: u16,
     next: u16,
 }
+
+/// One DMA buffer and the device's access to it.
+pub(super) struct DmaBuffer {
+    address: u64,
+    len: u32,
+    flags: u16,
+}
+
+impl DmaBuffer {
+    pub(super) fn device_reads(address: u64, len: u32) -> Self {
+        Self {
+            address,
+            len,
+            flags: 0,
+        }
+    }
+
+    pub(super) fn device_writes(address: u64, len: u32) -> Self {
+        Self {
+            address,
+            len,
+            flags: VIRTQ_DESC_F_DEVICE_WRITES,
+        }
+    }
+}
+
+/// The queue reserves these descriptors until the caller reclaims the chain.
+pub(super) struct SubmittedChain<const N: usize> {
+    indices: [u16; N],
+}
+
+impl<const N: usize> SubmittedChain<N> {
+    pub(super) fn head(&self) -> u16 {
+        self.indices[0]
+    }
+}
+
 /// A split virtqueue: three regions in guest memory that the kernel and
 /// the device use to exchange requests.
 ///
@@ -43,15 +77,8 @@ struct VirtqDesc {
 ///   - descriptor table: 64 × 16 = 1024 B
 ///   - available ring:    2 + 2 + (64 × 2) + 2 = 134 B
 ///   - used ring:         2 + 2 + (64 × 8) + 2 = 518 B
-pub struct VirtQueue {
+pub(super) struct VirtQueue {
     queue_size: u16,
-
-    // Frame numbers from the frame allocator. Kept so we can free them
-    // when VirtQueue is dropped (cleanup not implemented yet — kernel
-    // lives forever, queues live as long as the kernel does).
-    desc_frame: u64,
-    avail_frame: u64,
-    used_frame: u64,
 
     // Virtual addresses — kernel-side access via the direct map.
     desc_virt: u64,
@@ -77,7 +104,7 @@ impl VirtQueue {
     /// Allocate the three regions for a queue of `queue_size` entries.
     /// Each region gets its own 4 KiB frame, zeroed so the device starts
     /// from a clean state.
-    pub fn new(queue_size: u16) -> Self {
+    pub(super) fn new(queue_size: u16) -> Self {
         let q = queue_size as usize;
         let desc_bytes = q * VIRTQ_DESC_SIZE;
         let avail_bytes = RING_FIXED_BYTES + q * AVAILABLE_ENTRY_BYTES; // flags + idx + ring + used_event
@@ -139,9 +166,6 @@ impl VirtQueue {
 
         Self {
             queue_size,
-            desc_frame,
-            avail_frame,
-            used_frame,
             desc_virt,
             avail_virt,
             used_virt,
@@ -153,50 +177,30 @@ impl VirtQueue {
         }
     }
 
-    pub fn queue_size(&self) -> u16 {
+    pub(super) fn queue_size(&self) -> u16 {
         self.queue_size
     }
 
-    pub fn desc_phys(&self) -> u64 {
+    pub(super) fn desc_phys(&self) -> u64 {
         self.desc_phys
     }
 
-    pub fn avail_phys(&self) -> u64 {
+    pub(super) fn avail_phys(&self) -> u64 {
         self.avail_phys
     }
 
-    pub fn used_phys(&self) -> u64 {
+    pub(super) fn used_phys(&self) -> u64 {
         self.used_phys
     }
 
-    /// Pop a free descriptor index from the free list. Returns `None`
-    /// if all `queue_size` descriptors are in use.
-    pub fn alloc_descriptor(&mut self) -> Option<u16> {
-        self.free_list.pop()
-    }
-
-    /// Push a descriptor index back onto the free list. Caller's
-    /// responsibility to ensure no device is still reading the
-    /// descriptor (typically called only after seeing the completion
-    /// in the used ring).
-    pub fn free_descriptor(&mut self, idx: u16) {
-        debug_assert!(
-            idx < self.queue_size,
-            "descriptor index {} out of range (queue_size {})",
-            idx,
-            self.queue_size
-        );
-        self.free_list.push(idx);
-    }
-
     /// Number of descriptors currently free.
-    pub fn num_free(&self) -> usize {
+    pub(super) fn num_free(&self) -> usize {
         self.free_list.len()
     }
 
     /// Diagnostic: snapshot of (avail_idx, used_idx, last_used_idx) for
     /// debugging queue state. Useful when a request seems to vanish.
-    pub fn debug_state(&self) -> (u16, u16, u16) {
+    pub(super) fn debug_state(&self) -> (u16, u16, u16) {
         let avail_idx_atomic: *const AtomicU16 =
             (self.avail_virt + RING_INDEX_OFFSET) as *const AtomicU16;
         let used_idx_atomic: *const AtomicU16 =
@@ -208,8 +212,8 @@ impl VirtQueue {
 
     /// Fill a descriptor before publishing its chain. The caller owns this
     /// in-range slot until submission. Volatile writes preserve the accesses;
-    /// `submit_chain` orders them before the device sees the available index.
-    pub fn write_descriptor(&self, idx: u16, addr: u64, len: u32, flags: u16, next: u16) {
+    /// `publish` orders them before the device sees the available index.
+    fn write_descriptor(&self, idx: u16, addr: u64, len: u32, flags: u16, next: u16) {
         let entry_virt = self.desc_virt + (idx as u64) * VIRTQ_DESC_SIZE as u64;
         // SAFETY: `idx` is in range (caller contract), `entry_virt`
         // points at one descriptor inside the descriptor-table frame,
@@ -223,80 +227,38 @@ impl VirtQueue {
         }
     }
 
-    /// Step 8.3: build a 3-descriptor chain for a virtio-blk read.
-    ///
-    /// Layout (matches the lesson's chain-flow diagram):
-    ///   desc[head] addr=header_phys  len=16   flags=F_NEXT          next=mid
-    ///   desc[mid]  addr=data_phys    len=512  flags=F_NEXT|F_WRITE  next=tail
-    ///   desc[tail] addr=status_phys  len=1    flags=F_WRITE         next=0
-    ///
-    /// The header has no F_WRITE (device reads it). Data and status
-    /// have F_WRITE (device writes them on completion).
-    ///
-    /// Returns (head, mid, tail) — all three indices so the caller can
-    /// free them after completion. `submit_chain` only needs the head;
-    /// use `let (head, _, _)` if you don't care about mid/tail.
-    pub fn build_read_chain(
-        &mut self,
-        header_phys: u64,
-        data_phys: u64,
-        status_phys: u64,
-    ) -> (u16, u16, u16) {
-        let head = self.alloc_descriptor().expect("no free descriptors");
-        let mid = self.alloc_descriptor().expect("no free descriptors");
-        let tail = self.alloc_descriptor().expect("no free descriptors");
+    /// Allocate, link, and publish a chain in device buffer order.
+    /// Submitted buffers must stay available until the device returns the chain.
+    pub(super) fn submit<const N: usize>(&mut self, buffers: [DmaBuffer; N]) -> SubmittedChain<N> {
+        assert!(
+            N > 0 && self.free_list.len() >= N,
+            "no free descriptors for chain"
+        );
+        let indices = core::array::from_fn(|_| self.free_list.pop().unwrap());
+        for (position, (index, buffer)) in indices.iter().copied().zip(buffers).enumerate() {
+            let next = indices.get(position + 1).copied();
+            let flags = buffer.flags | if next.is_some() { VIRTQ_DESC_F_NEXT } else { 0 };
+            self.write_descriptor(index, buffer.address, buffer.len, flags, next.unwrap_or(0));
+        }
 
-        self.write_descriptor(
-            head,
-            header_phys,
-            BLOCK_HEADER_BYTES,
-            VIRTQ_DESC_F_NEXT,
-            mid,
-        );
-        self.write_descriptor(
-            mid,
-            data_phys,
-            BLOCK_SECTOR_BYTES,
-            VIRTQ_DESC_F_NEXT | VIRTQ_DESC_F_DEVICE_WRITES,
-            tail,
-        );
-        self.write_descriptor(
-            tail,
-            status_phys,
-            BLOCK_STATUS_BYTES,
-            VIRTQ_DESC_F_DEVICE_WRITES,
-            0,
-        );
-
-        (head, mid, tail)
+        let chain = SubmittedChain { indices };
+        self.publish(chain.head());
+        chain
     }
 
-    /// Build a 2-descriptor chain for virtio-net transmit.
-    ///
-    /// Layout:
-    ///   desc[head] addr=virtio_net_hdr len=12       flags=F_NEXT next=tail
-    ///   desc[tail] addr=Ethernet frame len=eth_len  flags=0      next=0
-    pub fn build_tx_chain(
-        &mut self,
-        header_phys: u64,
-        header_len: u32,
-        frame_phys: u64,
-        frame_len: u32,
-    ) -> (u16, u16) {
-        let head = self.alloc_descriptor().expect("no free TX descriptors");
-        let tail = self.alloc_descriptor().expect("no free TX descriptors");
-
-        self.write_descriptor(head, header_phys, header_len, VIRTQ_DESC_F_NEXT, tail);
-        self.write_descriptor(tail, frame_phys, frame_len, 0, 0);
-
-        (head, tail)
+    /// Reuse a completed receive chain from this queue with the same buffer.
+    pub(super) fn repost(&mut self, chain: &SubmittedChain<1>) {
+        self.publish(chain.head());
     }
 
-    /// Publish a chain head; the caller separately notifies the device.
+    /// Return the descriptors of a completed chain from this queue.
+    pub(super) fn reclaim<const N: usize>(&mut self, chain: SubmittedChain<N>) {
+        self.free_list.extend(chain.indices);
+    }
+
+    /// Publish a chain head. The caller notifies the device after publication.
     /// Release ordering publishes descriptor and ring writes before the index.
-    /// Callers must serialize submissions even though the index is atomic.
-    /// Returns the previous index; its remainder modulo queue_size is the slot.
-    pub fn submit_chain(&self, head_index: u16) -> u16 {
+    fn publish(&mut self, head_index: u16) {
         let q = self.queue_size as u64;
 
         // Pointer to avail->idx (offset 2 from the region base).
@@ -319,8 +281,6 @@ impl VirtQueue {
 
         // Release publishes the descriptor and ring entry before the new index.
         unsafe { (*idx_atomic).fetch_add(1, Ordering::Release) };
-
-        old_idx
     }
 
     /// Poll the used ring for new completions. Returns `Some((id, len))`
@@ -334,7 +294,7 @@ impl VirtQueue {
     ///
     /// Acquire ordering keeps subsequent entry reads after the index read.
     /// VirtIO requires the device to publish its writes before advancing idx.
-    pub fn poll_completion(&mut self) -> Option<(u32, u32)> {
+    pub(super) fn poll_completion(&mut self) -> Option<(u32, u32)> {
         let q = self.queue_size as u64;
 
         // Pointer to used->idx (offset 2 from region base).
