@@ -16,3 +16,9 @@ panic = "abort"
 
 [profile.release]
 panic = "abort"
+
+# Production binaries whose direct calls appear in the architecture browser.
+[workspace.metadata.architecture-browser.builds]
+mini-os = "crates/x86_64/x86_64-mini-os.json"
+gabix-arm-virt = "armv7a-none-eabihf"
+gabix-pi2 = "armv7a-none-eabihf"

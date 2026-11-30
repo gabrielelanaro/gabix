@@ -39,6 +39,40 @@ class ArchitectureBrowserTests(unittest.TestCase):
             self.assertIn("function createGraphView(", html)
             self.assertIn("function showComparison(", html)
 
+    def test_compiler_resolves_receiver_and_excludes_test_functions(self):
+        host = next(line.split(": ", 1)[1] for line in
+                    subprocess.check_output(["rustc", "-vV"], text=True).splitlines()
+                    if line.startswith("host:"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            (root / "src").mkdir()
+            (root / "Cargo.toml").write_text(
+                '[package]\nname="sample"\nversion="0.1.0"\nedition="2021"\n'
+                '[workspace]\n[workspace.metadata.architecture-browser.builds]\n'
+                f'sample="{host}"\n')
+            (root / "src/main.rs").write_text("""
+struct A;
+struct B;
+impl A { fn value(&self) -> u32 { 1 } }
+impl B { fn value(&self) -> u32 { 2 } }
+fn first(a: A) -> u32 { a.value() }
+fn second(b: B) -> u32 { b.value() }
+fn main() { std::hint::black_box(first(A) + second(B)); }
+#[cfg(test)]
+mod tests { #[test] fn only_test() { super::main(); } }
+""")
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+            self.browser("extract", "--root", directory)
+            graph = json.loads((root / "target/project-inventory.json").read_text())["rust_graphs"]["calls"]
+            names = {node["id"]: node["name"] for node in graph["nodes"]}
+            pairs = {(names[edge["from"]], names[edge["to"]]) for edge in graph["edges"]}
+            self.assertIn(("first", "A::value"), pairs)
+            self.assertIn(("second", "B::value"), pairs)
+            self.assertNotIn(("first", "B::value"), pairs)
+            self.assertNotIn("only_test", names.values())
+            self.assertEqual(graph["source_functions"], 5)
+
     def browser(self, *args):
         return subprocess.run(
             [sys.executable, "-m", "scripts.architecture_browser", *args],

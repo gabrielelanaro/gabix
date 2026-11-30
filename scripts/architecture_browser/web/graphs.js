@@ -236,6 +236,14 @@ function createGraphView(onCamera) {
     graphSnapshot.hidden = !payload.before;
     graphSearch.placeholder = calls ? "Find a function or method…" : "Find a type or trait…";
     graphSearch.disabled = graphChoice.disabled = !graph?.nodes.length;
+    const coverage = document.getElementById("call-coverage");
+    coverage.hidden = !calls || !graph;
+    if (!coverage.hidden) {
+      const knownTargets = new Set(graph.edges.map(edge => edge.to));
+      const source = graph.resolver === "rustc" ? "rustc" : "syntax";
+      coverage.textContent = (graph.nodes.length - knownTargets.size) + " of " +
+        graph.nodes.length + " functions have no known caller (" + source + ")";
+    }
     const terms = graphSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (calls && graph && !callOrder.has(graph)) callOrder.set(graph, orderCallNodes(graph));
     const ordered = calls ? callOrder.get(graph) : graph?.nodes;

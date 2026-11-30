@@ -1,6 +1,9 @@
 """Extract a reusable inventory of the Git-visible tree and public interfaces."""
 
 import json
+import tomllib
+
+from .compiler_calls import compiled_calls
 from pathlib import Path
 from runpy import run_path
 
@@ -47,8 +50,15 @@ def extract_inventory(root):
         "rules": audit["rules"],
         "symbol_coverage": add_symbols(root, tree),
     }
-    graphs = graph_inventory(inventory, lambda path: (root / path).read_bytes())
+    manifest_path = root / "Cargo.toml"
+    manifest = tomllib.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    metadata = manifest.get("workspace", {}).get("metadata", {})
+    builds = metadata.get("architecture-browser", {}).get("builds", {})
+    graphs = graph_inventory(inventory, lambda path: (root / path).read_bytes(),
+                             resolve_syntax=not builds)
     if graphs is not None:
+        if builds:
+            graphs["calls"] = compiled_calls(root, graphs["calls"]["nodes"], builds)
         inventory["rust_graphs"] = graphs
     return inventory
 

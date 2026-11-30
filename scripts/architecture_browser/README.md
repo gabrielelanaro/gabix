@@ -21,4 +21,15 @@ python3 -m scripts.architecture_browser render target/comparison.json target/lay
 
 For live preview, install `websockets==15.0.1` and run `python3 -m scripts.architecture_browser serve target/comparison.json`. The optional `publish` command updates the comparison on the same port.
 
-`inventory.py` builds the snapshot from the layout audit and the source extractors. `comparison.py` validates change endpoints against that snapshot. `render.py` bundles the JSON and the files in `web/`. The web code draws the stored relationships. The Rust call extractor matches direct calls syntactically and reports unresolved sites. It covers conventional Cargo source paths, and compiler-dependent dispatch and macro expansion are outside its coverage.
+`inventory.py` builds the snapshot from the layout audit and the source extractors. `comparison.py` validates change endpoints against that snapshot. `render.py` bundles the JSON and the files in `web/`. The web code draws the stored relationships.
+
+The Call graph for Gabix uses direct calls from rustc's unoptimized LLVM IR.
+The workspace manifest selects the three production kernels under
+`workspace.metadata.architecture-browser.builds`. Extraction builds each binary
+with its default features and joins compiler symbols to Rust declarations using
+debug locations. Generic instances share their source declaration. The count
+covers emitted, indexed workspace functions and excludes tests. Feature-disabled
+code, unused functions without emitted code, and external libraries fall outside
+that count. Indirect calls through function pointers or vtables, assembly calls,
+and calls through unindexed generated functions can leave a function without a
+known caller. Workspaces without configured builds use the syntax-based graph.

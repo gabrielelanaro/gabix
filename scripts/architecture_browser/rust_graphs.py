@@ -165,7 +165,7 @@ def local_bindings(function, body):
     return names
 
 
-def graph_inventory(inventory, read):
+def graph_inventory(inventory, read, *, resolve_syntax=True):
     """Build a graph payload using only files from the supplied inventory snapshot."""
     parser = rust_parser()
     if parser is None:
@@ -222,7 +222,16 @@ def graph_inventory(inventory, read):
 
     def visit_scope(scope, module, path, owner=(), trait_impl=False, imports=None, entrypoints=()):
         aliases = {**(imports or {}), **collect_imports(scope, module)}
+        test_only = False
         for item in scope.named_children:
+            if item.type == "attribute_item":
+                test_only |= b"".join(item.text.split()) in {b"#[test]", b"#[cfg(test)]"}
+                continue
+            if item.type in {"line_comment", "block_comment"}:
+                continue
+            if test_only:
+                test_only = False
+                continue
             body = field(item, "body")
             name = text(field(item, "name")).removeprefix("r#")
             if item.type == "mod_item" and name and body:
@@ -260,6 +269,8 @@ def graph_inventory(inventory, read):
                 calls["nodes"].append(node)
                 if not trait_impl:
                     callable_ids[qualified].append(node_id)
+                if not resolve_syntax:
+                    continue
                 body_aliases = {**aliases, **collect_imports(body, module)}
                 call_sites.append((node, module, owner, local_bindings(item, body),
                                    list(calls_in(body, module, body_aliases))))
