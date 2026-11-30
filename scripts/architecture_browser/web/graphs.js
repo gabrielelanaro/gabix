@@ -1,5 +1,78 @@
 "use strict";
 
+// Collapse recursive call groups, then rank each group after all of its callers.
+function orderCallNodes({nodes, edges}) {
+  const adjacency = () => new Map(nodes.map(node => [node.id, []]));
+  const calls = adjacency();
+  const callers = adjacency();
+  for (const {from, to} of edges) {
+    calls.get(from).push(to);
+    callers.get(to).push(from);
+  }
+
+  // Kosaraju's two passes use explicit stacks for deep call chains.
+  const seen = new Set();
+  const finished = [];
+  for (const {id} of nodes) {
+    if (seen.has(id)) continue;
+    const stack = [{id, next: 0}];
+    seen.add(id);
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      const targets = calls.get(frame.id);
+      if (frame.next === targets.length) {
+        finished.push(frame.id);
+        stack.pop();
+        continue;
+      }
+      const target = targets[frame.next++];
+      if (!seen.has(target)) {
+        seen.add(target);
+        stack.push({id: target, next: 0});
+      }
+    }
+  }
+
+  const groupOf = new Map();
+  const groups = [];
+  for (const id of finished.reverse()) {
+    if (groupOf.has(id)) continue;
+    const group = {targets: new Set(), incoming: 0, depth: 0};
+    groups.push(group);
+    const stack = [id];
+    groupOf.set(id, group);
+    while (stack.length) {
+      for (const caller of callers.get(stack.pop())) {
+        if (groupOf.has(caller)) continue;
+        groupOf.set(caller, group);
+        stack.push(caller);
+      }
+    }
+  }
+
+  for (const {from, to} of edges) {
+    const source = groupOf.get(from);
+    const target = groupOf.get(to);
+    if (source !== target && !source.targets.has(target)) {
+      source.targets.add(target);
+      target.incoming++;
+    }
+  }
+  const queue = groups.filter(group => group.incoming === 0);
+  for (const source of queue) {
+    for (const target of source.targets) {
+      target.depth = Math.max(target.depth, source.depth + 1);
+      if (--target.incoming === 0) queue.push(target);
+    }
+  }
+
+  function depth(id) {
+    return calls.get(id).length || callers.get(id).length ? groupOf.get(id).depth : Infinity;
+  }
+  return [...nodes].sort((a, b) => depth(a.id) - depth(b.id) ||
+    calls.get(b.id).length - calls.get(a.id).length || a.id.localeCompare(b.id));
+}
+
 function createGraphView() {
   let payload;
   let activeView;
@@ -17,6 +90,7 @@ function createGraphView() {
     zoom: part("zoom"), zoomIn: part("zoom-in"), zoomOut: part("zoom-out"), fit: part("fit")
   }, fitGraph);
   const graphSelection = new Map();
+  const callOrder = new WeakMap();
   const selectionKey = () => activeView + "/" + (payload.before ? graphSnapshot.value : "tree");
 
   function fitGraph() {
@@ -112,11 +186,13 @@ function createGraphView() {
     graphSearch.placeholder = calls ? "Find a function or method…" : "Find a type or trait…";
     graphSearch.disabled = graphChoice.disabled = !graph?.nodes.length;
     const terms = graphSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const nodes = (graph?.nodes || []).filter(node =>
+    if (calls && graph && !callOrder.has(graph)) callOrder.set(graph, orderCallNodes(graph));
+    const ordered = calls ? callOrder.get(graph) : graph?.nodes;
+    const nodes = (ordered || []).filter(node =>
       terms.every(term => (node.name + " " + node.path + " " + (node.package || "")).toLowerCase().includes(term)));
     const connected = new Set((graph?.edges || []).flatMap(edge => [edge.from, edge.to]));
     const selected = nodes.find(node => node.id === graphSelection.get(selectionKey())) ||
-      nodes.find(node => connected.has(node.id)) || nodes[0];
+      (calls ? nodes[0] : nodes.find(node => connected.has(node.id))) || nodes[0];
     graphChoice.replaceChildren(...nodes.map(node => new Option(node.name + " · " + node.path, node.id)));
     graphContent.replaceChildren();
     graphEmpty.hidden = Boolean(selected);
