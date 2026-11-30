@@ -33,15 +33,15 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
   const nodeHeight = 42;
   const rowStep = 64;
   const indent = 18;
-  const minimumZoom = 0.14;
-  const maximumZoom = 2.8;
 
   const index = new Map();
   const parents = new Map();
   const buttons = new Map();
   const expanded = new Set();
   const contextExpanded = new Set();
-  const camera = { x: 0, y: 0, scale: 1 };
+  const camera = createCamera(viewport, world, {
+    zoom: $("zoom"), zoomIn: $("zoom-in"), zoomOut: $("zoom-out"), fit: $("fit")
+  }, fitTree, onCamera);
   let positions = new Map();
   let changedPaths = new Map();
   let relatedPaths = new Set();
@@ -410,7 +410,7 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
     $("heat-legend").setAttribute("aria-label", heatDescription);
     while (!positions.has(selected.path)) selected = parents.get(selected.path);
     select(selected);
-    updateCamera();
+    camera.update();
   }
 
   function revealFirstChild(node) {
@@ -421,32 +421,7 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
     const bottom = (child.y + nodeHeight) * camera.scale + camera.y;
     camera.x -= Math.max(0, right - viewport.clientWidth + 20);
     camera.y -= Math.max(0, bottom - viewport.clientHeight + 20);
-    updateCamera();
-  }
-
-  function updateCamera() {
-    world.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
-    const step = Math.max(12, 22 * camera.scale);
-    viewport.style.setProperty("--step", step + "px");
-    viewport.style.setProperty("--grid-x", camera.x % step + "px");
-    viewport.style.setProperty("--grid-y", camera.y % step + "px");
-    $("zoom").value = Math.round(camera.scale * 100) + "%";
-    $("zoom-in").disabled = camera.scale >= maximumZoom;
-    $("zoom-out").disabled = camera.scale <= minimumZoom;
-    onCamera();
-  }
-
-  function zoomAt(next, x, y) {
-    const scale = Math.max(minimumZoom, Math.min(maximumZoom, next));
-    const ratio = scale / camera.scale;
-    camera.x = x - (x - camera.x) * ratio;
-    camera.y = y - (y - camera.y) * ratio;
-    camera.scale = scale;
-    updateCamera();
-  }
-
-  function zoomFromCenter(multiplier) {
-    zoomAt(camera.scale * multiplier, viewport.clientWidth / 2, viewport.clientHeight / 2);
+    camera.update();
   }
 
   function fitTree(scaleFloor = minimumZoom) {
@@ -456,84 +431,9 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
       width = Math.max(width, x + nodeWidth);
       height = Math.max(height, y + nodeHeight);
     }
-    const margin = viewport.clientWidth < 560 ? 22 : 44;
-    const availableWidth = Math.max(1, viewport.clientWidth - 2 * margin);
-    const top = viewport.querySelector(".toolbar").offsetHeight + 22;
-    const availableHeight = Math.max(1, viewport.clientHeight - top - 54);
-    camera.scale = Math.max(scaleFloor, Math.min(1.12, availableWidth / width, availableHeight / height));
-    camera.x = (viewport.clientWidth - width * camera.scale) / 2;
-    camera.y = top + Math.max(0, (availableHeight - height * camera.scale) / 2);
-    updateCamera();
+    camera.fitBounds({ width, height }, scaleFloor);
   }
 
-  const activePointers = new Map();
-  const midpoint = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  const distance = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
-  const relativePoint = event => {
-    const bounds = viewport.getBoundingClientRect();
-    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
-  };
-
-  viewport.addEventListener("pointerdown", event => {
-    if (event.button > 1 || event.target.closest(".toolbar") ||
-        event.button === 0 && event.target.closest(".node, .movement-endpoint") && !activePointers.size) return;
-    event.preventDefault();
-    viewport.focus({ preventScroll: true });
-    viewport.setPointerCapture(event.pointerId);
-    activePointers.set(event.pointerId, relativePoint(event));
-    viewport.classList.add("dragging");
-  });
-  viewport.addEventListener("pointermove", event => {
-    if (!activePointers.has(event.pointerId)) return;
-    const before = [...activePointers.values()].slice(0, 2);
-    activePointers.set(event.pointerId, relativePoint(event));
-    const after = [...activePointers.values()].slice(0, 2);
-    const from = before.length === 1 ? before[0] : midpoint(before);
-    const to = after.length === 1 ? after[0] : midpoint(after);
-    camera.x += to.x - from.x;
-    camera.y += to.y - from.y;
-    if (after.length === 2 && distance(before) > 0) {
-      zoomAt(camera.scale * distance(after) / distance(before), to.x, to.y);
-    } else {
-      updateCamera();
-    }
-  });
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    viewport.addEventListener(type, event => {
-      activePointers.delete(event.pointerId);
-      viewport.classList.toggle("dragging", activePointers.size > 0);
-    });
-  }
-  viewport.addEventListener("wheel", event => {
-    if (event.target.closest(".toolbar")) return;
-    event.preventDefault();
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
-    if (event.ctrlKey || event.metaKey) {
-      const point = relativePoint(event);
-      zoomAt(camera.scale * Math.exp(-event.deltaY * unit * .003), point.x, point.y);
-    } else {
-      camera.x -= (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * unit;
-      camera.y -= (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * unit;
-      updateCamera();
-    }
-  }, { passive: false });
-
-  viewport.addEventListener("keydown", event => {
-    if (event.target !== viewport) return;
-    const move = { ArrowLeft: [80, 0], ArrowRight: [-80, 0], ArrowUp: [0, 80], ArrowDown: [0, -80] }[event.key];
-    if (move) {
-      camera.x += move[0];
-      camera.y += move[1];
-      updateCamera();
-    } else if (event.key === "+" || event.key === "=") zoomFromCenter(1.25);
-    else if (event.key === "-") zoomFromCenter(0.8);
-    else if (event.key === "Home") fitTree();
-    else return;
-    event.preventDefault();
-  });
-  $("zoom-in").onclick = () => zoomFromCenter(1.25);
-  $("zoom-out").onclick = () => zoomFromCenter(0.8);
-  $("fit").onclick = () => fitTree();
   function updateMeasure() {
     symbolFilter.hidden = scope.hidden = measure.value === "layout";
     render(isSymbol(selected) ? parents.get(selected.path).path : selected.path);
@@ -545,17 +445,6 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
     viewport.dataset.heatStyle = style;
     $("heat-legend").hidden = style === "off";
   };
-
-  viewport.addEventListener("focusin", event => {
-    if (!event.target.matches(".node:focus-visible")) return;
-    const bounds = viewport.getBoundingClientRect();
-    const node = event.target.getBoundingClientRect();
-    if (node.top >= bounds.top + 55 && node.bottom <= bounds.bottom - 12 &&
-        node.left >= bounds.left + 12 && node.right <= bounds.right - 12) return;
-    camera.x += (bounds.left + bounds.right - node.left - node.right) / 2;
-    camera.y += (bounds.top + bounds.bottom - node.top - node.bottom) / 2;
-    updateCamera();
-  });
 
   const search = $("search");
   const searchBox = search.closest(".search");
@@ -578,7 +467,7 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
     camera.x = viewport.clientWidth / 2 - (left + span / 2) * camera.scale;
     const top = viewport.querySelector(".toolbar").offsetHeight + 16;
     camera.y = (viewport.clientHeight + top) / 2 - (y + nodeHeight / 2) * camera.scale;
-    updateCamera();
+    camera.update();
     search.value = "";
     results.hidden = true;
     if (focus) buttons.get(node.path).focus({ preventScroll: true });

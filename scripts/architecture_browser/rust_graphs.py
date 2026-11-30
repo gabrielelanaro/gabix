@@ -124,6 +124,7 @@ def graph_inventory(inventory, read):
     workspace = manifest.get("workspace", {})
     members = workspace.get("members", [])
     packages = {}
+    package_names = {}
     for member in [".", *members]:
         if any(token in member for token in "*?["):
             continue
@@ -133,7 +134,9 @@ def graph_inventory(inventory, read):
         except OSError:
             continue
         if package:
-            packages[directory / "src"] = package["name"].replace("-", "_")
+            crate = package["name"].replace("-", "_")
+            packages[directory / "src"] = crate
+            package_names[crate] = package["name"]
 
     types = {"nodes": [], "edges": []}
     calls = {"nodes": [], "edges": []}
@@ -194,7 +197,8 @@ def graph_inventory(inventory, read):
                 node_id = f"{path}:{line}:{name}"
                 node = {"id": node_id, "name": "::".join(qualified[len(module):] or (name,))
                         if qualified[:len(module)] == module else "::".join(qualified),
-                        "path": path, "line": line, "kind": "Method" if owner else "Function",
+                        "path": path, "line": line, "package": package_names[module[0]],
+                        "kind": "Method" if owner else "Function",
                         "signature": " ".join(item.text[:body.start_byte - item.start_byte].decode().split())}
                 calls["nodes"].append(node)
                 if not trait_impl:
@@ -223,7 +227,7 @@ def graph_inventory(inventory, read):
             known_types.add(identity)
             types["nodes"].append({
                 "id": graph_id, "name": entry["name"], "kind": entry["label"], "path": path,
-                "line": entry["line"], "signature": entry["signature"],
+                "line": entry["line"], "signature": entry["signature"], "package": package_names[module[0]],
                 "members": [member["signature"] for member in node["exports"]
                             if member.get("owner") == entry["name"]],
             })

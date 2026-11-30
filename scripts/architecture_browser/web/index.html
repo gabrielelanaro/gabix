@@ -38,7 +38,18 @@
     <input id="graph-search" type="search" aria-label="Filter graph nodes" autocomplete="off" spellcheck="false">
     <select id="graph-choice" aria-label="Graph node"></select>
   </div>
-  <div id="graph-content" aria-live="polite"></div>
+  <div id="graph-viewport" data-part="viewport" tabindex="0" aria-label="Graph canvas">
+    <div id="graph-content" data-part="world"></div>
+    <p id="graph-empty" role="status" hidden></p>
+    <div class="toolbar">
+      <div class="controls" role="group" aria-label="Canvas view">
+        <button type="button" data-part="zoom-out" aria-label="Zoom out">−</button>
+        <output data-part="zoom" aria-label="Zoom level">100%</output>
+        <button type="button" data-part="zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" data-part="fit" aria-label="Fit graph">Fit graph</button>
+      </div>
+    </div>
+  </div>
   <p id="graph-coverage"></p>
 </main>
 <template id="pane-template">
@@ -102,7 +113,13 @@
 <!-- MODEL_JS -->
 </script>
 <script>
+<!-- CAMERA_JS -->
+</script>
+<script>
 <!-- EDITOR_JS -->
+</script>
+<script>
+<!-- GRAPH_LAYOUT_JS -->
 </script>
 <script>
 <!-- GRAPHS_JS -->

@@ -3,138 +3,172 @@
 function createGraphView() {
   let payload;
   let activeView;
+  let diagramBounds;
   const graphView = document.getElementById("graph-view");
   const graphSearch = document.getElementById("graph-search");
   const graphChoice = document.getElementById("graph-choice");
   const graphSnapshot = document.getElementById("graph-snapshot");
   const graphContent = document.getElementById("graph-content");
   const graphCoverage = document.getElementById("graph-coverage");
+  const graphEmpty = document.getElementById("graph-empty");
+  const viewport = document.getElementById("graph-viewport");
+  const part = key => viewport.querySelector(`[data-part="${key}"]`);
+  const camera = createCamera(viewport, graphContent, {
+    zoom: part("zoom"), zoomIn: part("zoom-in"), zoomOut: part("zoom-out"), fit: part("fit")
+  }, fitGraph);
   const graphSelection = new Map();
-  const graphLinks = document.createElementNS(svgNS, "svg");
-  graphLinks.classList.add("graph-links");
-  graphLinks.setAttribute("aria-hidden", "true");
+  const selectionKey = () => activeView + "/" + (payload.before ? graphSnapshot.value : "tree");
 
-  function drawGraphLinks() {
-    graphLinks.replaceChildren();
-    const center = graphContent.querySelector(".graph-center .graph-card");
-    if (!center || !graphLinks.getClientRects().length) return;
-    const bounds = graphContent.getBoundingClientRect();
-    for (const neighbor of graphContent.querySelectorAll("button.graph-card")) {
-      const incoming = neighbor.dataset.direction === "incoming";
-      const from = (incoming ? neighbor : center).getBoundingClientRect();
-      const to = (incoming ? center : neighbor).getBoundingClientRect();
-      const x1 = from.right - bounds.left;
-      const x2 = to.left - bounds.left;
-      const y1 = from.top + from.height / 2 - bounds.top;
-      const y2 = to.top + to.height / 2 - bounds.top;
-      const mid = (x1 + x2) / 2;
-      const wire = document.createElementNS(svgNS, "path");
-      wire.setAttribute("d", `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2} m-6,-4 l6,4 -6,4`);
-      graphLinks.append(wire);
-    }
+  function fitGraph() {
+    if (diagramBounds && viewport.clientWidth && viewport.clientHeight) camera.fitBounds(diagramBounds);
   }
 
-  new ResizeObserver(drawGraphLinks).observe(graphContent);
+  new ResizeObserver(fitGraph).observe(viewport);
 
-  function graphText(tag, value) {
+  function graphText(tag, value, className) {
     const element = document.createElement(tag);
     element.textContent = value;
+    if (className) element.className = className;
     return element;
   }
 
-  function graphColumn(heading) {
-    const column = document.createElement("section");
-    column.className = "graph-column";
-    column.append(graphText("h2", heading));
-    return column;
+  function graphCard(node, selected, relationships) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "graph-card";
+    card.style.width = graphNodeWidth + "px";
+    card.setAttribute("aria-current", String(selected));
+    card.title = [node.path + ":" + node.line, ...relationships].join("\n");
+    const heading = graphText("span", "", "graph-card-heading");
+    heading.append(graphText("small", node.kind), graphText("strong", node.name));
+    const details = graphText("span", "", "graph-card-details");
+    for (const signature of [node.signature, ...(node.members || [])]) {
+      if (signature) details.append(graphText("code", signature));
+    }
+    if (selected && node.unresolved_calls) {
+      details.append(graphText("small", node.unresolved_calls + " unresolved call sites"));
+    }
+    card.append(heading, details);
+    card.onclick = () => {
+      if (selected) return;
+      graphSelection.set(selectionKey(), node.id);
+      graphSearch.value = "";
+      render();
+      graphContent.querySelector('[aria-current="true"]').focus({ preventScroll: true });
+    };
+    return card;
   }
 
-  function graphCard(node, heading, interactive = false) {
-    const card = document.createElement(interactive ? "button" : "article");
-    card.className = "graph-card";
-    if (interactive) card.type = "button";
-    card.append(graphText("small", heading), graphText("strong", node.name),
-      graphText("small", node.path + ":" + node.line));
-    return card;
+  function position(element, { x, y }) {
+    element.style.left = x + "px";
+    element.style.top = y + "px";
+  }
+
+  function drawLinks(routes) {
+    const links = document.createElementNS(svgNS, "svg");
+    links.setAttribute("class", "graph-links");
+    links.setAttribute("width", "1");
+    links.setAttribute("height", "1");
+    links.setAttribute("aria-hidden", "true");
+
+    for (const { edge, points } of routes) {
+      const line = document.createElementNS(svgNS, "path");
+      line.dataset.relationship = edge.label;
+      line.setAttribute("d", points.map(([x, y], index) => (index ? "L" : "M") + x + "," + y).join(" "));
+      const [x, y] = points.at(-1);
+      const direction = Math.sign(x - points.at(-2)[0]);
+      const triangle = edge.label !== "calls";
+      const base = x - direction * (triangle ? 10 : 7);
+      const arrow = document.createElementNS(svgNS, "path");
+      arrow.setAttribute("class", triangle ? "arrowhead hollow" : "arrowhead");
+      arrow.setAttribute("d", `M${base},${y - 5} L${x},${y} L${base},${y + 5}${triangle ? " Z" : ""}`);
+      links.append(line, arrow);
+
+      if (triangle) {
+        let start = points[0], end = points[1];
+        for (let i = 1; i < points.length; i++) {
+          if (Math.abs(points[i][0] - points[i - 1][0]) > Math.abs(end[0] - start[0])) {
+            start = points[i - 1];
+            end = points[i];
+          }
+        }
+        const label = document.createElementNS(svgNS, "text");
+        label.setAttribute("x", (start[0] + end[0]) / 2);
+        label.setAttribute("y", start[1] - 8);
+        label.setAttribute("text-anchor", "middle");
+        label.textContent = edge.label;
+        links.append(label);
+      }
+    }
+    return links;
   }
 
   function render() {
     const snapshot = payload.before ? payload[graphSnapshot.value] : payload;
     const graphs = snapshot.rust_graphs;
     const graph = graphs?.[activeView];
-    const selectionKey = activeView + "/" + (payload.before ? graphSnapshot.value : "tree");
     const calls = activeView === "calls";
     graphSnapshot.hidden = !payload.before;
     graphSearch.placeholder = calls ? "Find a function or method…" : "Find a type or trait…";
     graphSearch.disabled = graphChoice.disabled = !graph?.nodes.length;
     const terms = graphSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const nodes = (graph?.nodes || []).filter(node =>
-      terms.every(term => (node.name + " " + node.path).toLowerCase().includes(term)));
-    const selected = nodes.find(node => node.id === graphSelection.get(selectionKey)) ||
-      nodes.find(node => graph.edges.some(edge => edge.from === node.id)) || nodes[0];
+      terms.every(term => (node.name + " " + node.path + " " + (node.package || "")).toLowerCase().includes(term)));
+    const connected = new Set((graph?.edges || []).flatMap(edge => [edge.from, edge.to]));
+    const selected = nodes.find(node => node.id === graphSelection.get(selectionKey())) ||
+      nodes.find(node => connected.has(node.id)) || nodes[0];
     graphChoice.replaceChildren(...nodes.map(node => new Option(node.name + " · " + node.path, node.id)));
     graphContent.replaceChildren();
+    graphEmpty.hidden = Boolean(selected);
+    diagramBounds = undefined;
     graphCoverage.textContent = graphs ? graphs.scanned_files + " Rust source files indexed" +
       (graphs.partial_files.length ? " · " + graphs.partial_files.length + " partially indexed" : "") : "";
     if (!selected) {
-      graphContent.append(graphText("p", !graph ? "This snapshot has no extracted Rust graphs." :
-        graph.nodes.length ? "No matching nodes." : "No Rust nodes were indexed."));
+      graphEmpty.textContent = !graph ? "This snapshot has no extracted Rust graphs." :
+        graph.nodes.length ? "No matching nodes." : "No Rust nodes were indexed.";
       return;
     }
     graphChoice.value = selected.id;
-    const indexed = new Map(graph.nodes.map(node => [node.id, node]));
-
-    function neighbors(incoming) {
-      const column = graphColumn(calls ? (incoming ? "Callers →" : "→ Callees") :
-        (incoming ? "Incoming relationships →" : "→ Outgoing relationships"));
-      const list = document.createElement("ul");
-      const from = incoming ? "to" : "from";
-      const to = incoming ? "from" : "to";
-      for (const edge of graph.edges.filter(edge => edge[from] === selected.id)) {
-        const neighbor = indexed.get(edge[to]);
-        const card = graphCard(neighbor, edge.label, true);
-        card.dataset.direction = incoming ? "incoming" : "outgoing";
-        card.append(graphText("small", edge.path + ":" + edge.lines.join(", ")));
-        card.onclick = () => {
-          graphSelection.set(selectionKey, neighbor.id);
-          graphSearch.value = "";
-          render();
-          graphChoice.focus();
-        };
-        const item = document.createElement("li");
-        item.append(card);
-        list.append(item);
-      }
-      column.append(list.childElementCount ? list : graphText("p", "None indexed"));
-      return column;
-    }
-
-    const center = graphColumn(calls ? "Selected callable" : "Selected type");
-    center.classList.add("graph-center");
-    const card = graphCard(selected, selected.kind);
-    card.append(graphText("code", selected.signature));
-    if (selected.members?.length) {
-      const list = document.createElement("ul");
-      for (const signature of selected.members) {
-        const item = document.createElement("li");
-        item.append(graphText("code", signature));
-        list.append(item);
-      }
-      card.append(list);
-    }
-    if (selected.unresolved_calls) {
-      card.append(graphText("small", selected.unresolved_calls + " call sites without an indexed target"));
-    }
-    center.append(card);
-    graphContent.append(neighbors(true), center, neighbors(false), graphLinks);
-    drawGraphLinks();
     if (calls) graphCoverage.textContent += " · statically matched calls";
+
+    const edges = graph.edges.filter(edge => edge.from === selected.id || edge.to === selected.id);
+    const neighborhood = new Set([selected.id, ...edges.flatMap(edge => [edge.from, edge.to])]);
+    const cards = graph.nodes.filter(node => neighborhood.has(node.id)).map(node => {
+      const relationships = edges.filter(edge => edge.from === node.id || edge.to === node.id).map(edge =>
+        edge.label + " · " + edge.path + ":" + edge.lines.join(", "));
+      const element = graphCard(node, node.id === selected.id, relationships);
+      return { ...node, package: node.package || "Package unavailable", element };
+    });
+    graphContent.append(...cards.map(card => card.element));
+    for (const card of cards) card.height = card.element.offsetHeight;
+    const layout = layoutGraph(cards, edges, selected.id);
+
+    for (const box of layout.packages) {
+      const group = document.createElement("section");
+      group.className = "graph-package";
+      const packageLabel = graphText("h2", box.name);
+      group.append(packageLabel);
+      group.setAttribute("aria-label", box.name);
+      position(group, box);
+      group.style.width = box.width + "px";
+      group.style.height = box.height + "px";
+      for (const card of cards) {
+        const point = layout.positions.get(card.id);
+        if (point.package !== box) continue;
+        position(card.element, { x: point.x - box.x - 1, y: point.y - box.y - 1 });
+        group.append(card.element);
+      }
+      graphContent.append(group);
+    }
+    graphContent.append(drawLinks(layout.routes));
+    diagramBounds = layout.bounds;
+    fitGraph();
   }
 
   graphSearch.oninput = render;
   graphSnapshot.onchange = render;
   graphChoice.onchange = () => {
-    graphSelection.set(activeView + "/" + (payload.before ? graphSnapshot.value : "tree"), graphChoice.value);
+    graphSelection.set(selectionKey(), graphChoice.value);
     render();
   };
 
