@@ -8,6 +8,14 @@ autotests = false
 [[bin]]
 name = "gabix-pi2"
 path = "src/main.rs"
+required-features = ["pi-sd-transfer"]
+
+[[bin]]
+name = "pi2-board-check"
+path = "src/board_check.rs"
+required-features = ["pi-tools"]
+test = false
+bench = false
 
 [[bin]]
 name = "pi2-ab-bootloader"
@@ -92,11 +100,9 @@ hmac = { version = "0.13", default-features = false, optional = true }
 sha2 = { version = "0.11", default-features = false, optional = true }
 
 [features]
-default = ["pi2b-direct"]
+default = ["pi-sd-transfer"]
 pi-tools = []
 pi-hardware = []
-pi2b-direct = ["pi-hardware"]
-pi-wifi = ["pi-hardware", "gabix-kernel/wifi-security"]
 pi-network-dev = ["pi-hardware"]
 pi-network-dhcp-size-probe = []
 pi-network-dhcp-packet-probe = []
@@ -108,10 +114,9 @@ pi-network-no-irq-dev = ["pi-hardware"]
 pi-lifecycle = []
 pi-uart-user = []
 pi-sd-loader = ["gabix-kernel/kernel"]
-pi-sd-transfer = ["pi-hardware", "pi-uart-user"]
-pi-ram-probes = ["pi-managed"]
-pi-frame-loss-test = ["pi-managed", "pi-wifi"]
-pi-managed = ["pi-sd-transfer", "dep:hmac", "dep:sha2"]
+pi-sd-transfer = ["pi-hardware", "pi-uart-user", "gabix-kernel/wifi-security", "dep:hmac", "dep:sha2"]
+pi-ram-probes = ["pi-sd-transfer"]
+pi-frame-loss-test = ["pi-sd-transfer"]
 
 [[bin]]
 name = "pi2-sd-check"

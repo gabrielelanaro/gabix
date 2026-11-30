@@ -80,11 +80,11 @@ Build a kernel from the repository root:
 ```sh
 cargo build-x86       # x86-64
 cargo build-arm-virt  # QEMU ARM virt
-cargo build-pi2       # Raspberry Pi 2B direct boot
+sh scripts/build-arm.sh gabix-pi2  # Pi 2B kernel with authenticated Wi-Fi updates
 ```
 
-Add `--release` for an optimized build. These commands produce kernel ELF
-files under `target/x86/`, `target/arm-virt/`, and `target/pi2b/`. The
+For optimized builds, pass `--release` to Cargo or set `GABIX_ARM_PROFILE=release`
+for the Pi build script. The
 ARM builds select separate board packages, `gabix-arm-virt` and `gabix-pi2`.
 Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloader
 share the polling UART driver in `crates/pl011/`. The bootloader owns the Pi timer
@@ -97,10 +97,15 @@ sh scripts/make-pi2-sd-image.sh
 python3 scripts/verify-pi2-image.py target/gabix-pi2.img
 ```
 
-The first command builds the ARM kernel, compiles the ARM `/init.elf` fixture,
-downloads the pinned Raspberry Pi firmware files, creates the FAT16 boot and
-ext2 root partitions, and writes `target/gabix-pi2.img`. The second command
-checks the MBR, boot files, and ext2 signature.
+Pi firmware starts `pi2-ab-bootloader` from `kernel7.img` at 0x8000. The loader
+starts `gabix-pi2` from the selected SD slot at 0x100000. The kernel accepts
+authenticated updates over Wi-Fi. A fresh image contains that kernel in both
+slots and an ext2 root filesystem. The verifier checks both kernel checksums.
+
+Set `GABIX_WIFI_FIRMWARE` to the RTL8188C TSMC firmware file. The build reads
+the SSID and PMK from `~/.config/gabix/pi2-wifi.json` and the management key
+from `~/.config/gabix/pi2-management.key`. The kernel and SD image embed
+these credentials. The kernel build goes under `target/private-wifi/build/`.
 
 The builder needs `mkfs.ext2` and `debugfs`. Homebrew installs them under the
 `e2fsprogs` prefix, which the scripts search automatically. Set

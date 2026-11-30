@@ -69,7 +69,7 @@ fn check() -> Result<(), rtl8188cu::Error> {
     }
     .map_err(|_| Error::Configuration)?;
     let device = wifi.ok_or(Error::WrongDevice)?;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     {
         let network = unsafe {
             wifi_ethernet::WifiEthernet::configure(
@@ -82,7 +82,7 @@ fn check() -> Result<(), rtl8188cu::Error> {
         }?;
         return dhcp_check(network);
     }
-    #[cfg(not(feature = "pi-wifi"))]
+    #[cfg(not(feature = "pi-sd-transfer"))]
     {
         use rtl8188cu::diagnostics::{run, Checkpoint};
 
@@ -115,10 +115,10 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 }
 
-#[cfg(not(feature = "pi-wifi"))]
+#[cfg(not(feature = "pi-sd-transfer"))]
 #[repr(align(64))]
 struct ReceiveBuffer([u8; 4096]);
-#[cfg(not(feature = "pi-wifi"))]
+#[cfg(not(feature = "pi-sd-transfer"))]
 fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), rtl8188cu::Error> {
     let target = option_env!("GABIX_WIFI_SSID").unwrap_or("");
     let mut buffer = ReceiveBuffer([0; 4096]);
@@ -158,7 +158,7 @@ fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), 
 
 // The DHCP build links the ARM runtime's allocator and leaves its heap empty.
 // The standalone radio probe supplies its own allocator with the same behavior.
-#[cfg(not(feature = "pi-wifi"))]
+#[cfg(not(feature = "pi-sd-transfer"))]
 mod heap {
     struct NoHeap;
     unsafe impl core::alloc::GlobalAlloc for NoHeap {
@@ -171,7 +171,7 @@ mod heap {
     static NO_HEAP: NoHeap = NoHeap;
 }
 
-#[cfg(not(feature = "pi-wifi"))]
+#[cfg(not(feature = "pi-sd-transfer"))]
 fn join(
     radio: &mut rtl8188cu::Rtl8188cu,
     bssid: [u8; 6],
@@ -235,17 +235,17 @@ fn join(
     Ok(())
 }
 
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 #[path = "../src/drivers/random.rs"]
 mod random;
 
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 use gabix_armv7::network;
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 #[path = "../src/drivers/wifi_ethernet.rs"]
 mod wifi_ethernet;
 
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::Error> {
     use gabix_kernel::device::FrameDevice;
     let mut session = network::DhcpSession::new(device.mac_address(), 0x57494649);

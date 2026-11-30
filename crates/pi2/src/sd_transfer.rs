@@ -38,7 +38,7 @@ const INSTALL: u32 = 6;
 const READ_SECTOR: u32 = 7;
 const CARD_INFO: u32 = 8;
 const BEGIN_KERNEL: u32 = 9;
-#[cfg(feature = "pi-managed")]
+
 const AUTH_CHALLENGE: u32 = 10;
 const STATUS: u32 = 11;
 const READ_LOG: u32 = 12;
@@ -119,7 +119,7 @@ pub struct Receiver {
     probe: crate::ram_probe::Runner,
     card: SharedCard,
     journal: crate::diagnostics::Journal,
-    #[cfg(feature = "pi-managed")]
+
     authentication: crate::management_auth::Authentication,
     status: [u8; status_field::BYTES],
     requests: u32,
@@ -170,7 +170,7 @@ impl Receiver {
         let verified = owned && word(&header, disk_field::COMPLETE) == 1;
         let journal =
             crate::diagnostics::Journal::open(&mut card, crate::drivers::timer::uptime_millis())?;
-        #[cfg(feature = "pi-managed")]
+
         let boot_number = journal.persistent_boot_number()?;
         if let Some(record) = sd_install::read_boot_record(&mut card) {
             crate::diagnostics::event(format_args!(
@@ -185,12 +185,12 @@ impl Receiver {
             "reset_status_raw={:#x}",
             crate::drivers::reset::status()
         ));
-        #[cfg(feature = "pi-managed")]
+
         let authentication = crate::management_auth::Authentication::new(boot_number);
         Some(Self {
             card,
             journal,
-            #[cfg(feature = "pi-managed")]
+
             authentication,
             #[cfg(feature = "pi-ram-probes")]
             probe: crate::ram_probe::Runner::new(),
@@ -222,41 +222,31 @@ impl Receiver {
         packet: &[u8],
         reply: &mut [u8; 584],
     ) -> Option<usize> {
-        #[cfg(feature = "pi-managed")]
+        // A public challenge exposes only the persistent boot number and
+        // counter. Every diagnostic/read/write/reboot command requires HMAC.
+        if packet.len() == 20
+            && &packet[..4] == WIRE_MAGIC
+            && word(packet, wire_field::OPERATION) == AUTH_CHALLENGE
         {
-            // A public challenge exposes only the persistent boot number and
-            // counter. Every diagnostic/read/write/reboot command requires HMAC.
-            if packet.len() == 20
-                && &packet[..4] == WIRE_MAGIC
-                && word(packet, wire_field::OPERATION) == AUTH_CHALLENGE
-            {
-                reply[..20].copy_from_slice(packet);
-                reply[4..8].copy_from_slice(&(AUTH_CHALLENGE | REPLY_OPERATION_BIT).to_le_bytes());
-                reply[16..20].fill(0);
-                let (boot_number, sequence) = self.authentication.challenge();
-                reply[20..28].copy_from_slice(&boot_number.to_le_bytes());
-                reply[28..36].copy_from_slice(&sequence.to_le_bytes());
-                return Some(36);
-            }
-            match self.authentication.verify(packet) {
-                crate::management_auth::Request::Rejected => return None,
-                crate::management_auth::Request::Retry => {
-                    return Some(self.authentication.reply(reply))
-                }
-                crate::management_auth::Request::Fresh(inner) => {
-                    let mut response = [0; 532];
-                    let length = self.handle_command(peer, inner, &mut response)?;
-                    self.authentication.seal(&response[..length]);
-                    return Some(self.authentication.reply(reply));
-                }
-            }
+            reply[..20].copy_from_slice(packet);
+            reply[4..8].copy_from_slice(&(AUTH_CHALLENGE | REPLY_OPERATION_BIT).to_le_bytes());
+            reply[16..20].fill(0);
+            let (boot_number, sequence) = self.authentication.challenge();
+            reply[20..28].copy_from_slice(&boot_number.to_le_bytes());
+            reply[28..36].copy_from_slice(&sequence.to_le_bytes());
+            return Some(36);
         }
-        #[cfg(not(feature = "pi-managed"))]
-        {
-            let mut response = [0; 532];
-            let length = self.handle_command(peer, packet, &mut response)?;
-            reply[..length].copy_from_slice(&response[..length]);
-            Some(length)
+        match self.authentication.verify(packet) {
+            crate::management_auth::Request::Rejected => return None,
+            crate::management_auth::Request::Retry => {
+                return Some(self.authentication.reply(reply))
+            }
+            crate::management_auth::Request::Fresh(inner) => {
+                let mut response = [0; 532];
+                let length = self.handle_command(peer, inner, &mut response)?;
+                self.authentication.seal(&response[..length]);
+                return Some(self.authentication.reply(reply));
+            }
         }
     }
 
@@ -277,7 +267,7 @@ impl Receiver {
         let value = word(packet, wire_field::VALUE_OR_STATUS);
         // A blocked socket syscall pumps this same receiver. Keep the running
         // executable and its devices owned until it exits.
-        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+
         if crate::user_upload::wifi::running()
             && !matches!(operation, STATUS | READ_LOG | REBOOT | crate::user_upload::wifi::RESULT)
         {
@@ -302,7 +292,7 @@ impl Receiver {
                 reply,
             ),
         };
-        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+
         let result = match crate::user_upload::wifi::command(
             operation, session, argument, value, data, &mut reply[HEADER_LEN..],
         ) {
@@ -641,10 +631,8 @@ impl Receiver {
         ] {
             self.status[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
-        #[cfg(feature = "pi-managed")]
+
         let (rejected, authenticated) = (self.authentication.rejected_requests(), 1);
-        #[cfg(not(feature = "pi-managed"))]
-        let (rejected, authenticated) = (0, 0);
         for (at, value) in [
             (status_field::LOG_WRITE_ERRORS, journal.write_errors),
             (status_field::DROPPED_LOG_LINES, journal.dropped_lines),

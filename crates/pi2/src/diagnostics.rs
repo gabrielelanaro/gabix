@@ -131,7 +131,6 @@ impl Journal {
         Some(journal)
     }
 
-    #[cfg(feature = "pi-managed")]
     pub(super) fn persistent_boot_number(&self) -> Option<u64> {
         (self.boot != 0).then_some(self.boot)
     }

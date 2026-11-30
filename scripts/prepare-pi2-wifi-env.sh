@@ -6,10 +6,16 @@ if [ ! -f "$GABIX_WIFI_FIRMWARE" ]; then
     exit 1
 fi
 umask 077
-private_build="$repo_root/target/private-wifi"
+private_build=${GABIX_PRIVATE_BUILD_DIR:-"$repo_root/target/private-wifi"}
 mkdir -p "$private_build"
 chmod 700 "$private_build"
 export CARGO_TARGET_DIR="$private_build/build"
+if [ -n "${GABIX_WIFI_PMK_FILE:-}" ]; then
+    : "${GABIX_WIFI_SSID:?Set the SSID for the supplied PMK}"
+    [ "$(wc -c < "$GABIX_WIFI_PMK_FILE")" -eq 32 ] || exit 1
+    export GABIX_WIFI_SSID GABIX_WIFI_FIRMWARE GABIX_WIFI_PMK_FILE
+    return
+fi
 export GABIX_WIFI_PMK_FILE="$private_build/pmk.bin"
 GABIX_WIFI_SSID=$(python3 - <<'PY'
 import json, os, sys

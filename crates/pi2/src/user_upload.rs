@@ -1,6 +1,6 @@
-#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+#[cfg(feature = "pi-sd-transfer")]
 pub mod tcp;
-#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+#[cfg(feature = "pi-sd-transfer")]
 pub mod wifi;
 
 use crate::console::Pl011;
@@ -12,9 +12,9 @@ const MAX_USER_ELF_SIZE: u32 = 512 * 1024;
 const UPLOAD_IDLE_TIMEOUT_TICKS: u64 = 100;
 const USER_EXECUTION_DEADMAN_SECONDS: u32 = 10;
 const ETHERNET_POLL_INTERVAL_TICKS: u64 = 1;
-#[cfg(feature = "pi-managed")]
+#[cfg(feature = "pi-sd-transfer")]
 const SERVICE_WATCHDOG_SECONDS: u32 = 15;
-#[cfg(feature = "pi-managed")]
+#[cfg(feature = "pi-sd-transfer")]
 const SERVICE_WATCHDOG_REFRESH_TICKS: u64 = 100;
 
 #[repr(C, align(16))]
@@ -33,7 +33,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
     let mut last_uart_byte_tick = crate::drivers::timer::ticks();
     let mut next_ethernet_poll_tick = last_uart_byte_tick;
     let mut next_dhcp_discover_tick = last_uart_byte_tick;
-    #[cfg(feature = "pi-managed")]
+    #[cfg(feature = "pi-sd-transfer")]
     let mut next_watchdog_tick = last_uart_byte_tick;
     #[cfg(feature = "pi-sd-transfer")]
     crate::confirm_sd_boot(uart_console);
@@ -42,9 +42,9 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
     crate::flush_diagnostics(true);
 
     loop {
-        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+        #[cfg(feature = "pi-sd-transfer")]
         wifi::run_pending();
-        #[cfg(feature = "pi-managed")]
+        #[cfg(feature = "pi-sd-transfer")]
         if crate::drivers::timer::ticks() >= next_watchdog_tick {
             // Refresh from foreground work, so a stuck device driver triggers
             // recovery. UART uploads also keep this service loop progressing.

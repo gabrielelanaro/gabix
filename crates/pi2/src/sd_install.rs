@@ -40,9 +40,19 @@ const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handof
 /// kernel partition has been installed.
 pub fn validate_staging_card(card: &mut SharedCard) -> Option<()> {
     let mbr = card.try_read_sector(0)?;
-    (known_card(&mbr)
-        && (mbr[mbr_field::KERNEL_ENTRY.start..mbr_field::UNUSED_ENTRY.end] == [0; 32]
-            || has_fixed_kernel_partition(&mbr, card.sector_count())))
+    // The factory image reserves the gap before its FAT16 boot partition for staging.
+    let factory = mbr[450] == 0x0e
+        && word(&mbr, 454) == 16_384
+        && word(&mbr, 458) == 131_072
+        && mbr[466] == 0x83
+        && word(&mbr, 470) == 147_456
+        && word(&mbr, 474) == 2048
+        && mbr[482] == PARTITION_TYPE
+        && mbr[494..510] == [0; 16];
+    let installed = has_fixed_kernel_partition(&mbr, card.sector_count());
+    let development = known_card(&mbr)
+        && (installed || mbr[mbr_field::KERNEL_ENTRY.start..mbr_field::UNUSED_ENTRY.end] == [0; 32]);
+    (factory && installed || development)
     .then_some(())
 }
 

@@ -1,7 +1,7 @@
 use gabix_armv7::syscall::{SyscallHooks, UserFrame};
 
 // Managed TCP uses 3 for the listener and 4 for the stream.
-pub(crate) const FIRST_FILE_FD: usize = if cfg!(all(feature = "pi-wifi", feature = "pi-managed")) {
+pub(crate) const FIRST_FILE_FD: usize = if cfg!(feature = "pi-sd-transfer") {
     5
 } else {
     3
@@ -10,9 +10,9 @@ pub(crate) const FIRST_FILE_FD: usize = if cfg!(all(feature = "pi-wifi", feature
 pub const HOOKS: SyscallHooks = SyscallHooks {
     reset: crate::platform::reset,
     exit,
-    #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+    #[cfg(feature = "pi-sd-transfer")]
     extension: Some(dispatch_extension),
-    #[cfg(not(all(feature = "pi-wifi", feature = "pi-managed")))]
+    #[cfg(not(feature = "pi-sd-transfer"))]
     extension: None,
 };
 
@@ -21,7 +21,7 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
     {
         #[cfg(feature = "pi-hardware")]
         crate::drivers::reset::stop_deadman();
-        #[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+        #[cfg(feature = "pi-sd-transfer")]
         crate::user_upload::wifi::exited(_frame.argument(0));
         _frame.resume_in_supervisor(crate::arm_kernel_after_user_trampoline as *const () as usize as u32);
         0
@@ -30,7 +30,7 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
     gabix_armv7::semihosting::exit_qemu()
 }
 
-#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+#[cfg(feature = "pi-sd-transfer")]
 unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
     use crate::{memory, drivers::v3d, user_upload::wifi};
 
@@ -52,7 +52,7 @@ unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
     }
 }
 
-#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+#[cfg(feature = "pi-sd-transfer")]
 fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
     use crate::{console::Pl011, user_upload::{tcp, wifi}};
 

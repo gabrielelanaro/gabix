@@ -21,7 +21,7 @@ build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
 export GABIX_WIFI_FIRMWARE
 features=pi-hardware
 if [ "${GABIX_WIFI_STAGE:-}" = wpa ]; then
-    features=pi-wifi
+    features=pi-sd-transfer
     . "$script_dir/prepare-pi2-wifi-env.sh"
     build_root="$CARGO_TARGET_DIR"
 fi

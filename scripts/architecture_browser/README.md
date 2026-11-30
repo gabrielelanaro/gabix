@@ -40,7 +40,6 @@ and compiler-generated callers. Counts merge source declarations across the
 configured production builds and exclude tests. Runtime indirect targets and
 unindexed source can leave a function without a known caller.
 
-The workspace manifest selects the three default kernels, the Pi SD loader,
-and the managed Pi Wi-Fi kernel under `workspace.metadata.architecture-browser.builds`.
+The workspace manifest selects the three kernels and the Pi A/B bootloader under `workspace.metadata.architecture-browser.builds`.
 The analysis build uses temporary placeholder bytes for embedded firmware and
 key files. Workspaces without configured builds use the syntax-based graph.

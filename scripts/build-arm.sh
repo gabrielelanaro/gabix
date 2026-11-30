@@ -2,17 +2,7 @@
 
 set -eu
 
-if [ "$#" -ne 1 ] ||
-    { [ "$1" != "virt" ] && [ "$1" != "raspi2b" ] &&
-        [ "$1" != "raspi2b-hardware" ] && [ "$1" != "raspi2b-lifecycle" ] &&
-        [ "$1" != "raspi2b-uart-user" ] && [ "$1" != "pi2-loader" ] && [ "$1" != "pi2-uart-loader" ] && [ "$1" != "pi2-ab-bootloader" ] &&
-        [ "$1" != "pi2-dev" ] && [ "$1" != "pi2-network-dev" ] &&
-        [ "$1" != "pi2-managed" ] && [ "$1" != "pi2-wifi-managed" ] && [ "$1" != "pi2-wifi-dev" ] && [ "$1" != "pi2-loader-trial" ] && [ "$1" != "pi2-sd-loader" ] && [ "$1" != "pi2-sd-check" ] && [ "$1" != "pi2-sd-transfer" ] &&
-        [ "$1" != "pi2-network-pre-timer-probe" ] &&
-        [ "$1" != "pi2-network-no-irq-dev" ]; }; then
-    echo "usage: $0 <pi2-wifi-dev|pi2-wifi-managed|pi2-managed|pi2-loader-trial|pi2-ab-bootloader|pi2-sd-transfer|pi2-sd-check|virt|raspi2b|raspi2b-hardware|raspi2b-lifecycle|raspi2b-uart-user|pi2-uart-loader|pi2-dev|pi2-network-dev|pi2-network-pre-timer-probe|pi2-network-no-irq-dev>" >&2
-    exit 2
-fi
+[ "$#" -eq 1 ] || { echo "expected one build target" >&2; exit 2; }
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
@@ -24,7 +14,7 @@ if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
     echo "GABIX_ARM_PROFILE must be debug or release" >&2
     exit 2
 fi
-binary=gabix-pi2
+binary=pi2-board-check
 kernel_base=
 case "$platform" in
     virt)
@@ -36,10 +26,6 @@ case "$platform" in
     raspi2b)
         feature=
         image_name=kernel-raspi2b.img
-        ;;
-    raspi2b-hardware)
-        feature=pi2b-direct
-        image_name=kernel7.img
         ;;
     raspi2b-lifecycle)
         feature=pi-lifecycle
@@ -67,19 +53,16 @@ case "$platform" in
         binary=pi2-ab-bootloader
         image_name=kernel-$platform.img
         ;;
-    pi2-managed|pi2-wifi-managed|pi2-wifi-dev)
-        feature=pi-managed
-        image_name=kernel-pi2-managed.img
-        if [ "$platform" != pi2-managed ]; then
-            . "$script_dir/prepare-pi2-wifi-env.sh"
-            feature=pi-managed,pi-wifi
-            image_name=kernel-pi2-wifi-managed.img
-            if [ "$platform" = pi2-wifi-dev ]; then
-                feature=pi-ram-probes,pi-wifi
-                image_name=kernel-pi2-wifi-dev.img
-            fi
+    gabix-pi2|pi2-wifi-dev)
+        binary=gabix-pi2
+        feature=pi-sd-transfer
+        image_name=gabix-pi2.img
+        . "$script_dir/prepare-pi2-wifi-env.sh"
+        if [ "$platform" = pi2-wifi-dev ]; then
+            feature=pi-ram-probes
+            image_name=kernel-pi2-wifi-dev.img
         fi
-        if [ "${GABIX_PI_FRAME_LOSS_TEST:-0}" = 1 ] && [ "$platform" != pi2-managed ]; then
+        if [ "${GABIX_PI_FRAME_LOSS_TEST:-0}" = 1 ]; then
             feature=$feature,pi-frame-loss-test
         fi
         GABIX_PI_MANAGEMENT_KEY=${GABIX_PI_MANAGEMENT_KEY:-$HOME/.config/gabix/pi2-management.key}
@@ -88,10 +71,6 @@ case "$platform" in
             echo "Missing private management key: $GABIX_PI_MANAGEMENT_KEY" >&2
             exit 1
         fi
-        ;;
-    pi2-sd-transfer)
-        feature=pi-sd-transfer
-        image_name=kernel-pi2-sd-transfer.img
         ;;
     pi2-sd-check)
         kernel_base=0x00100000
@@ -115,6 +94,7 @@ case "$platform" in
         feature=pi-network-no-irq-dev
         image_name=kernel-pi2-network-no-irq-dev.img
         ;;
+    *) echo "unknown ARM build target: $platform" >&2; exit 2 ;;
 esac
 case "$binary" in
     gabix-arm-virt|gabix-pi2) ;;

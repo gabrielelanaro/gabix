@@ -6,13 +6,13 @@ pub mod reset;
 pub mod sdhci;
 pub mod timer;
 pub mod usb;
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 pub mod random;
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 mod rtl8188cu;
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 pub(crate) mod wifi_ethernet;
-#[cfg(all(feature = "pi-wifi", feature = "pi-managed"))]
+#[cfg(feature = "pi-sd-transfer")]
 pub mod v3d;
 #[cfg(feature = "pi-sd-transfer")]
 pub(crate) mod shared_card;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import binascii
 import struct
 import sys
 from pathlib import Path
@@ -51,6 +52,22 @@ def verify(image: Path) -> None:
         missing = REQUIRED_BOOT_FILES - names
         if missing:
             raise ValueError(f"missing boot files: {sorted(missing)}")
+
+        kind, start, count = partition(mbr, 2)
+        if (kind, start, count) != (0xda, 4882432, 262144):
+            raise ValueError("missing A/B kernel partition")
+        disk.seek(start * SECTOR_SIZE)
+        record = disk.read(SECTOR_SIZE)
+        if record[:8] != b"GABIXBT1" or binascii.crc32(record[:508]) != int.from_bytes(record[508:], "little"):
+            raise ValueError("invalid boot record")
+        for field in (16, 40):
+            sector, capacity, size, crc = struct.unpack_from("<QQII", record, field)
+            if sector + capacity > count or not 0 < size <= min(capacity * SECTOR_SIZE, 16 << 20):
+                raise ValueError("invalid kernel slot bounds")
+            disk.seek((start + sector) * SECTOR_SIZE)
+            payload = disk.read(size)
+            if len(payload) != size or binascii.crc32(payload) != crc:
+                raise ValueError("invalid kernel slot contents")
 
         disk.seek(root_start * SECTOR_SIZE + 1080)
         if disk.read(2) != b"\x53\xef":

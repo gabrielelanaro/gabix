@@ -152,21 +152,21 @@ mod fw {
     pub(super) const MAILBOX_STATUS: u16 = 0x01cc; // HMETFR
     pub(super) const SELF_RESET_REGISTER: u16 = MAILBOX_STATUS + 3;
     pub(super) const SELF_RESET_REQUEST: u8 = 0x20;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAILBOX_BASE: u16 = 0x01d0; // HMEBOX
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAILBOX_EXTENSION_BASE: u16 = 0x0088; // HMEBOX_EXT
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAILBOX_COUNT: u8 = 4;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAIN_WORD_BYTES: usize = 4;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const EXTENSION_BYTES: usize = 2;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const INLINE_PAYLOAD_BYTES: usize = MAIN_WORD_BYTES - 1;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAX_COMMAND_PAYLOAD_BYTES: usize = INLINE_PAYLOAD_BYTES + EXTENSION_BYTES;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const COMMAND_HAS_EXTENSION: u8 = 1 << 7;
 
     pub(super) const RESET_ATTEMPTS: usize = 100;
@@ -176,7 +176,7 @@ mod fw {
     pub(super) const CHECKSUM_POLL_US: u32 = 5;
     pub(super) const PROCESSOR_START_US: u32 = 5_000;
     pub(super) const READY_POLL_US: u32 = 10;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAILBOX_POLL_US: u32 = 10;
 }
 
@@ -377,30 +377,30 @@ mod efuse {
 // Write a data word, then issue a command with its word address and busy bit.
 mod key_table {
     pub(super) const COMMAND: u16 = 0x0670;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const WRITE_DATA: u16 = 0x0674;
     pub(super) const SECURITY_CONFIG: u16 = 0x0680;
     pub(super) const BUSY: u32 = 1 << 31;
     pub(super) const CLEAR_ALL: u32 = 1 << 30;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const WRITE: u32 = 1 << 16;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const WORDS_PER_ENTRY: u16 = 8;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const KEY_FIRST_WORD: u16 = 2;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const WORD_BYTES: usize = 4;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const VALID: u32 = 1 << 15;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const ALGORITHM_AES: u32 = 4 << 2;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAC_LOW_SHIFT: u32 = 16;
     // Gabix uses entries 0..3 for group keys and entry 4 for the AP pairwise
     // key. The hardware has more entries; this bound is our station policy.
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const PAIRWISE_ENTRY: u8 = 4;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const MAX_KEY_ID: u8 = 3;
     pub(super) const POLL_ATTEMPTS: usize = 1000;
     pub(super) const POLL_DELAY_US: u32 = 5;
@@ -412,7 +412,7 @@ mod key_table {
     pub(super) const RX_DEFAULT_BROADCAST_KEY: u16 = 1 << 7;
 }
 
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 mod station_rate {
     pub(super) const CONFIGURE_COMMAND: u8 = 6; // Firmware MACID_CONFIG command.
     pub(super) const BROADCAST_ID: u8 = 4;
@@ -436,7 +436,7 @@ mod rx_descriptor {
     pub(super) const DRIVER_INFO_UNIT_BYTES: usize = 8;
     pub(super) const PADDING_SHIFT: u32 = 24;
     pub(super) const PADDING_MASK: u32 = 3;
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) const SOFTWARE_DECRYPTION_REQUIRED: u32 = 1 << 27;
 }
 
@@ -500,7 +500,7 @@ pub(crate) enum Error {
     },
     InvalidRom,
     InvalidFirmware,
-    #[cfg(not(feature = "pi-wifi"))]
+    #[cfg(not(feature = "pi-sd-transfer"))]
     UnstableRegister {
         iteration: usize,
         expected: u32,
@@ -518,7 +518,7 @@ pub(crate) enum Error {
 
 pub(super) struct ReceivedFrame<'a> {
     pub(super) bytes: &'a [u8],
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) hardware_decrypted: bool,
 }
 
@@ -527,7 +527,7 @@ struct Identity {
     mac: [u8; 6],
     rom: [u8; efuse::LOGICAL_BYTES],
     // Keep the factory read in the startup sequence in both builds.
-    #[cfg_attr(feature = "pi-wifi", allow(dead_code))]
+    #[cfg_attr(feature = "pi-sd-transfer", allow(dead_code))]
     pa_setting: u8,
 }
 
@@ -538,7 +538,7 @@ enum StartupStage {
     ReceiverReady,
 }
 
-#[cfg(feature = "pi-wifi")]
+#[cfg(feature = "pi-sd-transfer")]
 pub(super) enum CcmpKey<'a> {
     Pairwise { peer: [u8; 6], key: &'a [u8; 16] },
     Group { id: u8, key: &'a [u8; 16] },
@@ -553,14 +553,14 @@ pub(super) struct Rtl8188cu {
     rx_pid: u32,
     tx_pid: [u32; 3],
     channel_register: u32,
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     firmware_mailbox: u8,
     phase: &'static str,
 }
 
 impl Rtl8188cu {
     /// The USB hub has already assigned this device an address.
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) unsafe fn open(
         usb: Dwc2,
         device: UsbDevice,
@@ -618,7 +618,7 @@ impl Rtl8188cu {
             rx_pid: 0,
             tx_pid: [0; 3],
             channel_register: 0,
-            #[cfg(feature = "pi-wifi")]
+            #[cfg(feature = "pi-sd-transfer")]
             firmware_mailbox: 0,
             phase: "identity",
         })
@@ -949,7 +949,7 @@ impl Rtl8188cu {
         )
     }
 
-    #[cfg(not(feature = "pi-wifi"))]
+    #[cfg(not(feature = "pi-sd-transfer"))]
     fn verify_identity_reads(&mut self, expected: u32) -> Result<(), Error> {
         for iteration in 0..4096 {
             let actual = self.read32(0x00f0)?;
@@ -1206,7 +1206,7 @@ impl Rtl8188cu {
         }
         Some(ReceivedFrame {
             bytes: &buffer[offset..offset + packet_length],
-            #[cfg(feature = "pi-wifi")]
+            #[cfg(feature = "pi-sd-transfer")]
             hardware_decrypted: status & rx_descriptor::SOFTWARE_DECRYPTION_REQUIRED == 0,
         })
     }
@@ -1286,7 +1286,7 @@ impl Rtl8188cu {
 
     /// Register the station and broadcast rate tables with the adapter's MCU.
     /// Both start at CCK1; the descriptor also selects this fixed data rate.
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) fn configure_station_rates(&mut self) -> Result<(), Error> {
         self.phase = "station rate registration";
         for station_id in [station_rate::BROADCAST_ID, station_rate::ACCESS_POINT_ID] {
@@ -1307,7 +1307,7 @@ impl Rtl8188cu {
     /// Send one command to the dongle's firmware through a numbered mailbox.
     /// Main word: command byte + up to three payload bytes. Longer commands
     /// put their first two payload bytes in a separate extension register.
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     fn firmware_command(&mut self, command: u8, payload: &[u8]) -> Result<(), Error> {
         if command & fw::COMMAND_HAS_EXTENSION != 0 || payload.len() > fw::MAX_COMMAND_PAYLOAD_BYTES
         {
@@ -1346,7 +1346,7 @@ impl Rtl8188cu {
         Ok(())
     }
 
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     pub(super) fn install_key(&mut self, key: CcmpKey<'_>) -> Result<(), Error> {
         match key {
             CcmpKey::Pairwise { peer, key } => {
@@ -1356,7 +1356,7 @@ impl Rtl8188cu {
         }
     }
 
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     fn install_ccmp_key(
         &mut self,
         entry: u8,
@@ -1388,7 +1388,7 @@ impl Rtl8188cu {
         )
     }
 
-    #[cfg(feature = "pi-wifi")]
+    #[cfg(feature = "pi-sd-transfer")]
     fn write_key_word(&mut self, address: u16, value: u32) -> Result<(), Error> {
         self.write32(key_table::WRITE_DATA, value)?;
         self.write32(
@@ -1679,7 +1679,7 @@ impl Rtl8188cu {
     }
 }
 
-#[cfg(not(feature = "pi-wifi"))]
+#[cfg(not(feature = "pi-sd-transfer"))]
 pub(super) mod diagnostics {
     use super::{Dwc2, Error, Rtl8188cu, StartupStage, UsbDevice};
     use core::fmt::Write;

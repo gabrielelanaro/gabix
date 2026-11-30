@@ -313,8 +313,24 @@ def main():
     p = sub.add_parser("apply")
     p.add_argument("package", type=Path)
     p.set_defaults(run=apply)
+    p = sub.add_parser("create-partition")
+    p.add_argument("kernel", type=Path)
+    p.add_argument("output", type=Path)
+    p.set_defaults(run=create_partition)
     args = parser.parse_args()
     args.run(args)
+
+
+def create_partition(args):
+    kernel = args.kernel.read_bytes()
+    record = boot_record(kernel)
+    with args.output.open("xb") as output:
+        output.truncate(COUNT * 512)
+        output.write(record)
+        for field in (16, 40):
+            sector = struct.unpack_from("<Q", record, field)[0]
+            output.seek(sector * 512)
+            output.write(kernel)
 
 
 if __name__ == "__main__":
