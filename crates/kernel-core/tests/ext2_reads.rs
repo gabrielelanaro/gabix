@@ -2,7 +2,7 @@
 
 use gabix_kernel::device::BlockDevice;
 use gabix_kernel::fs::ext2::Ext2;
-use gabix_kernel::fs::filesystem::{Filesystem, InodeKind};
+use gabix_kernel::fs::filesystem::{Filesystem, InodeContents};
 
 const BLOCK: usize = 1024;
 const ROOT_INODE_OFFSET: usize = 5 * BLOCK + 128;
@@ -63,12 +63,18 @@ fn disk_with_sparse_file() -> Disk {
 #[test]
 fn test_read_sparse_file_in_second_inode_group() {
     let fs = Ext2::mount(disk_with_sparse_file()).unwrap();
-    let root = fs.root_inode();
-    assert_eq!(fs.inode_kind(root), Some(InodeKind::Dir));
-    assert_eq!(fs.list_dir(root), Some(vec![("sparse".into(), 9)]));
-    let ino = fs.lookup(root, "sparse").unwrap();
-    assert_eq!(fs.inode_kind(ino), Some(InodeKind::File));
-    let bytes = fs.read_file(ino).unwrap();
+    let root = fs.resolve_path("/").unwrap();
+    let Some(InodeContents::Directory(entries)) = fs.read_inode(root) else {
+        panic!("root inode did not return directory entries");
+    };
+    assert_eq!(entries, vec![("sparse".into(), 9)]);
+    let ino = fs.resolve_path("/./sparse").unwrap();
+    assert_eq!(ino, 9);
+    assert_eq!(fs.resolve_path("sparse"), None);
+    assert_eq!(fs.resolve_path("/sparse/child"), None);
+    let Some(InodeContents::File(bytes)) = fs.read_inode(ino) else {
+        panic!("sparse inode did not return file bytes");
+    };
     assert_eq!(bytes.len(), 2 * BLOCK + 3);
     assert_eq!(bytes[..BLOCK], [b'a'; BLOCK]);
     assert_eq!(bytes[BLOCK..2 * BLOCK], [0; BLOCK]);
@@ -80,5 +86,15 @@ fn test_read_indirect_file_returns_no_partial_data() {
     let mut disk = disk_with_sparse_file();
     put_u32(&mut disk.0, FILE_INODE_OFFSET + 4, (12 * BLOCK + 1) as u32);
     let fs = Ext2::mount(disk).unwrap();
-    assert_eq!(fs.read_file(9), None);
+    assert_eq!(fs.read_file_at("/sparse"), None);
+}
+
+#[test]
+fn test_read_file_at_rejects_directory_without_reading_entries() {
+    let mut disk = disk_with_sparse_file();
+    // A directory block outside the backing device would panic if read.
+    put_u32(&mut disk.0, BLOCK + 4, 64);
+    put_u32(&mut disk.0, ROOT_INODE_OFFSET + 40, 40);
+    let fs = Ext2::mount(disk).unwrap();
+    assert_eq!(fs.read_file_at("/"), None);
 }

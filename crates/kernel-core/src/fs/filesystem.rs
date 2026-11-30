@@ -1,11 +1,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// The inode kinds supported by the read-only filesystem interface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InodeKind {
-    File,
-    Dir,
+/// Contents of an inode supported by the read-only filesystem.
+pub enum InodeContents {
+    File(Vec<u8>),
+    /// Directory entries other than `.` and `..`, as (name, inode number) pairs.
+    Directory(Vec<(String, u64)>),
 }
 
 /// Read-only access to one mounted filesystem.
@@ -13,10 +13,8 @@ pub enum InodeKind {
 /// Inode numbers belong to this mount. Operations return `None` when
 /// a requested entry or its contents cannot be read.
 pub trait Filesystem {
-    fn root_inode(&self) -> u64;
-    fn inode_kind(&self, ino: u64) -> Option<InodeKind>;
-    fn lookup(&self, dir_ino: u64, name: &str) -> Option<u64>;
-    /// List directory entries other than `.` and `..`.
-    fn list_dir(&self, dir_ino: u64) -> Option<Vec<(String, u64)>>;
-    fn read_file(&self, ino: u64) -> Option<Vec<u8>>;
+    /// Resolve an absolute path to an inode number without loading its contents.
+    fn resolve_path(&self, path: &str) -> Option<u64>;
+
+    fn read_inode(&self, ino: u64) -> Option<InodeContents>;
 }

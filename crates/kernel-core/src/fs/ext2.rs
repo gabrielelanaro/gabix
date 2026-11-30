@@ -3,7 +3,7 @@
 //! and block pointers; this reader follows only the twelve direct pointers.
 //! Disk layouts: Linux fs/ext2/ext2.h, ext2_super_block/ext2_inode/ext2_dir_entry_2.
 
-use super::filesystem::{Filesystem, InodeKind};
+use super::filesystem::{Filesystem, InodeContents};
 use crate::device::BlockDevice;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,27 +29,27 @@ const BASE_INODE_BYTES: usize = 128;
 const FILE_TYPE_INCOMPAT_FEATURE: u32 = 0x0002;
 
 mod superblock_field {
-    pub const INODES_COUNT: usize = 0;
-    pub const BLOCKS_COUNT: usize = 4;
-    pub const FIRST_DATA_BLOCK: usize = 20;
-    pub const LOG_BLOCK_SIZE: usize = 24;
-    pub const INODES_PER_GROUP: usize = 40;
-    pub const MAGIC: usize = 56;
-    pub const REVISION: usize = 76;
-    pub const INODE_SIZE: usize = 88;
-    pub const INCOMPAT_FEATURES: usize = 96;
+    pub(super) const INODES_COUNT: usize = 0;
+    pub(super) const BLOCKS_COUNT: usize = 4;
+    pub(super) const FIRST_DATA_BLOCK: usize = 20;
+    pub(super) const LOG_BLOCK_SIZE: usize = 24;
+    pub(super) const INODES_PER_GROUP: usize = 40;
+    pub(super) const MAGIC: usize = 56;
+    pub(super) const REVISION: usize = 76;
+    pub(super) const INODE_SIZE: usize = 88;
+    pub(super) const INCOMPAT_FEATURES: usize = 96;
 }
 
 mod inode_field {
-    pub const MODE: usize = 0;
-    pub const SIZE: usize = 4;
-    pub const BLOCK_POINTERS: usize = 40;
+    pub(super) const MODE: usize = 0;
+    pub(super) const SIZE: usize = 4;
+    pub(super) const BLOCK_POINTERS: usize = 40;
 }
 
 mod directory_entry {
-    pub const HEADER_BYTES: usize = 8;
-    pub const RECORD_LENGTH: usize = 4;
-    pub const NAME_LENGTH: usize = 6;
+    pub(super) const HEADER_BYTES: usize = 8;
+    pub(super) const RECORD_LENGTH: usize = 4;
+    pub(super) const NAME_LENGTH: usize = 6;
 }
 
 struct Superblock {
@@ -70,10 +70,6 @@ struct Inode {
 impl Inode {
     fn is_directory(&self) -> bool {
         self.mode & TYPE_MASK == DIRECTORY_TYPE
-    }
-
-    fn is_regular(&self) -> bool {
-        self.mode & TYPE_MASK == REGULAR_TYPE
     }
 }
 
@@ -98,65 +94,75 @@ impl<D: BlockDevice> Ext2<D> {
             superblock,
         })
     }
-}
 
-impl<D: BlockDevice> Filesystem for Ext2<D> {
-    fn root_inode(&self) -> u64 {
-        u64::from(ROOT_INODE)
-    }
-
-    fn inode_kind(&self, ino: u64) -> Option<InodeKind> {
-        let inode = read_inode(
-            &mut *self.device.lock(),
-            &self.superblock,
-            u32::try_from(ino).ok()?,
-        )?;
-        match inode.mode & TYPE_MASK {
-            DIRECTORY_TYPE => Some(InodeKind::Dir),
-            REGULAR_TYPE => Some(InodeKind::File),
-            _ => None,
-        }
-    }
-
-    fn lookup(&self, dir_ino: u64, name: &str) -> Option<u64> {
+    /// Read a regular file by absolute path.
+    pub fn read_file_at(&self, path: &str) -> Option<Vec<u8>> {
+        let ino = self.resolve_inode_number(path)?;
         let mut device = self.device.lock();
-        let directory = read_inode(&mut *device, &self.superblock, u32::try_from(dir_ino).ok()?)?;
-        let outcome = scan_directory(&mut *device, &self.superblock, &directory, |ino, entry| {
-            if entry == name.as_bytes() {
-                ControlFlow::Break(u64::from(ino))
-            } else {
-                ControlFlow::Continue(())
-            }
-        })?;
-        outcome.break_value()
-    }
-
-    fn list_dir(&self, dir_ino: u64) -> Option<Vec<(String, u64)>> {
-        let mut device = self.device.lock();
-        let directory = read_inode(&mut *device, &self.superblock, u32::try_from(dir_ino).ok()?)?;
-        let mut entries = Vec::new();
-        let outcome = scan_directory(&mut *device, &self.superblock, &directory, |ino, name| {
-            if name != b"." && name != b".." {
-                let Ok(name) = core::str::from_utf8(name) else {
-                    return ControlFlow::Break(());
-                };
-                entries.push((String::from(name), u64::from(ino)));
-            }
-            ControlFlow::Continue(())
-        })?;
-        match outcome {
-            ControlFlow::Continue(()) => Some(entries),
-            ControlFlow::Break(()) => None,
-        }
-    }
-
-    fn read_file(&self, ino: u64) -> Option<Vec<u8>> {
-        let mut device = self.device.lock();
-        let inode = read_inode(&mut *device, &self.superblock, u32::try_from(ino).ok()?)?;
-        if !inode.is_regular() {
+        let inode = read_inode(&mut *device, &self.superblock, ino)?;
+        if inode.mode & TYPE_MASK != REGULAR_TYPE {
             return None;
         }
         read_inode_data(&mut *device, &self.superblock, &inode)
+    }
+
+    fn resolve_inode_number(&self, path: &str) -> Option<u32> {
+        let path = path.strip_prefix('/')?;
+        let mut ino = ROOT_INODE;
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            let mut device = self.device.lock();
+            let directory = read_inode(&mut *device, &self.superblock, ino)?;
+            ino = scan_directory(&mut *device, &self.superblock, &directory, |ino, entry| {
+                if entry == name.as_bytes() {
+                    ControlFlow::Break(ino)
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })?
+            .break_value()?;
+        }
+        Some(ino)
+    }
+}
+
+impl<D: BlockDevice> Filesystem for Ext2<D> {
+    fn resolve_path(&self, path: &str) -> Option<u64> {
+        self.resolve_inode_number(path).map(u64::from)
+    }
+
+    fn read_inode(&self, ino: u64) -> Option<InodeContents> {
+        let mut device = self.device.lock();
+        let inode = read_inode(&mut *device, &self.superblock, u32::try_from(ino).ok()?)?;
+        match inode.mode & TYPE_MASK {
+            DIRECTORY_TYPE => {
+                list_directory(&mut *device, &self.superblock, &inode).map(InodeContents::Directory)
+            }
+            REGULAR_TYPE => {
+                read_inode_data(&mut *device, &self.superblock, &inode).map(InodeContents::File)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn list_directory(
+    device: &mut dyn BlockDevice,
+    superblock: &Superblock,
+    directory: &Inode,
+) -> Option<Vec<(String, u64)>> {
+    let mut entries = Vec::new();
+    let outcome = scan_directory(device, superblock, directory, |ino, name| {
+        if name != b"." && name != b".." {
+            let Ok(name) = core::str::from_utf8(name) else {
+                return ControlFlow::Break(());
+            };
+            entries.push((String::from(name), u64::from(ino)));
+        }
+        ControlFlow::Continue(())
+    })?;
+    match outcome {
+        ControlFlow::Continue(()) => Some(entries),
+        ControlFlow::Break(()) => None,
     }
 }
 

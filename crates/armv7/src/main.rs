@@ -43,7 +43,7 @@ use core::arch::global_asm;
 use core::panic::PanicInfo;
 use gabix_kernel::device::FrameDevice;
 #[cfg(any(feature = "virt", all(feature = "raspi2b", not(feature = "pi-uart-user"))))]
-use gabix_kernel::fs::{ext2::Ext2, filesystem::Filesystem};
+use gabix_kernel::fs::ext2::Ext2;
 use network::{DhcpSession, NetworkEvent};
 use platform::{PLATFORM, UART_BASE};
 
@@ -160,15 +160,6 @@ extern "C" fn arm_kernel_entry() {
     }
 }
 
-#[cfg(any(feature = "virt", all(feature = "raspi2b", not(feature = "pi-uart-user"))))]
-fn read_boot_file(filesystem: &dyn Filesystem, path: &str) -> Option<alloc::vec::Vec<u8>> {
-    let mut inode = filesystem.root_inode();
-    for component in path.split('/').filter(|component| !component.is_empty()) {
-        inode = filesystem.lookup(inode, component)?;
-    }
-    filesystem.read_file(inode)
-}
-
 #[cfg(feature = "virt")]
 unsafe fn boot_virt(console: &mut Pl011) {
     allocator::init();
@@ -198,12 +189,12 @@ unsafe fn boot_virt(console: &mut Pl011) {
             }
         }
         if let Ok(filesystem) = Ext2::mount(block) {
-            if let Some(file) = read_boot_file(&filesystem, "/known-block.bin") {
+            if let Some(file) = filesystem.read_file_at("/known-block.bin") {
                 if file.starts_with(b"gabix-known-disk-data\n") {
                     write_line(console, b"gabix arm virt file read");
                 }
             }
-            if let Some(image) = read_boot_file(&filesystem, "/init.elf") {
+            if let Some(image) = filesystem.read_file_at("/init.elf") {
                 disk_user_entry = user::load_elf(&image);
             }
         }
@@ -307,12 +298,12 @@ unsafe fn boot_pi(console: &mut Pl011) {
             gabix_kernel::fs::partition::mbr_partition_start(&mut card, LINUX_PARTITION_TYPE).unwrap_or(0);
         let root = gabix_kernel::fs::partition::OffsetBlockDevice::new(&mut card, root_start);
         if let Ok(filesystem) = Ext2::mount(root) {
-            if let Some(file) = read_boot_file(&filesystem, "/known-block.bin") {
+            if let Some(file) = filesystem.read_file_at("/known-block.bin") {
                 if file.starts_with(b"gabix-known-disk-data\n") {
                     write_line(console, b"gabix raspi2b file read");
                 }
             }
-            if let Some(image) = read_boot_file(&filesystem, "/init.elf") {
+            if let Some(image) = filesystem.read_file_at("/init.elf") {
                 disk_user_entry = user::load_elf(&image);
             }
         }

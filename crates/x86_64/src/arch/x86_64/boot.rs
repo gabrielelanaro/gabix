@@ -59,7 +59,7 @@ fn mount_root_filesystem() {
     device.set_driver_ok();
     device.setup_queue(DEVICE_QUEUE_ENTRIES);
     let ext2 = gabix_kernel::fs::ext2::Ext2::mount(device).expect("root disk must be readable ext2");
-    crate::fs::mount(Box::new(ext2));
+    crate::fs::mount(ext2);
 }
 
 fn start_network() {

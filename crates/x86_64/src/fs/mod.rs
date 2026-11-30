@@ -9,20 +9,19 @@
 //! Arc shares ownership, while IrqMutex serializes access to mutable data.
 
 use crate::irq_mutex::IrqMutex;
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
-use gabix_kernel::fs::filesystem::{Filesystem, InodeKind};
+use gabix_kernel::fs::filesystem::{Filesystem, InodeContents};
 
 // ============================================================
 // Inode — the file itself
 // ============================================================
 
-/// A file's identity: a stable inode number, a kind discriminant, and the
-/// bytes themselves, mutable through interior mutability.
+/// A file's identity: a stable inode number and the bytes themselves,
+/// mutable through interior mutability.
 ///
 /// An inode has no name. Names are dentries' job — directory entries that
 /// map a name to an inode number, which is what `ino` is for.
@@ -31,10 +30,6 @@ pub struct Inode {
     /// files use their filesystem's inode numbers. These currently share one
     /// namespace, so mixing the two sources can collide.
     pub ino: u64,
-
-    /// File or directory. Tells the kernel how to interpret `data` — as file
-    /// contents or as bytes formatted as directory entries.
-    pub kind: InodeKind,
 
     /// The file's bytes. `Mutex` for interior mutability so two `File`
     /// instances pointing at the same `Inode` can both write without aliasing
@@ -52,21 +47,20 @@ impl Inode {
     /// Allocate a fresh regular-file inode with the given initial bytes,
     /// register it, and return an `Arc` to it.
     fn new_file(initial: &[u8]) -> Arc<Inode> {
-        Self::alloc(InodeKind::File, Vec::from(initial))
+        Self::alloc(Vec::from(initial))
     }
 
     /// Allocate a fresh empty directory inode, register it, and return an
     /// `Arc` to it. The directory's bytes start empty — directory entries are
     /// added later by appending dirent records to `data`.
     fn new_dir() -> Arc<Inode> {
-        Self::alloc(InodeKind::Dir, Vec::new())
+        Self::alloc(Vec::new())
     }
 
-    fn alloc(kind: InodeKind, data: Vec<u8>) -> Arc<Inode> {
+    fn alloc(data: Vec<u8>) -> Arc<Inode> {
         let ino = NEXT_INO.fetch_add(1, Ordering::SeqCst);
         let inode = Arc::new(Inode {
             ino,
-            kind,
             data: IrqMutex::new(data),
         });
         REGISTRY.lock().insert(ino, inode.clone());
@@ -88,7 +82,7 @@ impl Inode {
 /// Arc; there is no eviction or per-filesystem key. Replacing the mount does
 /// not clear this registry.
 lazy_static::lazy_static! {
-    pub static ref REGISTRY: IrqMutex<BTreeMap<u64, Arc<Inode>>> =
+    static ref REGISTRY: IrqMutex<BTreeMap<u64, Arc<Inode>>> =
         IrqMutex::new(BTreeMap::new());
 }
 
@@ -161,73 +155,36 @@ fn lookup_in_dir(dir_bytes: &[u8], name: &str) -> Option<u64> {
 // Path resolution — walk the directory tree by absolute path
 // ============================================================
 
-/// Resolve an absolute path to the inode it points at.
+/// Resolve an absolute path, then return the cached inode if present.
 ///
-/// On-demand walk via the mounted filesystem trait. For each path
-/// component, ask the trait to look it up in the current directory.
-/// At the leaf, check the REGISTRY cache; on miss, build a fresh
-/// `Arc<Inode>` from the trait's data.
-///
-/// Algorithm:
-///   1. Path must start with `/`. Relative paths not supported.
-///   2. Start at ext2 inode 2 (root, by convention).
-///   3. For each component:
-///        a. Check `inode_kind(current) == Dir`, else ENOTDIR.
-///        b. `lookup(current, component)` returns child's inode number.
-///   4. At leaf: check REGISTRY cache. Hit → return cached.
-///   5. Miss: build a fresh `Arc<Inode>`. For directories, call
-///      `list_dir` and re-encode in fs.rs dirent format. For files,
-///      call `read_file` and store the bytes. Insert into REGISTRY,
-///      return.
-///
-/// Every call walks the mounted filesystem to resolve the inode number;
-/// only then is the registry checked. A hit avoids reloading the final inode's
-/// contents, but directory traversal can still read disk blocks.
+/// On a cache miss, read the inode contents and encode directory entries in
+/// the VFS format. A cache hit avoids loading the final inode's contents, but
+/// path resolution can still read directory blocks from disk.
 pub fn resolve_path(path: &str) -> Option<Arc<Inode>> {
-    if !path.starts_with('/') {
-        return None;
-    }
-
-    // Clone the mounted filesystem handle, then release the mount lock
-    // before any disk operation that may sleep waiting for an interrupt.
+    // Release the mount lock before disk operations that may wait for interrupts.
     let fs = MOUNTED_FS.lock().as_ref()?.clone();
+    let ino = fs.resolve_path(path)?;
 
-    let mut current_ino = fs.root_inode();
-
-    for component in path.split('/').filter(|c| !c.is_empty()) {
-        // Current must be a directory.
-        let kind = fs.inode_kind(current_ino)?;
-        if kind != InodeKind::Dir {
-            return None; // ENOTDIR
-        }
-        current_ino = fs.lookup(current_ino, component)?;
-    }
-
-    // Cache check.
-    if let Some(cached) = REGISTRY.lock().get(&current_ino) {
+    if let Some(cached) = REGISTRY.lock().get(&ino) {
         return Some(cached.clone());
     }
 
-    // Cache miss: build fresh.
-    let kind = fs.inode_kind(current_ino)?;
-    let data: Vec<u8> = match kind {
-        InodeKind::Dir => {
-            let entries = fs.list_dir(current_ino)?;
+    let data = match fs.read_inode(ino)? {
+        InodeContents::File(bytes) => bytes,
+        InodeContents::Directory(entries) => {
             let mut bytes = Vec::new();
             for (name, child_ino) in entries {
                 bytes.extend(encode_dirent(&name, child_ino));
             }
             bytes
         }
-        InodeKind::File => fs.read_file(current_ino)?,
     };
 
     let inode = Arc::new(Inode {
-        ino: current_ino,
-        kind,
+        ino,
         data: IrqMutex::new(data),
     });
-    REGISTRY.lock().insert(current_ino, inode.clone());
+    REGISTRY.lock().insert(ino, inode.clone());
     Some(inode)
 }
 
@@ -374,13 +331,13 @@ impl FdTable {
 /// The currently-mounted filesystem. One at a time (Linux supports
 /// many simultaneous mounts; we don't need that yet).
 lazy_static::lazy_static! {
-    pub static ref MOUNTED_FS: IrqMutex<Option<Arc<dyn Filesystem + Send + Sync>>> =
+    static ref MOUNTED_FS: IrqMutex<Option<Arc<dyn Filesystem + Send + Sync>>> =
         IrqMutex::new(None);
 }
 
 /// Install `fs` as the mounted filesystem. Subsequent `resolve_path`
 /// calls dispatch to it via the trait. Existing registry entries are retained;
 /// switching to a different filesystem can therefore return stale cached inodes.
-pub fn mount(fs: Box<dyn Filesystem + Send + Sync>) {
-    *MOUNTED_FS.lock() = Some(Arc::from(fs));
+pub(crate) fn mount(fs: impl Filesystem + Send + Sync + 'static) {
+    *MOUNTED_FS.lock() = Some(Arc::new(fs));
 }
