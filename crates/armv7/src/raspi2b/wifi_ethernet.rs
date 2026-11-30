@@ -3,7 +3,7 @@
 //! while the access point is absent. Credentials never appear in status events.
 use super::{
     random,
-    rtl8188cu::{Error, Identity, Rtl8188cu},
+    rtl8188cu::{CcmpKey, Error, Rtl8188cu},
     usb::{Dwc2, UsbDevice},
 };
 use gabix_kernel::{
@@ -26,8 +26,6 @@ const LINK_SILENCE_TIMEOUT_US: u32 = 15_000_000;
 const RECONNECT_BACKOFF_US: u32 = 2_000_000;
 // Zero in our event log identifies a local timeout/error without an AP reason.
 const LOCAL_DISCONNECT_REASON: u16 = 0;
-const PAIRWISE_KEY_TABLE_ENTRY: u8 = 4;
-const PAIRWISE_KEY_ID: u8 = 0;
 const EAPOL_ETHERTYPE: [u8; 2] = [0x88, 0x8e];
 // EAPOL header (4 bytes) + descriptor type (1 byte), then key-information flags.
 const EAPOL_KEY_INFORMATION: core::ops::Range<usize> = 5..7;
@@ -35,7 +33,7 @@ const PAIRWISE_MESSAGE_1_FLAGS: [u8; 2] = [0, 0x8a];
 const SYSTEM_TIMER_LOW: *const u32 = 0x3f00_3004 as *const u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
+pub(crate) enum State {
     /// Listen for a beacon advertising the configured network.
     Scanning,
     /// Open-system station authentication, before password verification.
@@ -50,7 +48,8 @@ pub enum State {
     Backoff,
 }
 #[derive(Clone, Copy, Debug)]
-pub enum Event {
+#[allow(dead_code)] // Diagnostic payloads are read by the derived Debug implementation.
+pub(crate) enum Event {
     State(State),
     Disconnected(u16),
     Hardware(Error),
@@ -63,9 +62,8 @@ struct AccessPoint {
     capabilities: u16,
 }
 
-pub struct WifiEthernet {
+pub(crate) struct WifiEthernet {
     radio: Rtl8188cu,
-    identity: Identity,
     ssid: &'static [u8],
     pmk: &'static [u8; 32],
     link: Option<CcmpLink>,
@@ -79,10 +77,9 @@ pub struct WifiEthernet {
     attempts: u8,
     sequence: u16,
     event: Option<Event>,
-    pub connections: u32,
 }
 impl WifiEthernet {
-    pub unsafe fn configure(
+    pub(super) unsafe fn configure(
         host: Dwc2,
         device: UsbDevice,
         ssid: &'static [u8],
@@ -92,25 +89,10 @@ impl WifiEthernet {
         if ssid.is_empty() || ssid.len() > wifi::MAX_NETWORK_NAME_BYTES {
             return Err(Error::Configuration);
         }
-        // `radio` owns the Pi USB transport and the selected dongle address.
-        // These calls send USB commands; the Pi CPU executes the Rust code.
-        let mut radio = Rtl8188cu::attach(host, device)?;
-        // Read the factory identity and per-device calibration values.
-        let identity = radio.identify()?;
-        // A kernel reboot can leave the dongle running. Reset its internal
-        // power state before applying the startup sequence again.
-        radio.power_off()?;
-        radio.power_on()?;
-        // Allocate the dongle's packet buffers and connect its USB queues.
-        radio.initialize_packet_memory()?;
-        // Copy the vendor program into the dongle's processor memory.
-        radio.load_firmware(firmware)?;
-        // Configure and calibrate the radio so scanning can receive beacons.
-        radio.initialize_receiver(&identity)?;
+        let radio = Rtl8188cu::open(host, device, firmware)?;
         let now = clock();
         Ok(Self {
             radio,
-            identity,
             ssid,
             pmk,
             link: None,
@@ -123,27 +105,23 @@ impl WifiEthernet {
             attempts: 0,
             sequence: 1,
             event: Some(Event::State(State::Scanning)),
-            connections: 0,
         })
     }
-    pub fn state(&self) -> State {
-        self.state
-    }
-    pub fn link_up(&self) -> bool {
+    pub(super) fn link_up(&self) -> bool {
         self.state == State::Online
     }
-    pub fn take_event(&mut self) -> Option<Event> {
+    pub(super) fn take_event(&mut self) -> Option<Event> {
         self.event.take()
     }
 
     /// Disconnect this station and start a fresh handshake with a fresh nonce.
     /// Used for local recovery as well as the physical reconnect check.
-    pub fn reconnect(&mut self) {
+    pub(super) fn reconnect(&mut self) {
         if let Some(ap) = self.access_point {
             let mut frame = [0u8; wifi::MANAGEMENT_HEADER_BYTES + 2];
             frame[0] = wifi::DEAUTHENTICATION;
             frame[wifi::ADDRESS_1].copy_from_slice(&ap.address);
-            frame[wifi::ADDRESS_2].copy_from_slice(&self.identity.mac);
+            frame[wifi::ADDRESS_2].copy_from_slice(&self.radio.mac_address());
             frame[wifi::ADDRESS_3].copy_from_slice(&ap.address);
             frame[24..26].copy_from_slice(&wifi::REASON_STATION_LEAVING.to_le_bytes());
             let _ = self.radio.transmit(&frame);
@@ -172,13 +150,13 @@ impl WifiEthernet {
         let length = match self.state {
             State::Authenticating => wifi::authentication_request(
                 &mut frame,
-                self.identity.mac,
+                self.radio.mac_address(),
                 ap.address,
                 self.sequence,
             ),
             State::Associating => wifi::association_request(
                 &mut frame,
-                self.identity.mac,
+                self.radio.mac_address(),
                 ap.address,
                 self.sequence,
                 self.ssid,
@@ -247,14 +225,12 @@ impl WifiEthernet {
         };
         if let Some(keys) = response.install {
             if let Some(pairwise) = keys.pairwise {
-                self.radio.install_ccmp_key(
-                    PAIRWISE_KEY_TABLE_ENTRY,
-                    PAIRWISE_KEY_ID,
-                    ap,
-                    &pairwise,
-                )?;
+                self.radio.install_key(CcmpKey::Pairwise {
+                    peer: ap,
+                    key: &pairwise,
+                })?;
                 self.link = CcmpLink::new(
-                    self.identity.mac,
+                    self.radio.mac_address(),
                     ap,
                     keys.group_id,
                     keys.group_receive_counter,
@@ -267,14 +243,16 @@ impl WifiEthernet {
                     .ok_or(Error::Configuration)?;
                 self.event = Some(Event::GroupKeyUpdated);
             }
-            self.radio
-                .install_ccmp_key(keys.group_id, keys.group_id, [0; 6], &keys.group)?;
+            self.radio.install_key(CcmpKey::Group {
+                id: keys.group_id,
+                key: &keys.group,
+            })?;
         }
         let established = client.established();
         if encrypted {
             let mut ethernet = [0u8; 1100];
             ethernet[..6].copy_from_slice(&ap);
-            ethernet[6..12].copy_from_slice(&self.identity.mac);
+            ethernet[6..12].copy_from_slice(&self.radio.mac_address());
             ethernet[12..14].copy_from_slice(&EAPOL_ETHERTYPE);
             ethernet[14..14 + response.length].copy_from_slice(&reply[..response.length]);
             self.send_encrypted(&ethernet[..14 + response.length])?;
@@ -282,7 +260,7 @@ impl WifiEthernet {
             let mut frame = [0u8; 1100];
             let length = wifi::eapol_request(
                 &mut frame,
-                self.identity.mac,
+                self.radio.mac_address(),
                 ap,
                 self.sequence,
                 &reply[..response.length],
@@ -293,7 +271,6 @@ impl WifiEthernet {
         }
         if established && self.state != State::Online {
             self.last_beacon = clock();
-            self.connections = self.connections.saturating_add(1);
             self.transition(State::Online);
         }
         Ok(())
@@ -325,8 +302,7 @@ impl WifiEthernet {
                 if !(FIRST_SCAN_CHANNEL..=LAST_SCAN_CHANNEL).contains(&channel) {
                     return Ok(None);
                 }
-                self.radio
-                    .prepare_station(&self.identity, beacon.bssid, channel)?;
+                self.radio.prepare_station(beacon.bssid, channel)?;
                 self.radio.clear_keys()?;
                 self.access_point = Some(AccessPoint {
                     address: beacon.bssid,
@@ -349,7 +325,7 @@ impl WifiEthernet {
         if frame.len() >= wifi::MANAGEMENT_HEADER_BYTES + 2
             && matches!(frame[0], wifi::DISASSOCIATION | wifi::DEAUTHENTICATION)
             && frame[1] & wifi::DISTRIBUTION_DIRECTION_MASK == 0
-            && frame[wifi::ADDRESS_1] == self.identity.mac
+            && frame[wifi::ADDRESS_1] == self.radio.mac_address()
             && frame[wifi::ADDRESS_2] == ap.address
             && frame[wifi::ADDRESS_3] == ap.address
         {
@@ -363,7 +339,7 @@ impl WifiEthernet {
                 wifi::ASSOCIATION_RESPONSE
             };
             if let Some(status) =
-                wifi::management_reply_status(frame, subtype, self.identity.mac, ap.address)
+                wifi::management_reply_status(frame, subtype, self.radio.mac_address(), ap.address)
             {
                 if status != wifi::STATUS_SUCCESS {
                     self.disconnect(status);
@@ -376,7 +352,7 @@ impl WifiEthernet {
                     let nonce = random::nonce().ok_or(Error::Configuration)?;
                     self.supplicant = Some(wpa2::Supplicant::new(
                         *self.pmk,
-                        self.identity.mac,
+                        self.radio.mac_address(),
                         ap.address,
                         nonce,
                     ));
@@ -385,7 +361,7 @@ impl WifiEthernet {
             }
             return Ok(None);
         }
-        if let Some(packet) = wifi::eapol_reply(frame, self.identity.mac, ap.address) {
+        if let Some(packet) = wifi::eapol_reply(frame, self.radio.mac_address(), ap.address) {
             self.handle_eapol(packet, false)?;
             return Ok(None);
         }
@@ -402,7 +378,7 @@ impl WifiEthernet {
         };
         self.last_beacon = clock();
         if ethernet[12..14] == EAPOL_ETHERTYPE {
-            if ethernet[..6] == self.identity.mac && ethernet[6..12] == ap.address {
+            if ethernet[..6] == self.radio.mac_address() && ethernet[6..12] == ap.address {
                 self.handle_eapol(&ethernet[14..length], true)?;
             }
             return Ok(None);
@@ -412,7 +388,7 @@ impl WifiEthernet {
 }
 impl FrameDevice for WifiEthernet {
     fn mac_address(&self) -> [u8; 6] {
-        self.identity.mac
+        self.radio.mac_address()
     }
     fn transmit(&mut self, ethernet: &[u8]) -> bool {
         if !self.link_up() {

@@ -20,7 +20,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-pub const BASEBAND: &[(u16, u32)] = &[
+pub(super) const BASEBAND: &[(u16, u32)] = &[
     (0x024, 0x0011800d),
     (0x028, 0x00ffdb83),
     (0x800, 0x80040000),
@@ -209,7 +209,7 @@ pub const BASEBAND: &[(u16, u32)] = &[
     (0xf4c, 0x00000000),
     (0xf00, 0x00000300),
 ];
-pub const RADIO: &[(u16, u32)] = &[
+pub(super) const RADIO: &[(u16, u32)] = &[
     (0x00, 0x30159),
     (0x01, 0x31284),
     (0x02, 0x98000),
@@ -352,7 +352,7 @@ pub const RADIO: &[(u16, u32)] = &[
     (0x1f, 0x80000),
     (0x00, 0x30159),
 ];
-pub const GAIN: &[u32] = &[
+pub(super) const GAIN: &[u32] = &[
     0x7b000001, 0x7b010001, 0x7b020001, 0x7b030001, 0x7b040001, 0x7b050001, 0x7a060001, 0x79070001,
     0x78080001, 0x77090001, 0x760a0001, 0x750b0001, 0x740c0001, 0x730d0001, 0x720e0001, 0x710f0001,
     0x70100001, 0x6f110001, 0x6e120001, 0x6d130001, 0x6c140001, 0x6b150001, 0x6a160001, 0x69170001,
@@ -374,7 +374,7 @@ pub const GAIN: &[u32] = &[
     0x5210001e, 0x5611001e, 0x5a12001e, 0x5e13001e, 0x6014001e, 0x6015001e, 0x6016001e, 0x6217001e,
     0x6218001e, 0x6219001e, 0x621a001e, 0x621b001e, 0x621c001e, 0x621d001e, 0x621e001e, 0x621f001e,
 ];
-pub const MAC: &[(u16, u8)] = &[
+pub(super) const MAC: &[(u16, u8)] = &[
     (0x420, 0x80),
     (0x423, 0x00),
     (0x430, 0x00),

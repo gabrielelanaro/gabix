@@ -84,53 +84,25 @@ fn check() -> Result<(), rtl8188cu::Error> {
     }
     #[cfg(not(feature = "pi-wifi"))]
     {
-        let mut radio = unsafe { rtl8188cu::Rtl8188cu::attach(usb, device) }?;
-        let _ = writeln!(
-            Console,
-            "WIFI endpoints in={} out={} packet={}",
-            radio.endpoints.input, radio.endpoints.output, radio.endpoints.max_packet_size
-        );
-        let identity = radio.identify()?;
-        let _ = writeln!(
-            Console,
-            "WIFI identity SYS_CFG={:08x} MAC={:02x?} PA={:02x} board={:02x}",
-            identity.system_config, identity.mac, identity.pa_setting, identity.rom[0x79]
-        );
-        if option_env!("GABIX_WIFI_STAGE") == Some("registers") {
-            radio.verify_identity_reads(identity.system_config)?;
-            let _ = writeln!(Console, "WIFI 4096 REGISTER READS MATCHED");
-            return Ok(());
-        }
-        radio.power_off()?;
-        let _ = writeln!(Console, "WIFI WARM STATE RESET");
-        radio.power_on()?;
-        let _ = writeln!(Console, "WIFI MAC POWERED uptime_us={}", unsafe {
-            core::ptr::read_volatile(0x3f003004 as *const u32)
-        });
-        let scan = matches!(
-            option_env!("GABIX_WIFI_STAGE"),
-            Some("scan" | "join" | "wpa")
-        );
-        if scan {
-            radio.initialize_packet_memory()?;
-        }
+        use rtl8188cu::diagnostics::{run, Checkpoint};
+
+        let stage = option_env!("GABIX_WIFI_STAGE");
+        let checkpoint = match stage {
+            Some("registers") => Checkpoint::Registers,
+            Some("scan" | "join" | "wpa") => Checkpoint::Receiver,
+            _ => Checkpoint::Firmware,
+        };
         let firmware = include_bytes!(env!("GABIX_WIFI_FIRMWARE"));
-        radio.load_firmware(firmware)?;
-        let _ = writeln!(Console, "WIFI FIRMWARE READY");
-        if scan {
-            radio.initialize_receiver(&identity)?;
-            let _ = writeln!(Console, "WIFI RECEIVER READY");
-            let _ = writeln!(
-                Console,
-                "WIFI IQ TX calibrated; RX correction={}",
-                radio.rx_iq_calibrated
-            );
-            let (bssid, channel, capabilities) = passive_scan(&mut radio)?;
-            if matches!(option_env!("GABIX_WIFI_STAGE"), Some("join" | "wpa")) {
-                radio.prepare_station(&identity, bssid, channel)?;
-                radio.clear_keys()?;
-                join(&mut radio, identity.mac, bssid, capabilities)?;
-            }
+        let Some(mut radio) = (unsafe { run(usb, device, firmware, checkpoint, &mut Console) })?
+        else {
+            return Ok(());
+        };
+
+        let (bssid, channel, capabilities) = passive_scan(&mut radio)?;
+        if matches!(stage, Some("join" | "wpa")) {
+            radio.prepare_station(bssid, channel)?;
+            radio.clear_keys()?;
+            join(&mut radio, bssid, capabilities)?;
         }
         Ok(())
     }
@@ -143,8 +115,10 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 }
 
+#[cfg(not(feature = "pi-wifi"))]
 #[repr(align(64))]
 struct ReceiveBuffer([u8; 4096]);
+#[cfg(not(feature = "pi-wifi"))]
 fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), rtl8188cu::Error> {
     let target = option_env!("GABIX_WIFI_SSID").unwrap_or("");
     let mut buffer = ReceiveBuffer([0; 4096]);
@@ -158,20 +132,10 @@ fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), 
         let timer = 0x3f003004 as *const u32;
         let start = unsafe { core::ptr::read_volatile(timer) };
         while unsafe { core::ptr::read_volatile(timer) }.wrapping_sub(start) < 500_000 {
-            let Some(length) = radio.receive(&mut buffer.0) else {
+            let Some(frame) = radio.receive_frame(&mut buffer.0) else {
                 continue;
             };
-            if length < 24 {
-                continue;
-            }
-            let status = u32::from_le_bytes(buffer.0[..4].try_into().unwrap());
-            let packet_length = (status & 0x3fff) as usize;
-            let offset = 24 + (((status >> 16) & 15) as usize) * 8 + ((status >> 24) & 3) as usize;
-            if status & 0xc000 != 0 || offset + packet_length > length {
-                continue;
-            }
-            let frame = &buffer.0[offset..offset + packet_length];
-            if let Some(beacon) = gabix_kernel::net::wifi::parse_beacon(frame) {
+            if let Some(beacon) = gabix_kernel::net::wifi::parse_beacon(frame.bytes) {
                 count += 1;
                 if beacon.ssid == target.as_bytes() {
                     let _ = writeln!(
@@ -204,13 +168,14 @@ unsafe impl core::alloc::GlobalAlloc for NoHeap {
 #[global_allocator]
 static NO_HEAP: NoHeap = NoHeap;
 
+#[cfg(not(feature = "pi-wifi"))]
 fn join(
     radio: &mut rtl8188cu::Rtl8188cu,
-    station: [u8; 6],
     bssid: [u8; 6],
     capabilities: u16,
 ) -> Result<(), rtl8188cu::Error> {
     use gabix_kernel::net::wifi;
+    let station = radio.mac_address();
     let mut request = [0u8; 256];
     let mut receive = ReceiveBuffer([0; 4096]);
     for subtype in [0xb0, 0x10] {
@@ -238,21 +203,11 @@ fn join(
             while unsafe { core::ptr::read_volatile(0x3f003004 as *const u32) }.wrapping_sub(start)
                 < 1_000_000
             {
-                let Some(length) = radio.receive(&mut receive.0) else {
+                let Some(frame) = radio.receive_frame(&mut receive.0) else {
                     continue;
                 };
-                if length < 24 {
-                    continue;
-                }
-                let status = u32::from_le_bytes(receive.0[..4].try_into().unwrap());
-                let size = (status & 0x3fff) as usize;
-                let offset =
-                    24 + (((status >> 16) & 15) as usize) * 8 + ((status >> 24) & 3) as usize;
-                if status & 0xc000 != 0 || offset + size > length {
-                    continue;
-                }
-                let frame = &receive.0[offset..offset + size];
-                if let Some(status) = wifi::management_reply_status(frame, subtype, station, bssid)
+                if let Some(status) =
+                    wifi::management_reply_status(frame.bytes, subtype, station, bssid)
                 {
                     let _ = writeln!(Console, "WIFI JOIN reply={subtype:02x} status={status}");
                     if status != 0 {
@@ -295,6 +250,7 @@ fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::
     let start = unsafe { core::ptr::read_volatile(0x3f003004 as *const u32) };
     let mut configured_at = None;
     let mut previous_link = false;
+    let mut connections = 0;
     let mut reconnected = false;
     loop {
         let elapsed = unsafe { core::ptr::read_volatile(0x3f003004 as *const u32) }
@@ -308,6 +264,9 @@ fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::
         }
         let link = device.link_up();
         if link != previous_link {
+            if link {
+                connections += 1;
+            }
             session.restart("Wi-Fi link changed");
             previous_link = link;
         }
@@ -330,12 +289,8 @@ fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::
             configured_at = None;
             reconnected = true;
         }
-        if device.connections >= 2 && configured_at.is_some_and(|at| elapsed - at > 15_000) {
-            let _ = writeln!(
-                Console,
-                "WIFI RECONNECT verified connections={}",
-                device.connections
-            );
+        if connections >= 2 && configured_at.is_some_and(|at| elapsed - at > 15_000) {
+            let _ = writeln!(Console, "WIFI RECONNECT verified connections={connections}");
             return Ok(());
         }
     }

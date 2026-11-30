@@ -21,33 +21,33 @@ use super::{delay_us, Error, Rtl8188cu};
 
 // Register names follow OpenBSD r92creg.h; A/B identify radio paths.
 mod reg {
-    pub const IQ_CALIBRATION_MODE: u16 = 0xe28;
-    pub const TX_TEST_TONE_A: u16 = 0xe30;
-    pub const RX_TEST_TONE_A: u16 = 0xe34;
-    pub const TX_IQK_PI_A: u16 = 0xe38;
-    pub const RX_IQK_PI_A: u16 = 0xe3c;
-    pub const TX_CALIBRATION: u16 = 0xe40;
-    pub const RX_CALIBRATION: u16 = 0xe44;
-    pub const IQK_AGC_POINTS: u16 = 0xe48;
-    pub const IQK_AGC_RESPONSE: u16 = 0xe4c;
-    pub const RX_TEST_TONE_B: u16 = 0xe54;
-    pub const TX_RESULT_BEFORE: u16 = 0xe94;
-    pub const TX_RESULT_AFTER: u16 = 0xe9c;
-    pub const RX_RESULT_BEFORE: u16 = 0xea4;
-    pub const RX_RESULT_AFTER_AND_STATUS: u16 = 0xeac;
-    pub const TX_IQ_IMBALANCE: u16 = 0xc80;
-    pub const ECCA_THRESHOLD: u16 = 0xc4c;
-    pub const TX_ANALOG_FRONT_END: u16 = 0xc94;
-    pub const RX_IQ_IMBALANCE: u16 = 0xc14;
-    pub const RX_IQ_EXTENSION: u16 = 0xca0;
-    pub const GAIN_CONTROL_A: u16 = 0xc50;
-    pub const HSSI_PARAMETER_A: u16 = 0x820;
-    pub const HSSI_PARAMETER_B: u16 = 0x828;
-    pub const TX_PAUSE: u16 = 0x522;
-    pub const BEACON_CONTROL_A: u16 = 0x550;
-    pub const BEACON_CONTROL_B: u16 = 0x551;
-    pub const ANTENNA_CONFIG_A: u16 = 0xb68;
-    pub const LSSI_PARAMETER_A: u16 = 0x840;
+    pub(super) const IQ_CALIBRATION_MODE: u16 = 0xe28;
+    pub(super) const TX_TEST_TONE_A: u16 = 0xe30;
+    pub(super) const RX_TEST_TONE_A: u16 = 0xe34;
+    pub(super) const TX_IQK_PI_A: u16 = 0xe38;
+    pub(super) const RX_IQK_PI_A: u16 = 0xe3c;
+    pub(super) const TX_CALIBRATION: u16 = 0xe40;
+    pub(super) const RX_CALIBRATION: u16 = 0xe44;
+    pub(super) const IQK_AGC_POINTS: u16 = 0xe48;
+    pub(super) const IQK_AGC_RESPONSE: u16 = 0xe4c;
+    pub(super) const RX_TEST_TONE_B: u16 = 0xe54;
+    pub(super) const TX_RESULT_BEFORE: u16 = 0xe94;
+    pub(super) const TX_RESULT_AFTER: u16 = 0xe9c;
+    pub(super) const RX_RESULT_BEFORE: u16 = 0xea4;
+    pub(super) const RX_RESULT_AFTER_AND_STATUS: u16 = 0xeac;
+    pub(super) const TX_IQ_IMBALANCE: u16 = 0xc80;
+    pub(super) const ECCA_THRESHOLD: u16 = 0xc4c;
+    pub(super) const TX_ANALOG_FRONT_END: u16 = 0xc94;
+    pub(super) const RX_IQ_IMBALANCE: u16 = 0xc14;
+    pub(super) const RX_IQ_EXTENSION: u16 = 0xca0;
+    pub(super) const GAIN_CONTROL_A: u16 = 0xc50;
+    pub(super) const HSSI_PARAMETER_A: u16 = 0x820;
+    pub(super) const HSSI_PARAMETER_B: u16 = 0x828;
+    pub(super) const TX_PAUSE: u16 = 0x522;
+    pub(super) const BEACON_CONTROL_A: u16 = 0x550;
+    pub(super) const BEACON_CONTROL_B: u16 = 0x551;
+    pub(super) const ANTENNA_CONFIG_A: u16 = 0xb68;
+    pub(super) const LSSI_PARAMETER_A: u16 = 0x840;
 }
 
 // Result array order: transmit in-phase/quadrature, receive in-phase/quadrature.
@@ -98,7 +98,7 @@ impl Rtl8188cu {
     /// Compare consecutive I/Q measurements, using at most three rounds.
     /// Calibration temporarily routes an internal test signal through the RF
     /// chain. Save the normal receiver configuration before each measurement.
-    pub fn calibrate_iq(&mut self) -> Result<(), Error> {
+    pub(super) fn calibrate_iq(&mut self) -> Result<(), Error> {
         self.phase = "I/Q calibration";
         let mut previous: Option<([u16; 4], u8)> = None;
         let mut transmit_only = None;
