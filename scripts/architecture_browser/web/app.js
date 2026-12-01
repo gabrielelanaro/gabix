@@ -297,9 +297,19 @@ if (initial.before) {
 } else {
   const tree = createCanvas("tree", () => {}, cameraChanged);
   canvases.tree = tree;
-  document.querySelector("header").append(tree.searchBox);
+  tree.searchBox.remove();
   document.title = initial.root.name + " · Architecture Browser";
   tree.load(initial);
 }
 navigation = createNavigationHistory(captureNavigation, restoreNavigation);
 navigation.initialize();
+
+createQuickOpen(() => {
+  const side = comparison ? document.getElementById("graph-snapshot").value : "tree";
+  return { inventory: comparison ? comparison[side] : initial, side, view: activeView };
+}, (item, side) => {
+  activateView(item.view);
+  if (item.view === "tree") canvases[side].selectPath(item.id);
+  else graphs.select(item.id);
+  navigation.record();
+});

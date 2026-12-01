@@ -81,8 +81,6 @@ function createGraphView(onCamera) {
   let currentRoot;
   let viewportSize;
   const graphView = document.getElementById("graph-view");
-  const graphSearch = document.getElementById("graph-search");
-  const graphChoice = document.getElementById("graph-choice");
   const fullSignatures = document.getElementById("graph-signatures");
   const graphSnapshot = document.getElementById("graph-snapshot");
   const graphContent = document.getElementById("graph-content");
@@ -148,7 +146,6 @@ function createGraphView(onCamera) {
     card.onclick = () => {
       if (node.id !== currentRoot) {
         graphSelection.set(selectionKey(), node.id);
-        graphSearch.value = "";
       }
       render(node.id);
       graphContent.querySelector('[aria-current="true"]').focus({ preventScroll: true });
@@ -233,7 +230,6 @@ function createGraphView(onCamera) {
   const entryChoice = document.getElementById("entry-choice");
 
   function focusFunction(id) {
-    graphSearch.value = "";
     graphSelection.set(selectionKey(), id);
     render(id);
   }
@@ -280,8 +276,6 @@ function createGraphView(onCamera) {
     graphSnapshot.hidden = !payload.before;
     const modules = activeView === "modules";
     fullSignatures.parentElement.hidden = modules;
-    graphSearch.placeholder = modules ? "Find a module…" : calls ? "Find a function or method…" : "Find a type or trait…";
-    graphSearch.disabled = graphChoice.disabled = !graph?.nodes.length;
     const coverage = document.getElementById("call-coverage");
     coverage.hidden = !calls || !graph;
     if (!coverage.hidden) {
@@ -303,17 +297,13 @@ function createGraphView(onCamera) {
         return option;
       }));
     }
-    const terms = graphSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if ((calls || modules) && graph && !callOrder.has(graph)) callOrder.set(graph, orderCallNodes(graph));
     const ordered = calls || modules ? callOrder.get(graph) : graph?.nodes;
-    const nodes = (ordered || []).filter(node =>
-      terms.every(term => ((node.qualified_name || node.name) + " " + node.path + " " +
-        (node.package || "")).toLowerCase().includes(term)));
+    const nodes = ordered || [];
     const connected = new Set((graph?.edges || []).flatMap(edge => [edge.from, edge.to]));
     const selected = nodes.find(node => node.id === graphSelection.get(selectionKey())) ||
       (calls ? nodes[0] : nodes.find(node => connected.has(node.id))) || nodes[0];
     currentRoot = selected?.id || null;
-    graphChoice.replaceChildren(...nodes.map(node => new Option((node.qualified_name || node.name) + " · " + node.path, node.id)));
     const oldPosition = diagramPositions.get(anchor);
     camera.stopPan();
     graphContent.replaceChildren();
@@ -343,7 +333,6 @@ function createGraphView(onCamera) {
       if (edge.to === active) prominent.add(edge.from);
     }
     graphActive.set(key, active);
-    graphChoice.value = nodes.some(node => node.id === active) ? active : selected.id;
     const controls = new Map();
     const visibleNodes = graph.nodes.filter(node => neighborhood.has(node.id)).concat(extraNodes);
     const cards = visibleNodes.map(node => {
@@ -426,29 +415,22 @@ function createGraphView(onCamera) {
     return controls;
   }
 
-  graphSearch.oninput = () => render();
   graphSnapshot.onchange = () => render();
   fullSignatures.onchange = () => render();
-  graphChoice.onchange = () => {
-    const id = graphChoice.value;
-    graphSelection.set(selectionKey(), id);
-    render(id);
-  };
-
   return {
     element: graphView,
+    select: focusFunction,
     snapshot() {
       const key = selectionKey() + "/" + currentRoot;
       return {
         root: currentRoot, active: graphActive.get(key) || null,
-        expanded: [...(graphExpansion.get(key) || [])], search: graphSearch.value,
+        expanded: [...(graphExpansion.get(key) || [])],
         side: graphSnapshot.value, full: fullSignatures.checked, camera: camera.snapshot()
       };
     },
     restore(state) {
       graphSnapshot.value = state.side;
       fullSignatures.checked = state.full;
-      graphSearch.value = state.search;
       graphSelection.set(selectionKey(), state.root);
       const key = selectionKey() + "/" + state.root;
       graphExpansion.set(key, new Set(state.expanded));
@@ -457,7 +439,6 @@ function createGraphView(onCamera) {
       camera.restore(state.camera);
     },
     show(view, data) {
-      if (activeView !== view) graphSearch.value = "";
       activeView = view;
       payload = data;
       render();

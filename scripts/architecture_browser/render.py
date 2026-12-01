@@ -15,6 +15,7 @@ ASSETS = {
     "GRAPH_LAYOUT_JS": "graph-layout.js",
     "GRAPHS_JS": "graphs.js",
     "NAVIGATION_JS": "navigation.js",
+    "PICKER_JS": "picker.js",
     "APP_JS": "app.js",
 }
 PLACEHOLDER = re.compile(r"<!-- ([A-Z_]+) -->")

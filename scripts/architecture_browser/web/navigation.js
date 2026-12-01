@@ -33,6 +33,7 @@ function createNavigationHistory(capture, restore) {
   }
 
   return {
+    record: () => save(false),
     schedule() {
       if (restoring) return;
       clearTimeout(timer);

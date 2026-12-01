@@ -648,5 +648,6 @@ function createCanvas(side, onSelect, onCamera, onBrowse) {
   }
 
   return { load, highlight, visibleNode, searchBox, fitTree, filePath, snapshot, restore,
+    selectPath: path => goToNode(index.get(path)),
     resetContext: () => contextExpanded.clear() };
 }
