@@ -9,8 +9,14 @@ mod memory_probe;
 mod user_image;
 
 use core::{alloc::Layout, arch::asm, panic::PanicInfo};
-use gabix_armv7::console::{write_line, Pl011};
-use gabix_armv7::{allocator, memory, process, scheduler, semihosting, syscall, user};
+use gabix_armv7::allocator::IrqLockedHeap;
+
+#[global_allocator]
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
+use gabix_armv7::console::write_line;
+use gabix_armv7::drivers::pl011::Pl011;
+use gabix_armv7::{memory, process, scheduler, semihosting, syscall, user};
 use gabix_armv7::network::{DhcpSession, NetworkEvent};
 use gabix_kernel::{device::FrameDevice, fs::ext2::Ext2, Platform};
 
@@ -36,7 +42,7 @@ extern "C" fn start_kernel() {
 }
 
 unsafe fn boot_virt(console: &mut Pl011) {
-    allocator::init();
+    ALLOCATOR.init();
     let mut disk_user_entry = None;
     if memory_probe::frame_is_reused() {
         write_line(console, b"gabix arm virt frame reused");

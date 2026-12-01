@@ -156,9 +156,7 @@ fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), 
     Err(rtl8188cu::Error::Configuration)
 }
 
-// The DHCP build links the ARM runtime's allocator and leaves its heap empty.
-// The standalone radio probe supplies its own allocator with the same behavior.
-#[cfg(not(feature = "pi-sd-transfer"))]
+// This probe uses fixed buffers in both radio modes.
 mod heap {
     struct NoHeap;
     unsafe impl core::alloc::GlobalAlloc for NoHeap {

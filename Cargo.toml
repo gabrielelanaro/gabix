@@ -1,15 +1,14 @@
 [workspace]
-members = ["crates/pl011", "crates/armv7", "crates/arm-virt", "crates/pi2", "crates/x86_64", "crates/kernel-core"]
+members = ["crates/armv7", "crates/arm-virt", "crates/pi2", "crates/x86_64", "crates/kernel-core"]
 default-members = ["crates/x86_64"]
 resolver = "2"
 
 # Allowed dependencies between workspace packages, using Cargo package names.
 [workspace.metadata.allowed-dependencies]
 gabix-kernel = []
-gabix-pl011 = ["gabix-kernel"]
-gabix-armv7 = ["gabix-kernel", "gabix-pl011"]
+gabix-armv7 = ["gabix-kernel"]
 gabix-arm-virt = ["gabix-armv7", "gabix-kernel"]
-gabix-arm-pi2 = ["gabix-armv7", "gabix-kernel", "gabix-pl011"]
+gabix-arm-pi2 = ["gabix-armv7", "gabix-kernel"]
 gabix-x86_64 = ["gabix-kernel"]
 
 [profile.dev]

@@ -54,7 +54,8 @@ unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
 
 #[cfg(feature = "pi-sd-transfer")]
 fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
-    use crate::{console::Pl011, user_upload::{tcp, wifi}};
+    use crate::user_upload::{tcp, wifi};
+    use gabix_armv7::drivers::pl011::Pl011;
 
     if !wifi::running() {
         return None;

@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod allocator;
 pub mod console;
 mod context;
+pub mod drivers;
 pub mod fs;
 pub mod interrupts;
 pub mod memory;

@@ -7,7 +7,11 @@ mod memory_layout;
 
 extern crate alloc;
 
-use gabix_armv7::allocator;
+use gabix_armv7::allocator::IrqLockedHeap;
+
+#[global_allocator]
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
 use gabix_armv7::memory;
 
 use alloc::boxed::Box;
@@ -41,7 +45,7 @@ extern "C" fn pi2_allocator_probe_main() -> ! {
     }
 
     unsafe {
-        allocator::init();
+        ALLOCATOR.init();
     }
     write_byte(b'I');
     let value = Box::new(42u32);

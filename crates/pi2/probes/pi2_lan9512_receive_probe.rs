@@ -7,11 +7,15 @@ mod memory_layout;
 
 extern crate alloc;
 
-use gabix_armv7::allocator;
 #[path = "../src/drivers/lan9512/mod.rs"]
 mod lan9512;
 #[path = "../src/drivers/mailbox.rs"]
 mod mailbox;
+use gabix_armv7::allocator::IrqLockedHeap;
+
+#[global_allocator]
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
 use gabix_armv7::memory;
 #[path = "../src/drivers/usb.rs"]
 mod usb;
@@ -48,7 +52,7 @@ extern "C" fn pi2_lan9512_receive_probe_main() -> ! {
     if !unsafe { memory::enable_identity_mapping(memory_layout::MEMORY) } {
         fail(b"NET11 MMU FAILED");
     }
-    unsafe { allocator::init() };
+    unsafe { ALLOCATOR.init() };
     write_line(b"NET11 BASELINE OK");
 
     let Some(mut usb) = (unsafe { usb::Dwc2::initialize() }) else {

@@ -36,7 +36,7 @@ This file is the project's spine. It serves three purposes:
 - `crates/x86_64/src/task/` — scheduler mechanics and process lifecycle operations.
 - `crates/kernel-core/` — shared kernel code, including descriptor slots, open files, the inode cache, and ext2.
 - `crates/armv7/` — shared ARMv7 reset, memory management, and scheduling.
-- `crates/pl011/` — polling UART driver shared by both ARM kernels and the Pi bootloader.
+- `crates/armv7/src/drivers/pl011.rs` — polling UART driver shared by both ARM kernels and the Pi bootloader.
 - `crates/arm-virt/` — QEMU `virt` kernel and device adapters.
 - `crates/pi2/` — Raspberry Pi 2B kernel, firmware configuration, and device adapters.
 - `tests/` — external behavioral test drivers and user-space fixture programs.

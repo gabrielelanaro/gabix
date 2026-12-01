@@ -14,21 +14,20 @@ struct HeapStorage([u8; HEAP_SIZE]);
 
 static mut HEAP_STORAGE: HeapStorage = HeapStorage([0; HEAP_SIZE]);
 
-struct IrqLockedHeap {
+pub struct IrqLockedHeap {
     inner: LockedHeap,
 }
 
 impl IrqLockedHeap {
-    const fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self {
             inner: LockedHeap::empty(),
         }
     }
 
-    /// Safety: the writable region must belong exclusively to this heap and
-    /// remain valid for every allocation until the kernel stops using it.
-    unsafe fn init(&self, start: *mut u8, size: usize) {
-        without_interrupts(|| self.inner.lock().init(start, size));
+    /// Safety: initialize the static kernel heap exactly once, before allocating.
+    pub unsafe fn init(&'static self) {
+        without_interrupts(|| self.inner.lock().init(core::ptr::addr_of_mut!(HEAP_STORAGE).cast::<u8>(), HEAP_SIZE));
     }
 }
 
@@ -56,14 +55,4 @@ unsafe impl GlobalAlloc for IrqLockedHeap {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         without_interrupts(|| self.inner.dealloc(ptr, layout));
     }
-}
-
-#[global_allocator]
-static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
-
-pub unsafe fn init() {
-    ALLOCATOR.init(
-        core::ptr::addr_of_mut!(HEAP_STORAGE).cast::<u8>(),
-        HEAP_SIZE,
-    );
 }

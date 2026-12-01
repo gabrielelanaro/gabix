@@ -3,7 +3,7 @@ pub mod tcp;
 #[cfg(feature = "pi-sd-transfer")]
 pub mod wifi;
 
-use crate::console::Pl011;
+use gabix_armv7::drivers::pl011::Pl011;
 use crate::{memory, user, write_line};
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 

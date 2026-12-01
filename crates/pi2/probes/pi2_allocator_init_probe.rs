@@ -4,7 +4,11 @@
 #[path = "../src/memory_layout.rs"]
 mod memory_layout;
 
-use gabix_armv7::allocator;
+use gabix_armv7::allocator::IrqLockedHeap;
+
+#[global_allocator]
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
 use gabix_armv7::memory;
 
 use core::panic::PanicInfo;
@@ -36,7 +40,7 @@ extern "C" fn pi2_allocator_init_probe_main() -> ! {
     }
 
     unsafe {
-        allocator::init();
+        ALLOCATOR.init();
     }
     write_byte(b'I');
     loop {

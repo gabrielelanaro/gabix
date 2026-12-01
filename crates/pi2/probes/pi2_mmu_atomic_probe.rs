@@ -7,6 +7,11 @@ mod memory_layout;
 // This single-core probe attempts one 0 -> 1 compare/exchange. L means success;
 // E means failure or panic. It does not test contention or multi-core ordering.
 // The assembly entry arms a five-second watchdog and inherits UART setup.
+use gabix_armv7::allocator::IrqLockedHeap;
+
+#[global_allocator]
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
 use gabix_armv7::memory;
 
 use core::panic::PanicInfo;

@@ -1,5 +1,3 @@
-#![no_std]
-
 use gabix_kernel::BootConsole;
 
 // Register offsets below are word indices because base points to u32.

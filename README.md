@@ -27,7 +27,7 @@ Types and functions can live together in the module that owns their state.
 | QEMU virt device registers or board wiring | `crates/arm-virt/src/` |
 | Pi 2 hardware, firmware, or board policy | `crates/pi2/src/` |
 | ARMv7 registers, exception frames, or an implementation common to both ARM boards | `crates/armv7/src/` |
-| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/pl011/src/` |
+| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/armv7/src/drivers/pl011.rs` |
 | x86 CPU state, boot, or devices | `crates/x86_64/src/` |
 | A portable kernel interface or behavior shared across targets | `crates/kernel-core/src/` |
 
@@ -92,7 +92,7 @@ For optimized builds, pass `--release` to Cargo or set `GABIX_ARM_PROFILE=releas
 for the Pi build script. The
 ARM builds select separate board packages, `gabix-arm-virt` and `gabix-arm-pi2`.
 Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloader
-share the polling UART driver in `crates/pl011/`. The bootloader owns the Pi timer
+share the polling UART driver in `crates/armv7/src/drivers/pl011.rs`. The bootloader owns the Pi timer
 and its serial upload deadlines.
 
 To assemble a bootable Raspberry Pi 2B SD image, run:

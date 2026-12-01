@@ -3,7 +3,7 @@
 
 use core::arch::asm;
 use core::panic::PanicInfo;
-use gabix_pl011::Pl011;
+use gabix_armv7::drivers::pl011::Pl011;
 #[cfg(feature = "pi-sd-loader")]
 #[path = "../../drivers/mailbox.rs"]
 mod mailbox;

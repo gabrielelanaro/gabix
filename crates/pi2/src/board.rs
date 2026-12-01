@@ -22,8 +22,13 @@ mod user_upload;
 
 mod memory_layout;
 
-use gabix_armv7::{allocator, console, memory, network, process, scheduler, user};
-use console::Pl011;
+use gabix_armv7::allocator::IrqLockedHeap;
+
+#[global_allocator]
+static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+
+use gabix_armv7::{console, memory, network, process, scheduler, user};
+use gabix_armv7::drivers::pl011::Pl011;
 use core::alloc::Layout;
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -102,7 +107,7 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
     if memory::enable_identity_mapping(memory_layout::MEMORY) {
         write_line(console, b"gabix raspi2b memory mapped");
     }
-    allocator::init();
+    ALLOCATOR.init();
     #[cfg(feature = "pi-sd-transfer")]
     {
         drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
