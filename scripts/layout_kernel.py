@@ -6,12 +6,12 @@ import re
 import tomllib
 from pathlib import Path, PurePosixPath
 
-ARM = "crates/armv7/"
-ARM_VIRT = "crates/arm-virt/"
-PI2 = "crates/pi2/"
+ARM = "crates/gabix-armv7/"
+ARM_VIRT = "crates/gabix-arm-virt/"
+PI2 = "crates/gabix-arm-pi2/"
 ARM_PACKAGES = (ARM, ARM_VIRT, PI2)
-X86 = "crates/x86_64/"
-CORE = "crates/kernel-core/"
+X86 = "crates/gabix-x86_64/"
+CORE = "crates/gabix-kernel/"
 RULES = {
     "kernel.root-package": "Place target kernel packages under crates/<architecture>/.",
     "kernel.cargo-scope": "Scope target-specific runner and linker settings to their target.",

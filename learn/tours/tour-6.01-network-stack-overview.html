@@ -45,7 +45,7 @@
     <h1 class="lesson-title">Code Tour - Find the Network Card</h1>
     <p class="lesson-subtitle">The first networking build step is a hardware proof: QEMU attaches a virtio-net card, PCI sees it, and the kernel prints its BARs.</p>
     <div class="lesson-meta">
-      <span><strong>Files</strong> <code>tests/common.sh</code>, <code>src/pci.rs</code>, <code>crates/x86_64/src/main.rs</code></span>
+      <span><strong>Files</strong> <code>tests/common.sh</code>, <code>src/pci.rs</code>, <code>crates/gabix-x86_64/src/main.rs</code></span>
       <span><strong>Test</strong> <code>tests/test_virtio_net_probe.sh</code></span>
     </div>
   </header>
@@ -129,13 +129,13 @@ the block device path still boots and runs user code</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">19.4</span><span class="tour-step-title">Print the network card during boot</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/main.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/main.rs</code></div>
     <p>
       After the block device setup, boot asks for virtio-net device
       <code>0x1041</code>. If it is present, the kernel prints its location
       and decodes its six BAR slots.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/main.rs</span><span class="snippet-what">Lesson 19 probe</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/main.rs</span><span class="snippet-what">Lesson 19 probe</span></div>
 <pre><span class="k">match</span> pci::find_virtio_device(pci::<span class="t">VIRTIO_NET_NON_TRANSITIONAL</span>) {
     <span class="t">Some</span>(dev) =&gt; {
         println!(<span class="s">"[pci] virtio-net found at {:02x}:{:02x}.{} device={:04x}"</span>,

@@ -494,12 +494,12 @@
 
   <p>
     That's what <code>map_mmio(phys, size)</code> in
-    <code>crates/x86_64/src/memory.rs</code> does &mdash; explicitly create the page
+    <code>crates/gabix-x86_64/src/memory.rs</code> does &mdash; explicitly create the page
     table entries for an MMIO region:
   </p>
 
   <div class="snippet-meta">
-    <span class="snippet-file">crates/x86_64/src/memory.rs</span>
+    <span class="snippet-file">crates/gabix-x86_64/src/memory.rs</span>
     <span class="snippet-what">— map_mmio: bridge the gap between device and CPU</span>
   </div>
 <pre><span class="k">pub fn</span> <span class="f">map_mmio</span>(phys_start: <span class="t">u64</span>, size: <span class="t">u64</span>) -&gt; <span class="t">u64</span> {

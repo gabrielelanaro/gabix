@@ -45,7 +45,7 @@
     <h1 class="lesson-title">Code Tour - Inherit, Exit, Reap</h1>
     <p class="lesson-subtitle">A guided pass through the small pieces that make forked files, exit cleanup, and wait-by-PID work together.</p>
     <div class="lesson-meta">
-      <span><strong>Files</strong> <code>src/fs.rs</code>, <code>crates/x86_64/src/task.rs</code>, <code>crates/x86_64/src/syscall.rs</code></span>
+      <span><strong>Files</strong> <code>src/fs.rs</code>, <code>crates/gabix-x86_64/src/task.rs</code>, <code>crates/gabix-x86_64/src/syscall.rs</code></span>
       <span><strong>Test</strong> <code>tests/test_inherit_wait.sh</code></span>
     </div>
   </header>
@@ -91,13 +91,13 @@ parent reads " disk", proving the child advanced the shared cursor</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">18.2</span><span class="tour-step-title">Give the child inherited files</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/task.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/task.rs</code></div>
     <p>
       <code>spawn_fork_child</code> already builds the child process. It now
       reads the parent process, clones the parent's FD table, and passes that
       table into <code>Process::new</code>.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">fork child process setup</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/task.rs</span><span class="snippet-what">fork child process setup</span></div>
 <pre><span class="k">let</span> child_fd_table = table
     .get(parent_pid)
     .expect(<span class="s">"spawn_fork_child: parent process missing"</span>)
@@ -118,13 +118,13 @@ parent reads " disk", proving the child advanced the shared cursor</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">18.3</span><span class="tour-step-title">Close files during exit</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/task.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/task.rs</code></div>
     <p>
       <code>mark_current_zombie</code> sets the exit code and replaces the
       process FD table with an empty table. The old table drops after the
       process-table lock is released.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">release open descriptors</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/task.rs</span><span class="snippet-what">release open descriptors</span></div>
 <pre><span class="k">let</span> closed_fds = proc.fd_table.open_count();
 <span class="k">let</span> old_fd_table = core::mem::replace(
     &amp;<span class="k">mut</span> proc.fd_table,
@@ -140,13 +140,13 @@ drop(old_fd_table);</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">18.4</span><span class="tour-step-title">Wait for one child or any child</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/syscall.rs</code>, <code>crates/x86_64/src/task.rs</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/syscall.rs</code>, <code>crates/gabix-x86_64/src/task.rs</code></div>
     <p>
       The syscall layer reads two arguments: target PID in <code>rdi</code>,
       status pointer in <code>rsi</code>. <code>u64::MAX</code> means any child.
       A positive PID means that exact child.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/task.rs</span><span class="snippet-what">wait target</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/task.rs</span><span class="snippet-what">wait target</span></div>
 <pre><span class="k">pub enum</span> <span class="t">WaitTarget</span> {
     <span class="t">Any</span>,
     <span class="t">Specific</span>(<span class="t">Pid</span>),

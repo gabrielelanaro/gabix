@@ -183,7 +183,7 @@
       <div class="recipe-step">
         <div class="recipe-num">31.1</div>
         <div class="recipe-body">
-          <strong>TCP header build/parse.</strong> Add <code>crates/x86_64/src/net/tcp.rs</code> with a <code>TcpHeader</code> struct and <code>build</code>/<code>parse</code> functions covering the 20 fixed bytes. Reuse the existing <code>crates/kernel-core/src/net/checksum.rs</code> with a TCP pseudo-header (source IP, dest IP, zero byte, protocol <code>6</code>, TCP length). Demux protocol <code>6</code> from the existing IPv4 receive path. Verify by building a SYN segment in a unit fixture and dumping the bytes.
+          <strong>TCP header build/parse.</strong> Add <code>crates/gabix-x86_64/src/net/tcp.rs</code> with a <code>TcpHeader</code> struct and <code>build</code>/<code>parse</code> functions covering the 20 fixed bytes. Reuse the existing <code>crates/gabix-kernel/src/net/checksum.rs</code> with a TCP pseudo-header (source IP, dest IP, zero byte, protocol <code>6</code>, TCP length). Demux protocol <code>6</code> from the existing IPv4 receive path. Verify by building a SYN segment in a unit fixture and dumping the bytes.
         </div>
       </div>
 

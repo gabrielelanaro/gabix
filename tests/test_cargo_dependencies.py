@@ -32,7 +32,7 @@ arm-virt = ["kernel-core"]
                 if name != "kernel-core":
                     manifest += '[dependencies]\nkernel-core = { path = "../kernel-core" }\n'
                 (crate / "Cargo.toml").write_text(manifest)
-            shutil.copy(REPO / "crates/kernel-core/build.rs", root / "crates/kernel-core")
+            shutil.copy(REPO / "crates/gabix-kernel/build.rs", root / "crates/kernel-core")
 
             def build():
                 return subprocess.run(

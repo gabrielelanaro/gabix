@@ -446,7 +446,7 @@
       <span class="tour-step-title">virtio-blk request header struct</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/virtio.rs</code> (new struct, new constants), <code>crates/x86_64/src/main.rs</code> (size assertion)
+      <strong>Files:</strong> <code>src/virtio.rs</code> (new struct, new constants), <code>crates/gabix-x86_64/src/main.rs</code> (size assertion)
     </div>
 
     <p>
@@ -501,7 +501,7 @@
       <span class="tour-step-title">BlkBuffers — DMA-able buffer bundle</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/virtio.rs</code> (new struct), <code>crates/x86_64/src/main.rs</code> (allocate)
+      <strong>Files:</strong> <code>src/virtio.rs</code> (new struct), <code>crates/gabix-x86_64/src/main.rs</code> (allocate)
     </div>
 
     <p>
@@ -557,7 +557,7 @@
       <span class="tour-step-title">Build the 3-descriptor read chain</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/virtio.rs</code> (new method on VirtQueue), <code>crates/x86_64/src/main.rs</code> (write header + build chain)
+      <strong>Files:</strong> <code>src/virtio.rs</code> (new method on VirtQueue), <code>crates/gabix-x86_64/src/main.rs</code> (write header + build chain)
     </div>
 
     <p>
@@ -595,7 +595,7 @@
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— set up the header content + build the chain</span>
     </div>
 <pre><span class="k">let</span> req = virtio::<span class="t">VirtioBlkReq</span>::new_read(<span class="n">0</span>);  <span class="c">// type=IN, sector=0</span>
@@ -624,7 +624,7 @@ buffers.write_header(&amp;req);
       <span class="tour-step-title">Submit, kick, poll; verify bytes</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/virtio.rs</code> (added <code>debug_state</code> diagnostic), <code>crates/x86_64/src/main.rs</code> (kick + poll loop, verification)
+      <strong>Files:</strong> <code>src/virtio.rs</code> (added <code>debug_state</code> diagnostic), <code>crates/gabix-x86_64/src/main.rs</code> (kick + poll loop, verification)
     </div>
 
     <p>
@@ -634,7 +634,7 @@ buffers.write_header(&amp;req);
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— submit, kick, poll up to 200000 times</span>
     </div>
 <pre><span class="k">let</span> (a, u, l) = queue.debug_state();
@@ -698,7 +698,7 @@ virtio_dev.kick();
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— verify status byte + data signature</span>
     </div>
 <pre><span class="k">let</span> status = buffers.read_status();
@@ -744,7 +744,7 @@ queue.free_descriptor(<span class="n">61</span>);</pre>
   </ul>
 
   <p>
-    <strong><code>crates/x86_64/src/main.rs</code></strong> got a Lesson 8 test block
+    <strong><code>crates/gabix-x86_64/src/main.rs</code></strong> got a Lesson 8 test block
     after Lesson 7's: allocate buffers, write header, build chain,
     submit, kick, poll, verify, free.
   </p>

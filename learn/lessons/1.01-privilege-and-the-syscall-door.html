@@ -32,10 +32,10 @@
 
 <p>ARM uses the word <em>modes</em> instead of rings, and there are more of them, but the idea is identical. One mode — <strong>User mode</strong> — is the only unprivileged one; the program runs there. The rest are privileged and owned by the kernel: <strong>Supervisor mode</strong> for ordinary kernel code, <strong>IRQ mode</strong> for interrupt handlers, and a few others for handling errors. The mode the CPU is in right now is a five-bit field at the bottom of a register called the Current Program Status Register, or <strong>CPSR</strong>.</p>
 
-<p>One ARM detail has no direct x86 parallel and matters when you read the code. Each privileged mode comes with its own private copy of two registers: the stack pointer (<code>sp</code>) and the link register (<code>lr</code>, which holds return addresses). When the CPU enters IRQ mode, it switches to IRQ mode's <code>sp</code> and <code>lr</code> automatically — the interrupt handler gets a fresh stack without having to save the old one. That is why gabix's first code, in <code>crates/armv7/src/boot.S</code>, deliberately switches into IRQ mode just to give it a stack, then switches back:</p>
+<p>One ARM detail has no direct x86 parallel and matters when you read the code. Each privileged mode comes with its own private copy of two registers: the stack pointer (<code>sp</code>) and the link register (<code>lr</code>, which holds return addresses). When the CPU enters IRQ mode, it switches to IRQ mode's <code>sp</code> and <code>lr</code> automatically — the interrupt handler gets a fresh stack without having to save the old one. That is why gabix's first code, in <code>crates/gabix-armv7/src/boot.S</code>, deliberately switches into IRQ mode just to give it a stack, then switches back:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/armv7/src/boot.S</span> · <span class="what">giving each mode its own stack</span></div>
+<div class="snip-meta"><span>crates/gabix-armv7/src/boot.S</span> · <span class="what">giving each mode its own stack</span></div>
 <pre><code>    cps   #0x12                <span class="c">@ change to IRQ mode</span>
     ldr   sp, =IRQ_STACK_TOP   <span class="c">@ give IRQ mode its own stack</span>
     cps   #0x13                <span class="c">@ change to Supervisor mode</span>
@@ -48,14 +48,14 @@
 
 <p>With the program held in ring 3 (or User mode), it cannot raise its own privilege — the privilege field is not an ordinary register it can write. So how does it ever call the kernel? Through one instruction the CPU treats specially.</p>
 
-<p>On x86 that instruction is <code>syscall</code>. Before any program can use it, the kernel writes the address of its handler into a special register — a model-specific register, or <strong>MSR</strong>, named <code>LSTAR</code> — and tells the CPU how to find a kernel stack. Then, when a ring-3 program runs <code>syscall</code>, the CPU does a controlled jump: it notes where to return, loads the handler address from <code>LSTAR</code> into the program counter, switches to ring 0, and starts running the handler. The program chose to run <code>syscall</code>; the CPU chose everything else. The syscall number rides in one register (<code>rax</code>), the arguments in a fixed set of others. (The x86 side you already built lives in <code>crates/x86_64/src/arch/syscall.rs</code>.)</p>
+<p>On x86 that instruction is <code>syscall</code>. Before any program can use it, the kernel writes the address of its handler into a special register — a model-specific register, or <strong>MSR</strong>, named <code>LSTAR</code> — and tells the CPU how to find a kernel stack. Then, when a ring-3 program runs <code>syscall</code>, the CPU does a controlled jump: it notes where to return, loads the handler address from <code>LSTAR</code> into the program counter, switches to ring 0, and starts running the handler. The program chose to run <code>syscall</code>; the CPU chose everything else. The syscall number rides in one register (<code>rax</code>), the arguments in a fixed set of others. (The x86 side you already built lives in <code>crates/gabix-x86_64/src/arch/syscall.rs</code>.)</p>
 
 <p>ARM's instruction is <code>svc</code> (it once stood for "supervisor call"; older assemblers spelled it <code>swi</code>). The setup differs: the kernel has already written the address of a small eight-entry table into a register called <strong>VBAR</strong> (Vector Base Address Register). When a User-mode program runs <code>svc</code>, the CPU saves the program's return address into the link register <code>lr</code>, saves the current mode (User) into a register called <strong>SPSR</strong> (Saved Program Status Register) — saved so the CPU can put itself back into User mode on the way out — switches to Supervisor mode, and jumps to the table entry reserved for <code>svc</code>. The syscall number rides in <code>r7</code> in gabix; the first arguments in <code>r0</code> through <code>r3</code>.</p>
 
 <p>Here is gabix's handler for that jump, with each line explained:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/armv7/src/boot.S</span> · <span class="what">the SVC (syscall) entry</span></div>
+<div class="snip-meta"><span>crates/gabix-armv7/src/boot.S</span> · <span class="what">the SVC (syscall) entry</span></div>
 <pre><code>.Lsvc:
     stmdb sp!, {r0-r12, lr}    <span class="c">@ push the program's registers onto the SVC stack</span>
     mov   r0,  sp              <span class="c">@ pass the Rust handler a pointer to those saved registers</span>
@@ -74,10 +74,10 @@
 
 <p>ARM has no dedicated "return from syscall" instruction; every exception return — syscalls included — reuses one mechanism. There is a <code>mov</code> instruction, and when its destination is the program counter <em>and</em> it carries the <code>s</code> suffix, the CPU does two things in a single step: it loads the program counter from <code>lr</code>, and it loads the CPSR from the SPSR — restoring the mode the CPU was in before the exception, which was User. That combined move-and-restore-mode is the entire return mechanism. The last line of the handler above, <code>movs pc, lr</code>, is it.</p>
 
-<p>The same line does the opposite job — the kernel's first deliberate drop into a fresh program. You can see it in <code>crates/armv7/src/user.rs</code>:</p>
+<p>The same line does the opposite job — the kernel's first deliberate drop into a fresh program. You can see it in <code>crates/gabix-armv7/src/user.rs</code>:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/armv7/src/user.rs</span> · <span class="what">the kernel enters a user program (comments added)</span></div>
+<div class="snip-meta"><span>crates/gabix-armv7/src/user.rs</span> · <span class="what">the kernel enters a user program (comments added)</span></div>
 <pre><code>pub unsafe extern "C" fn enter(entry: u32, stack: u32) -> ! {
     naked_asm!(
         "cpsid i",            <span class="c">// mask interrupts while we set up</span>
@@ -120,9 +120,9 @@
 <strong>Primary sources.</strong> The ARMv7-AR Architecture Reference Manual covers the exception model, the CPSR and SPSR, the <code>svc</code> instruction, and the exception-return mechanism (search the ARM ARM for "exception entry" and "exception return"). The Intel Software Developer's Manual, Volume 3, covers privilege levels and the <code>syscall</code>/<code>sysret</code> instructions. You do not need either open to follow this lesson — they are the references behind it.
 </div>
 
-<p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-explain the privilege field, trace a different gabix syscall through the handler, or show you the x86 counterpart in <code>crates/x86_64/src/arch/syscall.rs</code> line by line.</p>
+<p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-explain the privilege field, trace a different gabix syscall through the handler, or show you the x86 counterpart in <code>crates/gabix-x86_64/src/arch/syscall.rs</code> line by line.</p>
 
 </div><footer class="lesson-footer">
-<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://developer.arm.com/documentation/ddi0406/latest">ARMv7-AR Architecture Reference Manual</a> · <a href="https://www.intel.com/sdm">Intel SDM vol. 3</a> · gabix: <code>crates/armv7/src/{boot.S,syscall.rs,user.rs}</code>, <code>crates/x86_64/src/arch/syscall.rs</code></p></div>
+<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://developer.arm.com/documentation/ddi0406/latest">ARMv7-AR Architecture Reference Manual</a> · <a href="https://www.intel.com/sdm">Intel SDM vol. 3</a> · gabix: <code>crates/gabix-armv7/src/{boot.S,syscall.rs,user.rs}</code>, <code>crates/gabix-x86_64/src/arch/syscall.rs</code></p></div>
 <nav class="lesson-nav"><a href="0.01-the-arm-port.html">← 0.01 ARM port</a><a href="../reference/modules.html#m1">Module 1 ↑</a></nav>
 </footer></article></body></html>

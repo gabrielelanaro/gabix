@@ -96,7 +96,7 @@ sendto(fd 0) → UDP → IPv4 → virtio TX → host socket</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.1</span><span class="tour-step-title">An FD can name a socket</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../src/fs.rs">src/fs.rs</a>, <a href="../../crates/x86_64/src/process.rs">crates/x86_64/src/process.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../src/fs.rs">src/fs.rs</a>, <a href="../../crates/gabix-x86_64/src/process.rs">crates/gabix-x86_64/src/process.rs</a></div>
       <p>The existing VFS already gives each process an FD table. The implementation changes the table value from “file only” to an enum that can hold a file or a socket. The integer interface stays process-local.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../src/fs.rs">src/fs.rs</a><span class="snippet-what">one FD table, two object kinds</span></div>
 <pre data-lang="rust"><span class="k">pub enum</span> <span class="t">OpenObject</span> {
@@ -112,9 +112,9 @@ sendto(fd 0) → UDP → IPv4 → virtio TX → host socket</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.2</span><span class="tour-step-title">The socket owns queue state</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/net/socket.rs">crates/x86_64/src/net/socket.rs</a>, <a href="../../crates/x86_64/src/net/mod.rs">crates/x86_64/src/net/mod.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/net/socket.rs">crates/gabix-x86_64/src/net/socket.rs</a>, <a href="../../crates/gabix-x86_64/src/net/mod.rs">crates/gabix-x86_64/src/net/mod.rs</a></div>
       <p><code>UdpSocket</code> stores the state that belongs to one user-visible endpoint. The receive queue owns complete datagrams, including the sender needed for the echo reply.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/net/socket.rs">crates/x86_64/src/net/socket.rs</a><span class="snippet-what">socket state and global port lookup</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/net/socket.rs">crates/gabix-x86_64/src/net/socket.rs</a><span class="snippet-what">socket state and global port lookup</span></div>
 <pre data-lang="rust"><span class="k">pub struct</span> <span class="t">Datagram</span> {
     <span class="k">pub</span> sender: <span class="t">Endpoint</span>,
     <span class="k">pub</span> payload: <span class="t">Vec</span>&lt;<span class="t">u8</span>&gt;,
@@ -133,9 +133,9 @@ sendto(fd 0) → UDP → IPv4 → virtio TX → host socket</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.3</span><span class="tour-step-title">bind gives the socket a local port</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a>, <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a></div>
       <p>The user fixture builds a small IPv4 address structure. The kernel validates it, looks up fd 0 as a socket, records port 5555, and publishes the socket in <code>PORTS</code>.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a><span class="snippet-what">validate the address and bind the typed FD</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a><span class="snippet-what">validate the address and bind the typed FD</span></div>
 <pre data-lang="rust"><span class="k">fn</span> <span class="f">sys_bind</span>(fd: <span class="t">u64</span>, addr: <span class="t">u64</span>, addr_len: <span class="t">u64</span>) -&gt; <span class="t">u64</span> {
     <span class="k">let</span> <span class="t">Some</span>(endpoint) = <span class="f">read_sockaddr</span>(addr, addr_len) <span class="k">else</span> {
         <span class="k">return</span> <span class="t">u64</span>::<span class="t">MAX</span>;
@@ -150,9 +150,9 @@ sendto(fd 0) → UDP → IPv4 → virtio TX → host socket</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.4</span><span class="tour-step-title">The syscall entry preserves six arguments</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a>, <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a></div>
       <p>Linux-style <code>recvfrom</code> and <code>sendto</code> need six arguments. The syscall entry saves registers <code>r10</code>, <code>r8</code>, and <code>r9</code> before the handler uses them for kernel work.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/syscall.rs">syscall_entry</a><span class="snippet-what">save arguments 4–6 before changing register state</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">syscall_entry</a><span class="snippet-what">save arguments 4–6 before changing register state</span></div>
 <pre data-lang="asm">mov [{arg4_save}], r10
 mov [{arg5_save}], r8
 mov [{arg6_save}], r9
@@ -167,9 +167,9 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.5</span><span class="tour-step-title">recvfrom parks the current task</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a>, <a href="../../crates/x86_64/src/task.rs">crates/x86_64/src/task.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../crates/gabix-x86_64/src/task.rs">crates/gabix-x86_64/src/task.rs</a></div>
       <p><code>sys_recvfrom</code> first tries the queue. An empty queue enters a short interrupt-disabled region that checks the queue again, records the waiter, and marks the task blocked. That ordering closes the lost-wakeup window.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/syscall.rs">sys_recvfrom</a><span class="snippet-what">pop, atomically register, block, yield, retry</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">sys_recvfrom</a><span class="snippet-what">pop, atomically register, block, yield, retry</span></div>
 <pre data-lang="rust"><span class="k">loop</span> {
     <span class="k">if let</span> <span class="t">Some</span>(datagram) = socket.<span class="f">pop</span>() {
         <span class="c">// copy payload and sender to validated user buffers</span>
@@ -192,7 +192,7 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.6</span><span class="tour-step-title">The network worker delivers and wakes</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../src/virtio.rs">src/virtio.rs</a>, <a href="../../crates/x86_64/src/net/udp.rs">crates/x86_64/src/net/udp.rs</a>, <a href="../../crates/x86_64/src/net/socket.rs">crates/x86_64/src/net/socket.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../src/virtio.rs">src/virtio.rs</a>, <a href="../../crates/gabix-x86_64/src/net/udp.rs">crates/gabix-x86_64/src/net/udp.rs</a>, <a href="../../crates/gabix-x86_64/src/net/socket.rs">crates/gabix-x86_64/src/net/socket.rs</a></div>
       <p>The network worker keeps polling the device while the echo task is blocked. The RX dispatcher turns the frame into an owned <code>UdpPacket</code>, then hands the destination port and sender endpoint to the socket layer.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../src/virtio.rs">network_worker</a><span class="snippet-what">poll RX, then yield so blocked work can wake</span></div>
 <pre data-lang="rust"><span class="k">pub unsafe extern</span> <span class="s">"C"</span> <span class="k">fn</span> <span class="f">network_worker</span>() {
@@ -201,7 +201,7 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
         crate::task::<span class="f">yield_now</span>();
     }
 }</pre>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/net/socket.rs">deliver</a><span class="snippet-what">queue the complete message and wake its waiter</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/net/socket.rs">deliver</a><span class="snippet-what">queue the complete message and wake its waiter</span></div>
 <pre data-lang="rust"><span class="k">pub fn</span> <span class="f">deliver</span>(port: <span class="t">u16</span>, sender: <span class="t">Endpoint</span>, payload: &amp;[<span class="t">u8</span>]) -&gt; <span class="t">bool</span> {
     <span class="k">let</span> socket = <span class="t">PORTS</span>.<span class="f">lock</span>().<span class="f">get</span>(&amp;port).<span class="f">and_then</span>(<span class="t">Weak</span>::<span class="f">upgrade</span>);
     <span class="k">let</span> waiter = { <span class="c">/* push Datagram, take waiter PID */</span> };
@@ -213,9 +213,9 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.7</span><span class="tour-step-title">sendto rebuilds the reply from the returned endpoint</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a>, <a href="../../src/virtio.rs">src/virtio.rs</a>, <a href="../../crates/x86_64/src/net/udp.rs">crates/x86_64/src/net/udp.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../src/virtio.rs">src/virtio.rs</a>, <a href="../../crates/gabix-x86_64/src/net/udp.rs">crates/gabix-x86_64/src/net/udp.rs</a></div>
       <p>The user program keeps the sender address written by <code>recvfrom</code>. <code>sendto</code> validates that destination, reads the user payload, and passes the local bound port plus destination endpoint to the existing UDP transmit path.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/syscall.rs">sys_sendto</a><span class="snippet-what">FD lookup, user buffer, destination, existing TX path</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">sys_sendto</a><span class="snippet-what">FD lookup, user buffer, destination, existing TX path</span></div>
 <pre data-lang="rust"><span class="k">let</span> <span class="t">Some</span>(socket) = <span class="f">get_socket</span>(fd) <span class="k">else</span> {
     <span class="k">return</span> <span class="t">u64</span>::<span class="t">MAX</span>;
 };
@@ -230,7 +230,7 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.8</span><span class="tour-step-title">The ring-3 fixture proves the ownership chain</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../crates/x86_64/src/main.rs">crates/x86_64/src/main.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a></div>
       <p>The fixture uses Linux syscall numbers directly. It binds port 5555, receives two datagrams, sends each one back to the returned address, prints a success marker, and exits.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../tests/fixtures/udp_echo.rs">udp_echo.elf</a><span class="snippet-what">the complete ring-3 loop</span></div>
 <pre data-lang="rust"><span class="k">let</span> fd = <span class="f">syscall3</span>(<span class="n">41</span>, AF_INET, SOCK_DGRAM, <span class="n">0</span>);
@@ -242,7 +242,7 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 }
 
 <span class="f">write</span>(b<span class="s">"[echo_server] echoed two datagrams from ring 3\n"</span>);</pre>
-      <p><code>scripts/make-disk.sh</code> cross-compiles the fixture and writes <code>/udp_echo.elf</code> into ext2. <code>crates/x86_64/src/main.rs</code> selects it under <code>test-udp</code> and starts the network worker.</p>
+      <p><code>scripts/make-disk.sh</code> cross-compiles the fixture and writes <code>/udp_echo.elf</code> into ext2. <code>crates/gabix-x86_64/src/main.rs</code> selects it under <code>test-udp</code> and starts the network worker.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../tests/test_udp.sh">tests/test_udp.sh</a><span class="snippet-what">host sends two messages and checks exact replies</span></div>
 <pre data-lang="python">sock.sendto(b<span class="s">"hello from lesson 26"</span>, (<span class="s">"127.0.0.1"</span>, <span class="n">5555</span>))
 reply, address = sock.recvfrom(<span class="n">2048</span>)

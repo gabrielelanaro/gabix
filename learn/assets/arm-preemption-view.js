@@ -56,7 +56,7 @@
     const source = get('source');
     const paths = {'boot.S':'boot.S','scheduler.rs':'scheduler.rs','context.rs':'context.rs','main.rs':'main.rs'};
     source.hidden = !paths[state.source];
-    if (paths[state.source]) { source.href = state.source === 'boot.S' ? '../../crates/armv7/src/boot.S' : `../../crates/armv7/src/${paths[state.source]}`; source.textContent = `Read ${state.source}`; }
+    if (paths[state.source]) { source.href = state.source === 'boot.S' ? '../../crates/gabix-armv7/src/boot.S' : `../../crates/gabix-armv7/src/${paths[state.source]}`; source.textContent = `Read ${state.source}`; }
     const quiz = get('quiz'); quiz.replaceChildren(); quiz.hidden = !state.quiz;
     if (state.quiz) {
       quiz.append(node('h3', 'Predict before the next step'), node('p', state.quiz.question));

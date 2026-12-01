@@ -12,7 +12,7 @@ json-target-spec = true
 
 [build]
 # Use our custom target by default so `cargo build` works without `--target`.
-target = "crates/x86_64/x86_64-gabix.json"
+target = "crates/gabix-x86_64/x86_64-gabix.json"
 
 [target.x86_64-gabix]
 # When `cargo run` is invoked for a no-OS target, run the binary through
@@ -38,4 +38,4 @@ rustflags = ["-C", "relocation-model=static"]
 [alias]
 build-pi2 = ["build", "-p", "gabix-arm-pi2", "--bin", "gabix-arm-pi2", "--target", "armv7a-none-eabihf", "--target-dir", "target/pi2b"]
 build-arm-virt = ["build", "-p", "gabix-arm-virt", "--bin", "gabix-arm-virt", "--target", "armv7a-none-eabihf", "--target-dir", "target/arm-virt"]
-build-x86 = ["build", "-p", "gabix-x86_64", "--target", "crates/x86_64/x86_64-gabix.json", "--target-dir", "target/x86"]
+build-x86 = ["build", "-p", "gabix-x86_64", "--target", "crates/gabix-x86_64/x86_64-gabix.json", "--target-dir", "target/x86"]

@@ -20,6 +20,9 @@ def main():
         errors.append(f"{name}: workspace members and dependency policy must match")
     for package in packages:
         name = package["name"]
+        directory = Path(package["manifest_path"]).parent
+        if directory != root / "crates" / name:
+            errors.append(f"{name}: place this package in crates/{name}/")
         permitted = set(allowed.get(name, []))
         for unknown in sorted(permitted - members):
             errors.append(f"{name}: unknown package in dependency policy: {unknown}")

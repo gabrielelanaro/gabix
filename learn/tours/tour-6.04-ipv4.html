@@ -91,9 +91,9 @@
     <p>
       Short answer: the code added for Lesson 23 is larger than the
       first tour showed. The new kernel behavior lives in
-      <code>crates/kernel-core/src/net/checksum.rs</code>, <code>crates/x86_64/src/net/ipv4.rs</code>,
-      <code>src/virtio.rs</code>, <code>crates/x86_64/src/syscall.rs</code>, and
-      <code>crates/x86_64/src/main.rs</code>. The end-to-end packet proof starts in
+      <code>crates/gabix-kernel/src/net/checksum.rs</code>, <code>crates/gabix-x86_64/src/net/ipv4.rs</code>,
+      <code>src/virtio.rs</code>, <code>crates/gabix-x86_64/src/syscall.rs</code>, and
+      <code>crates/gabix-x86_64/src/main.rs</code>. The end-to-end packet proof starts in
       <code>/net_smoke.elf</code>.
     </p>
   </div>
@@ -110,22 +110,22 @@
         <td>Execs the network smoke-test user program for the QEMU packet proof.</td>
       </tr>
       <tr>
-        <td><code>crates/x86_64/src/net/mod.rs</code></td>
+        <td><code>crates/gabix-x86_64/src/net/mod.rs</code></td>
         <td>Exports <code>checksum</code> and <code>ipv4</code>.</td>
         <td>Lets the kernel call <code>net::checksum</code> and <code>net::ipv4</code> from boot and virtio-net code.</td>
       </tr>
       <tr>
-        <td><code>crates/x86_64/src/net/ethernet.rs</code></td>
+        <td><code>crates/gabix-x86_64/src/net/ethernet.rs</code></td>
         <td>Adds <code>ETHERTYPE_IPV4 = 0x0800</code>.</td>
         <td>Names the Ethernet demux value for IPv4 frames.</td>
       </tr>
       <tr>
-        <td><code>crates/kernel-core/src/net/checksum.rs</code></td>
+        <td><code>crates/gabix-kernel/src/net/checksum.rs</code></td>
         <td>Adds <code>internet_checksum</code> and carry folding.</td>
         <td>Computes and verifies IPv4 header checksums. ICMP and UDP can reuse it later.</td>
       </tr>
       <tr>
-        <td><code>crates/x86_64/src/net/ipv4.rs</code></td>
+        <td><code>crates/gabix-x86_64/src/net/ipv4.rs</code></td>
         <td>Adds constants, <code>Ipv4Header</code>, <code>parse</code>, <code>build</code>, and <code>payload_len</code>.</td>
         <td>Owns the 20-byte IPv4 header rules.</td>
       </tr>
@@ -135,12 +135,12 @@
         <td>Connects IPv4 to the real virtio-net TX/RX path and lets syscall code borrow the initialized device.</td>
       </tr>
       <tr>
-        <td><code>crates/x86_64/src/syscall.rs</code></td>
+        <td><code>crates/gabix-x86_64/src/syscall.rs</code></td>
         <td>Adds <code>SYS_NET_TX_TEST</code> and <code>SYS_NET_RX_WAIT</code>.</td>
         <td>Lets a ring-3 fixture trigger TX and RX without putting the packet proof in the boot path.</td>
       </tr>
       <tr>
-        <td><code>crates/x86_64/src/main.rs</code></td>
+        <td><code>crates/gabix-x86_64/src/main.rs</code></td>
         <td>Adds boot-time checksum/build/parse proof, installs the network device, and selects <code>/net_smoke.elf</code> under <code>test-net</code>.</td>
         <td>Keeps pure IPv4 parsing visible during boot and leaves packet actions to user code.</td>
       </tr>
@@ -210,18 +210,18 @@ host UDP 127.0.0.1:5555
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.1</span><span class="tour-step-title">Publish the new helpers</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/net/mod.rs</code>, <code>crates/x86_64/src/net/ethernet.rs</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/net/mod.rs</code>, <code>crates/gabix-x86_64/src/net/ethernet.rs</code></div>
     <p>
       Lesson 23 adds two network helper modules and one Ethernet
       demux constant. This is the smallest wiring layer: it makes
       the new code visible to the rest of the kernel.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/mod.rs</span><span class="snippet-what">new module exports</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/mod.rs</span><span class="snippet-what">new module exports</span></div>
 <pre data-lang="rust">pub mod arp;
 pub mod checksum;
 pub mod ethernet;
 pub mod ipv4;</pre>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ethernet.rs</span><span class="snippet-what">EtherType names</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/ethernet.rs</span><span class="snippet-what">EtherType names</span></div>
 <pre data-lang="rust">pub const ETHERNET_HEADER_LEN: usize = 14;
 pub const ETHERTYPE_IPV4: u16 = 0x0800;
 pub const ETHERTYPE_ARP: u16 = 0x0806;</pre>
@@ -229,14 +229,14 @@ pub const ETHERTYPE_ARP: u16 = 0x0806;</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.2</span><span class="tour-step-title">Compute the internet checksum</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/kernel-core/src/net/checksum.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-kernel/src/net/checksum.rs</code></div>
     <p>
       IPv4 protects its header with the internet checksum. The helper
       reads bytes as big-endian 16-bit words, folds overflow back into
       the low 16 bits, handles an odd trailing byte, then inverts the
       folded sum.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/kernel-core/src/net/checksum.rs</span><span class="snippet-what">full helper</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-kernel/src/net/checksum.rs</span><span class="snippet-what">full helper</span></div>
 <pre data-lang="rust">pub fn internet_checksum(data: &amp;[u8]) -&gt; u16 {
     let mut sum = 0u32;
     let mut i = 0;
@@ -271,13 +271,13 @@ fn fold_carry_once(sum: u32) -&gt; u32 {
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.3</span><span class="tour-step-title">Name the IPv4 constants and fields</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/ipv4.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/net/ipv4.rs</code></div>
     <p>
       The IPv4 module begins with names for the fixed 20-byte header,
       the outbound TTL, the fragment bits, and the protocol numbers
       mini-os will use in the next lessons.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ipv4.rs</span><span class="snippet-what">constants</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/ipv4.rs</span><span class="snippet-what">constants</span></div>
 <pre data-lang="rust">pub const IPV4_HEADER_LEN: usize = 20;
 pub const VERSION_IHL_NO_OPTIONS: u8 = 0x45;
 pub const DEFAULT_TTL: u8 = 64;
@@ -288,7 +288,7 @@ pub const FRAGMENT_OFFSET_MASK: u16 = 0x1fff;
 pub const PROTOCOL_ICMP: u8 = 1;
 pub const PROTOCOL_TCP: u8 = 6;
 pub const PROTOCOL_UDP: u8 = 17;</pre>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ipv4.rs</span><span class="snippet-what">parsed header shape</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/ipv4.rs</span><span class="snippet-what">parsed header shape</span></div>
 <pre data-lang="rust">pub struct Ipv4Header {
     pub total_len: u16,
     pub identification: u16,
@@ -303,13 +303,13 @@ pub const PROTOCOL_UDP: u8 = 17;</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.4</span><span class="tour-step-title">Parse and validate an inbound header</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/ipv4.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/net/ipv4.rs</code></div>
     <p>
       <code>Ipv4Header::parse</code> receives the whole IPv4 packet:
       header plus payload. It returns early on malformed input. Each
       early return is a small gate that keeps later code simple.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ipv4.rs</span><span class="snippet-what">validation gates</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/ipv4.rs</span><span class="snippet-what">validation gates</span></div>
 <pre data-lang="rust">if packet.len() &lt; IPV4_HEADER_LEN {
     return None;
 }
@@ -333,7 +333,7 @@ if checksum::internet_checksum(&amp;packet[..IPV4_HEADER_LEN]) != 0 {
       packet with More Fragments set, or a non-zero fragment offset,
       is left for a later reassembly lesson.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ipv4.rs</span><span class="snippet-what">fragment gate and field copy</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/ipv4.rs</span><span class="snippet-what">fragment gate and field copy</span></div>
 <pre data-lang="rust">let flags_fragment = u16::from_be_bytes([packet[6], packet[7]]);
 if flags_fragment &amp; FLAG_MORE_FRAGMENTS != 0 {
     return None;
@@ -350,13 +350,13 @@ dst_ip.copy_from_slice(&amp;packet[16..20]);</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.5</span><span class="tour-step-title">Build the outbound IPv4 header</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/net/ipv4.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/net/ipv4.rs</code></div>
     <p>
       <code>Ipv4Header::build</code> creates exactly 20 bytes. The
       checksum field is zero while the checksum is computed, then
       bytes 10 and 11 receive the result.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/net/ipv4.rs</span><span class="snippet-what">header builder</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/net/ipv4.rs</span><span class="snippet-what">header builder</span></div>
 <pre data-lang="rust">let mut header = [0u8; IPV4_HEADER_LEN];
 header[0] = VERSION_IHL_NO_OPTIONS;
 header[1] = 0;
@@ -496,14 +496,14 @@ fn dispatch_frame(&amp;mut self, frame: &amp;Frame) -&gt; NetRxEvent {
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.9</span><span class="tour-step-title">Keep boot to the pure IPv4 proof</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/main.rs</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/main.rs</code></div>
     <p>
       Boot still checks the checksum helper and the IPv4 header parser.
       It builds a small UDP-marked IPv4 header, verifies that the
       checksum folds to zero, parses the packet back, then installs the
       initialized network device for later syscall use.
     </p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/main.rs</span><span class="snippet-what">checksum and parse proof</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/main.rs</span><span class="snippet-what">checksum and parse proof</span></div>
 <pre data-lang="rust">let checksum = net::checksum::internet_checksum(&amp;[0x00, 0x01, 0xf2, 0x03]);
 println!("[ip] checksum example 00 01 f2 03 -&gt; 0x{:04X}", checksum);
 assert_eq!(checksum, 0x0dfb);
@@ -518,14 +518,14 @@ assert_eq!(net::checksum::internet_checksum(&amp;header), 0);
 
 let parsed = net::ipv4::Ipv4Header::parse(&amp;packet)
     .expect("built IPv4 header should parse");</pre>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/main.rs</span><span class="snippet-what">device handoff to syscall layer</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/main.rs</span><span class="snippet-what">device handoff to syscall layer</span></div>
 <pre data-lang="rust">println!("[net] *** first Ethernet frame received and RX buffer recycled ***");
 virtio::install_net_device(net);</pre>
   </div>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.10</span><span class="tour-step-title">Let a user program request TX and RX</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/syscall.rs</code>, <code>tests/fixtures/net_smoke.rs</code>, <code>scripts/make-disk.sh</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/syscall.rs</code>, <code>tests/fixtures/net_smoke.rs</code>, <code>scripts/make-disk.sh</code></div>
     <p>
       The network smoke fixture is a normal ring-3 ELF on the ext2
       disk. It prints a marker, calls a TX syscall, prints another
@@ -544,7 +544,7 @@ let rx_len = sys_net_rx_wait();
 if rx_len == 0 || rx_len == u64::MAX {
     fail(20, b"[net_smoke] ipv4 rx failed\n");
 }</pre>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/syscall.rs</span><span class="snippet-what">network syscall dispatch</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall.rs</span><span class="snippet-what">network syscall dispatch</span></div>
 <pre data-lang="rust">const SYS_NET_TX_TEST: u64 = 900;
 const SYS_NET_RX_WAIT: u64 = 901;
 
@@ -614,12 +614,12 @@ proof_count=$(grep -c "\[ip\] \*\*\* user-triggered host-forwarded UDP packet re
 
   <h2>What to Read in Order</h2>
   <p>
-    Start with <code>crates/kernel-core/src/net/checksum.rs</code>, then
-    <code>crates/x86_64/src/net/ipv4.rs</code>. After that, read
+    Start with <code>crates/gabix-kernel/src/net/checksum.rs</code>, then
+    <code>crates/gabix-x86_64/src/net/ipv4.rs</code>. After that, read
     <code>NetDevice::send_ipv4_packet</code> and
     <code>NetDevice::poll_rx</code> in <code>src/virtio.rs</code>, then
     <code>sys_net_tx_test</code> and <code>sys_net_rx_wait</code> in
-    <code>crates/x86_64/src/syscall.rs</code>, then <code>tests/fixtures/net_smoke.rs</code>.
+    <code>crates/gabix-x86_64/src/syscall.rs</code>, then <code>tests/fixtures/net_smoke.rs</code>.
     That order follows the packet from bytes to user-triggered device work.
   </p>
   </div>

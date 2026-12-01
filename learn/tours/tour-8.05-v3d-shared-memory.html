@@ -13,12 +13,12 @@
 <p>Read the shader record first. Its executable address explains why the DMA destination matters.</p>
 <h2>Find the two locations</h2>
 <p>The first pointer after the shader flags selects shader_storage through CODE_BUS. The edited template is labelled fragment_code in the data section. The executable destination reserves exactly its length.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d_lists.S#L3">crates/pi2/probes/v3d_lists.S · line 3</a> · Bus aliases</figcaption><pre><code>.equ BUS, 0xc0000000                <span class="c">// Direct bus addresses for control lists and data</span>
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d_lists.S#L3">crates/gabix-arm-pi2/probes/v3d_lists.S · line 3</a> · Bus aliases</figcaption><pre><code>.equ BUS, 0xc0000000                <span class="c">// Direct bus addresses for control lists and data</span>
 .equ CODE_BUS, 0x40000000           <span class="c">// QPU instruction fetch</span></code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d_lists.S#L47">crates/pi2/probes/v3d_lists.S · line 47</a> · Shader record</figcaption><pre><code>shader_record:
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d_lists.S#L47">crates/gabix-arm-pi2/probes/v3d_lists.S · line 47</a> · Shader record</figcaption><pre><code>shader_record:
     .byte 1, 24, 0, 3               <span class="c">// Single threaded, vertex stride 24, RGB varyings</span>
     .word shader_storage + CODE_BUS, 0, vertices + BUS</code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d_lists.S#L79">crates/pi2/probes/v3d_lists.S · line 79</a> · Workspace and destination</figcaption><pre><code>gpu_work:
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d_lists.S#L79">crates/gabix-arm-pi2/probes/v3d_lists.S · line 79</a> · Workspace and destination</figcaption><pre><code>gpu_work:
 tile_pool:  .space 16384
 tile_state: .space 4096
 pixels:     .space 16384
@@ -26,7 +26,7 @@ shader_storage: .space fragment_end - fragment_code
 .balign 64</code></pre></figure>
 <h2>Follow one DMA transfer</h2>
 <p>The driver supplies the source bus address, the executable destination through the coherent alias, and a byte count. The block pointer goes into the DMA controller before the channel starts. The caller waits for publish_shader before clearing V3D caches and starting the GPU.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L150">crates/pi2/probes/v3d.rs · line 150</a> · DMA control block</figcaption><pre><code><span class="c">// Reuse the aligned mailbox buffer after firmware has returned ownership.</span>
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d.rs#L150">crates/gabix-arm-pi2/probes/v3d.rs · line 150</a> · DMA control block</figcaption><pre><code><span class="c">// Reuse the aligned mailbox buffer after firmware has returned ownership.</span>
 let block = addr_of_mut!(MESSAGE.0).cast::&lt;u32&gt;();
 let start = addr_of!(fragment_code);
 let size = addr_of!(fragment_end) as usize - start as usize;
@@ -40,11 +40,11 @@ let words = [
     0,
     0,
 ];</code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L165">crates/pi2/probes/v3d.rs · line 165</a> · Publish and start</figcaption><pre><code>cache(block as usize, block as usize + 64, false);
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d.rs#L165">crates/gabix-arm-pi2/probes/v3d.rs · line 165</a> · Publish and start</figcaption><pre><code>cache(block as usize, block as usize + 64, false);
 write(CS + 4, bus(block.cast()));
 write(CS, WAIT_FOR_WRITES | ACTIVE);
 if !wait(|| read(CS) &amp; ACTIVE == 0) {</code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L260">crates/pi2/probes/v3d.rs · line 260</a> · Order before binning</figcaption><pre><code>if mode == 2 {
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d.rs#L260">crates/gabix-arm-pi2/probes/v3d.rs · line 260</a> · Order before binning</figcaption><pre><code>if mode == 2 {
     if let Err(error) = publish_shader() {
         return error;
     }

@@ -622,7 +622,7 @@
       <div class="recipe-num">1</div>
       <div class="recipe-body">
         <strong>Internet checksum utility.</strong>
-        New file: <code>crates/kernel-core/src/net/checksum.rs</code>. Function
+        New file: <code>crates/gabix-kernel/src/net/checksum.rs</code>. Function
         <code>pub fn internet_checksum(data: &amp;[u8]) -&gt; u16</code>
         implementing RFC 1071: sum 16-bit BE words with carry
         folding, then invert. The boot proof checks the four-byte
@@ -634,7 +634,7 @@
       <div class="recipe-num">2</div>
       <div class="recipe-body">
         <strong>Ipv4Header parse and validate.</strong>
-        New file: <code>crates/x86_64/src/net/ipv4.rs</code>. The parser accepts a
+        New file: <code>crates/gabix-x86_64/src/net/ipv4.rs</code>. The parser accepts a
         full IP packet, checks version 4, IHL 5, sane total length,
         checksum validity, and the fragment flags. A valid header
         returns an <code>Ipv4Header</code> with total length, TTL,

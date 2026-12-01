@@ -1,5 +1,5 @@
 //! Host test of the same frame-driven lease session used by ARM targets.
-#[path = "../crates/armv7/src/network.rs"]
+#[path = "../crates/gabix-armv7/src/network.rs"]
 mod network;
 use gabix_kernel::device::{EthernetFrame, FrameDevice};
 use gabix_kernel::net::stack::NetworkInterface;

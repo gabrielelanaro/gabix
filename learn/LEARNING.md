@@ -57,7 +57,7 @@ Start with the [seven VideoCore IV architecture lessons](lessons/videocore/index
 - [x] Drag the triangle from TigerVNC. V3D redraws its translated vertices on each move.
 - [x] Submit three vertices from an uploaded user program and verify two distinct triangle shapes on one Pi boot.
 
-The uploaded user program requests a draw and streams the completed pixels over TCP. TigerVNC displays the enlarged image and positions the hover dot. The x86 accepted-socket sender currently advances its sequence number without tracking the peer's window or retaining segments for retry (`crates/x86_64/src/net/tcp.rs:371`).
+The uploaded user program requests a draw and streams the completed pixels over TCP. TigerVNC displays the enlarged image and positions the hover dot. The x86 accepted-socket sender currently advances its sequence number without tracking the peer's window or retaining segments for retry (`crates/gabix-x86_64/src/net/tcp.rs:371`).
 
 ### TCP arc — the connection-oriented transport
 - [x] Lesson 31 TCP segment, three-way handshake, and first byte exchanged

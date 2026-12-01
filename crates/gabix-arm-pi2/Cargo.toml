@@ -93,8 +93,8 @@ required-features = ["pi-tools"]
 path = "probes/pi2_lan9512_receive_probe.rs"
 
 [dependencies]
-gabix-armv7 = { path = "../armv7" }
-gabix-kernel = { path = "../kernel-core", default-features = false, features = ["kernel"] }
+gabix-armv7 = { path = "../gabix-armv7" }
+gabix-kernel = { path = "../gabix-kernel", default-features = false, features = ["kernel"] }
 hmac = { version = "0.13", default-features = false, optional = true }
 sha2 = { version = "0.11", default-features = false, optional = true }
 

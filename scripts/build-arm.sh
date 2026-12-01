@@ -7,8 +7,8 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 platform=$1
-manifest="$repo_root/crates/pi2/Cargo.toml"
-linker_script="$repo_root/crates/armv7/linker.ld"
+manifest="$repo_root/crates/gabix-arm-pi2/Cargo.toml"
+linker_script="$repo_root/crates/gabix-armv7/linker.ld"
 profile=${GABIX_ARM_PROFILE:-debug}
 if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
     echo "GABIX_ARM_PROFILE must be debug or release" >&2
@@ -18,7 +18,7 @@ binary=pi2-board-check
 kernel_base=
 case "$platform" in
     virt)
-        manifest="$repo_root/crates/arm-virt/Cargo.toml"
+        manifest="$repo_root/crates/gabix-arm-virt/Cargo.toml"
         binary=gabix-arm-virt
         feature=
         image_name=kernel-virt.img

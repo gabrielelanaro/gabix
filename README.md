@@ -12,6 +12,8 @@ the current directory tree and its placement findings in `target/architecture-ma
 
 ## Where new modules go
 
+Place each workspace package in `crates/<package.name>/`, using the exact name from its Cargo manifest.
+
 Name each kernel package and its binary `gabix-<architecture>`, adding
 `-<board>` for board-specific kernels: `gabix-x86_64`,
 `gabix-arm-virt`, and `gabix-arm-pi2`.
@@ -19,7 +21,7 @@ Name each kernel package and its binary `gabix-<architecture>`, adding
 
 Choose the package that owns the behavior. Declare a module in its parent and
 give its source the same name. For example, the Pi's `crate::drivers::timer`
-lives at `crates/pi2/src/drivers/timer.rs`. A directory groups child modules.
+lives at `crates/gabix-arm-pi2/src/drivers/timer.rs`. A directory groups child modules.
 Types and functions can live together in the module that owns their state.
 
 For all file-backed Rust modules, `mod usb;` maps to either `usb.rs` or
@@ -40,15 +42,15 @@ module. Add a new subsystem to `scripts/lint-module-layout.py` when needed.
 
 | If the code needs… | Put it here |
 | --- | --- |
-| QEMU virt device registers or board wiring | `crates/arm-virt/src/` |
-| Pi 2 hardware, firmware, or board policy | `crates/pi2/src/` |
-| ARMv7 registers, exception frames, or an implementation common to both ARM boards | `crates/armv7/src/` |
-| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/armv7/src/drivers/serial/pl011.rs` |
-| x86 CPU state, boot, or devices | `crates/x86_64/src/` |
-| A portable kernel interface or behavior shared across targets | `crates/kernel-core/src/` |
+| QEMU virt device registers or board wiring | `crates/gabix-arm-virt/src/` |
+| Pi 2 hardware, firmware, or board policy | `crates/gabix-arm-pi2/src/` |
+| ARMv7 registers, exception frames, or an implementation common to both ARM boards | `crates/gabix-armv7/src/` |
+| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/gabix-armv7/src/drivers/serial/pl011.rs` |
+| x86 CPU state, boot, or devices | `crates/gabix-x86_64/src/` |
+| A portable kernel interface or behavior shared across targets | `crates/gabix-kernel/src/` |
 
 The Pi A/B bootloader is a separate executable in
-`crates/pi2/src/bin/ab_bootloader/`. Its `start.S` calls the Rust entry in
+`crates/gabix-arm-pi2/src/bin/ab_bootloader/`. Its `start.S` calls the Rust entry in
 `main.rs`. Build the SD-slot version with `sh scripts/build-arm.sh pi2-ab-bootloader`.
 The UART recovery image builder selects the UART-only variant of the same binary.
 
@@ -60,8 +62,8 @@ user image belong beside `main.rs` because startup uses them directly.
 
 Each architecture decodes its userspace syscall arguments and owns its process
 descriptor tables. On `open`, the architecture's file handler asks the shared
-[VFS](crates/kernel-core/src/fs/vfs.rs) to resolve the path, then inserts the
-open file into the process's [descriptor table](crates/kernel-core/src/io.rs).
+[VFS](crates/gabix-kernel/src/fs/vfs.rs) to resolve the path, then inserts the
+open file into the process's [descriptor table](crates/gabix-kernel/src/io.rs).
 On `read` or `write`, the handler looks up the descriptor and calls the open
 file. Two opens have independent cursors over the same cached contents.
 Writes update that cache in RAM. On a cache miss, ext2 reads the file through
@@ -72,8 +74,8 @@ dependencies under `workspace.metadata.allowed-dependencies`. Each ARM board
 may import `armv7` and `kernel-core`. The Pi loader and `armv7` may also import
 `pl011`, which uses the byte-console trait from `kernel-core`. The x86 kernel and `armv7` may import
 `kernel-core`. Shared code calls board implementations through a trait or a
-hook supplied by the board. For example, [ARM syscall dispatch](crates/armv7/src/syscall.rs)
-accepts a reset hook, and [the Pi supplies it](crates/pi2/src/syscall.rs).
+hook supplied by the board. For example, [ARM syscall dispatch](crates/gabix-armv7/src/syscall.rs)
+accepts a reset hook, and [the Pi supplies it](crates/gabix-arm-pi2/src/syscall.rs).
 
 Cargo checks these rules when it builds `gabix-kernel`. The check reads
 `cargo metadata`, including optional, build, development and target-specific
@@ -108,7 +110,7 @@ For optimized builds, pass `--release` to Cargo or set `GABIX_ARM_PROFILE=releas
 for the Pi build script. The
 ARM builds select separate board packages, `gabix-arm-virt` and `gabix-arm-pi2`.
 Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloader
-share the polling UART driver in `crates/armv7/src/drivers/serial/pl011.rs`. The bootloader owns the Pi timer
+share the polling UART driver in `crates/gabix-armv7/src/drivers/serial/pl011.rs`. The bootloader owns the Pi timer
 and its serial upload deadlines.
 
 To assemble a bootable Raspberry Pi 2B SD image, run:

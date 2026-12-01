@@ -4,6 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-gabix-kernel = { path = "../kernel-core", features = ["kernel"] }
+gabix-kernel = { path = "../gabix-kernel", features = ["kernel"] }
 linked_list_allocator = "0.10"
 spin = { version = "0.9", default-features = false, features = ["once"] }

@@ -39,7 +39,7 @@
   <header class="lesson-header">
     <div class="lesson-eyebrow">Tour · Lesson 15 · Companion to <a href="../lessons/3.01-elf-header.html" style="color:inherit;">the lesson</a></div>
     <h1 class="lesson-title">Code Tour — ELF Header Parser</h1>
-    <p class="lesson-subtitle">The bridge from "file of bytes" to "loadable program." A new <code>crates/x86_64/src/elf.rs</code> module parses the 64-byte ELF header and 56-byte program headers, validates them, and confirms the entry point sits inside an executable segment.</p>
+    <p class="lesson-subtitle">The bridge from "file of bytes" to "loadable program." A new <code>crates/gabix-x86_64/src/elf.rs</code> module parses the 64-byte ELF header and 56-byte program headers, validates them, and confirms the entry point sits inside an executable segment.</p>
     <div class="lesson-meta">
       <span><strong>Steps done</strong> 15.1 – 15.4 (complete)</span>
       <span><strong>Commits</strong> <code>fb36235</code> → <code>f480577</code></span>
@@ -80,9 +80,9 @@
   <!-- ============================================================ -->
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">15.2</span><span class="tour-step-title">ElfHeader struct + 64-byte parser</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/elf.rs</code> (new, 165 lines)</div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/elf.rs</code> (new, 165 lines)</div>
     <p>A new kernel module. Constants for every value we validate against, then a struct modeling every load-bearing field of <code>Elf64_Ehdr</code> at its spec-mandated offset.</p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/elf.rs</span><span class="snippet-what">— the constants and the header struct</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/elf.rs</span><span class="snippet-what">— the constants and the header struct</span></div>
 <pre><span class="k">pub const</span> ELF_MAGIC: [<span class="t">u8</span>; <span class="n">4</span>] = [<span class="n">0x7F</span>, <span class="n">0x45</span>, <span class="n">0x4C</span>, <span class="n">0x46</span>]; <span class="c">// 0x7F 'E' 'L' 'F'</span>
 <span class="k">pub const</span> ELFCLASS64:   <span class="t">u8</span>  = <span class="n">2</span>;
 <span class="k">pub const</span> ELFDATA2LSB:  <span class="t">u8</span>  = <span class="n">1</span>;
@@ -109,22 +109,22 @@
     <span class="k">pub</span> shstrndx: <span class="t">u16</span>,
 }</pre>
     <p>The parser mirrors <code>Superblock::parse</code> from Lesson 10: closure-based <code>u16_at</code> / <code>u32_at</code> / <code>u64_at</code> helpers reading via <code>from_le_bytes</code>, with magic check up front and <code>Option</code>-typed failure.</p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/elf.rs</span><span class="snippet-what">— the one-line validation helper Lesson 16 will lean on</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/elf.rs</span><span class="snippet-what">— the one-line validation helper Lesson 16 will lean on</span></div>
 <pre><span class="k">pub fn</span> is_x86_64_exec(&amp;<span class="k">self</span>) -&gt; <span class="t">bool</span> {
     <span class="k">self</span>.class    == <span class="t">ELFCLASS64</span>
         &amp;&amp; <span class="k">self</span>.data     == <span class="t">ELFDATA2LSB</span>
         &amp;&amp; <span class="k">self</span>.e_type   == <span class="t">ET_EXEC</span>
         &amp;&amp; <span class="k">self</span>.machine  == <span class="t">EM_X86_64</span>
 }</pre>
-    <p>Wired in via <code>mod elf;</code> in <code>crates/x86_64/src/main.rs</code>.</p>
+    <p>Wired in via <code>mod elf;</code> in <code>crates/gabix-x86_64/src/main.rs</code>.</p>
   </div>
 
   <!-- ============================================================ -->
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">15.3</span><span class="tour-step-title">ProgramHeader struct + 56-byte parser</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/elf.rs</code> (+114 lines)</div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/elf.rs</code> (+114 lines)</div>
     <p>Same file, second struct. Constants for the <code>p_type</code> values we recognize and the <code>p_flags</code> permission bits.</p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/elf.rs</span><span class="snippet-what">— the PT_* / PF_* constants</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/elf.rs</span><span class="snippet-what">— the PT_* / PF_* constants</span></div>
 <pre><span class="c">// p_type — only PT_LOAD causes memory mapping</span>
 <span class="k">pub const</span> PT_LOAD:      <span class="t">u32</span> = <span class="n">1</span>;
 <span class="k">pub const</span> PT_DYNAMIC:   <span class="t">u32</span> = <span class="n">2</span>;  <span class="c">// dynamic-link table (for ld.so)</span>
@@ -138,7 +138,7 @@
 <span class="k">pub const</span> PF_W: <span class="t">u32</span> = <span class="n">0x2</span>;
 <span class="k">pub const</span> PF_X: <span class="t">u32</span> = <span class="n">0x1</span>;</pre>
     <p>The struct models all 8 fields of <code>Elf64_Phdr</code>. Parser uses the same closure pattern as <code>ElfHeader::parse</code>.</p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/elf.rs</span><span class="snippet-what">— three helpers for the Lesson 16 loader and for printing</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/elf.rs</span><span class="snippet-what">— three helpers for the Lesson 16 loader and for printing</span></div>
 <pre><span class="k">pub fn</span> is_load(&amp;<span class="k">self</span>) -&gt; <span class="t">bool</span> { <span class="k">self</span>.p_type == <span class="t">PT_LOAD</span> }
 
 <span class="k">pub fn</span> perms_str(&amp;<span class="k">self</span>) -&gt; &amp;<span class="k">'static str</span> {
@@ -161,9 +161,9 @@
   <!-- ============================================================ -->
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">15.4</span><span class="tour-step-title">Parse /hello.elf via VFS + verify structure</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>crates/x86_64/src/main.rs</code> (+65 lines)</div>
+    <div class="tour-files"><strong>File:</strong> <code>crates/gabix-x86_64/src/main.rs</code> (+65 lines)</div>
     <p>The test block sits after Lesson 14's mount. It uses the existing VFS path — no special ELF I/O — so the bytes flow <code>resolve_path</code> → <code>read_file</code> → ext2 → virtio-blk → disk. The ELF parser sees an opaque <code>Vec&lt;u8&gt;</code>.</p>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/main.rs</span><span class="snippet-what">— the dispatch: VFS hands bytes to the ELF parser</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/main.rs</span><span class="snippet-what">— the dispatch: VFS hands bytes to the ELF parser</span></div>
 <pre><span class="k">let</span> elf_inode = fs::resolve_path(<span class="s">"/hello.elf"</span>).expect(<span class="s">"should resolve"</span>);
 <span class="k">let</span> bytes = elf_inode.data.lock();
 <span class="k">let</span> header = elf::<span class="t">ElfHeader</span>::parse(&amp;bytes).expect(<span class="s">"magic check"</span>);

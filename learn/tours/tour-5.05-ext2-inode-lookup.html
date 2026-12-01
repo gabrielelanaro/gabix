@@ -348,7 +348,7 @@
       <span class="tour-step-num">12.4 + 12.5</span>
       <span class="tour-step-title">Inode parser + reader + verify inode 2</span>
     </h2>
-    <div class="tour-files"><strong>Files:</strong> <code>src/ext2.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>src/ext2.rs</code>, <code>crates/gabix-x86_64/src/main.rs</code></div>
 
     <p>128-byte inode struct, 11 fields parsed including all 15 block pointers.</p>
 
@@ -404,7 +404,7 @@
     <li>Constants: <code>S_IFMT</code>, <code>S_IFREG</code>/<code>DIR</code>/<code>LNK</code>/<code>BLK</code>/<code>CHR</code>/<code>FIFO</code>/<code>SOCK</code></li>
   </ul>
 
-  <p><strong><code>crates/x86_64/src/main.rs</code></strong> (+15 lines): test block after the Lesson 10 superblock test. Reads BGD 0, reads inode 2, asserts it's a directory with non-zero size and a non-zero first block pointer.</p>
+  <p><strong><code>crates/gabix-x86_64/src/main.rs</code></strong> (+15 lines): test block after the Lesson 10 superblock test. Reads BGD 0, reads inode 2, asserts it's a directory with non-zero size and a non-zero first block pointer.</p>
 
   <h2>Commits</h2>
   <ul>

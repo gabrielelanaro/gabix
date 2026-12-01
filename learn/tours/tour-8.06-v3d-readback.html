@@ -13,14 +13,14 @@
 <p>Follow one completion indication, then follow one four-byte pixel across two separate buffers and a file.</p>
 <h2>Wait and take ownership</h2>
 <p>The render counter must change. The cache helper issues an ARM data-cache invalidate by address followed by a synchronization barrier. The copy then writes the finished frame into output RAM owned by the runner.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L186">crates/pi2/probes/v3d.rs · line 186</a> · Counter polling</figcaption><pre><code>unsafe fn submit(thread: usize, start: *const u8, end: *const u8) -&gt; bool {
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d.rs#L186">crates/gabix-arm-pi2/probes/v3d.rs · line 186</a> · Counter polling</figcaption><pre><code>unsafe fn submit(thread: usize, start: *const u8, end: *const u8) -&gt; bool {
     let counter = V3D + 0x134 + thread * 4;
     let previous = read(counter);
     write(V3D + 0x110 + thread * 4, bus(start));
     write(V3D + 0x108 + thread * 4, bus(end));
     wait(|| read(counter) != previous)
 }</code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L61">crates/pi2/probes/v3d.rs · line 61</a> · Cache operations and barrier</figcaption><pre><code>unsafe fn cache(start: usize, end: usize, invalidate_only: bool) {
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d.rs#L61">crates/gabix-arm-pi2/probes/v3d.rs · line 61</a> · Cache operations and barrier</figcaption><pre><code>unsafe fn cache(start: usize, end: usize, invalidate_only: bool) {
     for address in ((start &amp; !31)..end).step_by(32) {
         if invalidate_only {
             asm!(&quot;mcr p15, 0, {a}, c7, c6, 1&quot;, a=in(reg) address);
@@ -30,7 +30,7 @@
     }
     asm!(&quot;dsb sy&quot;);
 }</code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d.rs#L270">crates/pi2/probes/v3d.rs · line 270</a> · Invalidate and copy</figcaption><pre><code>if !submit(RENDERING, addr_of!(render_list), addr_of!(render_end)) {
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d.rs#L270">crates/gabix-arm-pi2/probes/v3d.rs · line 270</a> · Invalidate and copy</figcaption><pre><code>if !submit(RENDERING, addr_of!(render_list), addr_of!(render_end)) {
     return stop_stalled_job(-21);
 }
 cache(
@@ -42,7 +42,7 @@ core::ptr::copy_nonoverlapping(addr_of!(pixels).cast::&lt;u8&gt;(), output, FRAM
 FRAME_BYTES as i32</code></pre></figure>
 <h2>Reassemble the file</h2>
 <p>The caller learns the byte count from RUN, then uses the number of bytes already received as its next offset. The Pi caps each reply at the available reply space. The host checks each chunk length and appends it.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/armv7/src/ram_probe.rs#L112">crates/armv7/src/ram_probe.rs · line 112</a> · Read a result slice</figcaption><pre><code>READ_RESULT if data.is_empty() &amp;&amp; offset &lt; self.result_len =&gt; {
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-armv7/src/ram_probe.rs#L112">crates/gabix-armv7/src/ram_probe.rs · line 112</a> · Read a result slice</figcaption><pre><code>READ_RESULT if data.is_empty() &amp;&amp; offset &lt; self.result_len =&gt; {
     let count = (self.result_len - offset).min(reply.len());
     let output = unsafe { &amp;(*addr_of_mut!(OUTPUT)).0 };
     reply[..count].copy_from_slice(&amp;output[offset..offset + count]);

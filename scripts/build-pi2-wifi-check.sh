@@ -26,10 +26,10 @@ if [ "${GABIX_WIFI_STAGE:-}" = wpa ]; then
     build_root="$CARGO_TARGET_DIR"
 fi
 elf="$build_root/armv7a-none-eabihf/release/pi2-wifi-check"
-RUSTFLAGS="-C relocation-model=static -C link-arg=-T$repo_root/crates/armv7/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x00100000" \
+RUSTFLAGS="-C relocation-model=static -C link-arg=-T$repo_root/crates/gabix-armv7/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x00100000" \
     cargo build \
         --target-dir "$build_root" \
-        --manifest-path "$repo_root/crates/pi2/Cargo.toml" \
+        --manifest-path "$repo_root/crates/gabix-arm-pi2/Cargo.toml" \
         --target armv7a-none-eabihf \
         --bin pi2-wifi-check \
         --release \

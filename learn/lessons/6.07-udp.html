@@ -120,7 +120,7 @@
 
     <h2>Implemented build sequence</h2>
     <div class="recipe">
-      <div class="recipe-step"><div class="recipe-num">25.1</div><div class="recipe-body"><strong>Landed.</strong> <code>crates/x86_64/src/net/udp.rs</code> parses and builds the eight-byte header, enforces its declared boundary, and verifies the IPv4 pseudo-header checksum.</div></div>
+      <div class="recipe-step"><div class="recipe-num">25.1</div><div class="recipe-body"><strong>Landed.</strong> <code>crates/gabix-x86_64/src/net/udp.rs</code> parses and builds the eight-byte header, enforces its declared boundary, and verifies the IPv4 pseudo-header checksum.</div></div>
       <div class="recipe-step"><div class="recipe-num">25.2</div><div class="recipe-body"><strong>Landed.</strong> IPv4 protocol <code>17</code> enters UDP; destination port <code>5555</code> enters the kernel echo handler.</div></div>
       <div class="recipe-step"><div class="recipe-num">25.3</div><div class="recipe-body"><strong>Landed.</strong> <code>send_udp(dst_ip, dst_port, src_port, payload)</code> wraps one datagram in IPv4 and uses the existing ARP-backed Ethernet path.</div></div>
       <div class="recipe-step"><div class="recipe-num">25.4</div><div class="recipe-body"><strong>Verified.</strong> <code>tests/test_udp.sh</code> sends 20 bytes through QEMU host forwarding and requires the host socket to receive the same 20 bytes.</div></div>

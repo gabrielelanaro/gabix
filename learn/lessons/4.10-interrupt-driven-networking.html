@@ -505,7 +505,7 @@
           Remove the <code>network_worker</code> function and its
           <code>spawn</code> call in <code>main.rs</code>. In
           <code>yield_now</code>'s "no runnable task" branch
-          (<code>crates/x86_64/src/task.rs</code>): replace the halt-forever with
+          (<code>crates/gabix-x86_64/src/task.rs</code>): replace the halt-forever with
           <code>sti; hlt; cli</code> + rescan loop. Add one
           <code>poll_rx</code> call inside <code>timer_inner</code>
           (the timer-tick fallback for frames the ISR missed due to

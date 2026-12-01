@@ -14,10 +14,10 @@ kernel=$(sh "$script_dir/build-arm.sh" pi2-uart-loader | tail -1)
 
 python3 "$script_dir/make-pi2-uart-smoke-from-official.py" \
     "$source_image" "$kernel" "$output_image" \
-    --config "$repo_root/crates/pi2/boot/config.txt"
+    --config "$repo_root/crates/gabix-arm-pi2/boot/config.txt"
 
 python3 "$script_dir/verify-pi2-loader-image.py" \
-    "$output_image" "$kernel" "$repo_root/crates/pi2/boot/config.txt" \
+    "$output_image" "$kernel" "$repo_root/crates/gabix-arm-pi2/boot/config.txt" \
     --source "$source_image"
 
 printf 'loader_image=%s\n' "$output_image"

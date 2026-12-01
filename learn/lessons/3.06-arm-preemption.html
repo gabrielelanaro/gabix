@@ -14,7 +14,7 @@
 <h2>3. Each paused task keeps its interrupt state on its own stack</h2>
 <p>ARM enters IRQ mode when the interrupt arrives. IRQ mode has its own stack pointer and link register. Our old handler used one shared IRQ stack.</p>
 <p>A task can now remain paused inside its timer handler while another task runs. That other task may also receive a timer interrupt. We therefore save each interrupted task’s return state on its own kernel stack, called the SVC stack in this code.</p>
-<p>The IRQ entry in <a href="../../crates/armv7/src/boot.S">boot.S</a> performs these operations:</p>
+<p>The IRQ entry in <a href="../../crates/gabix-armv7/src/boot.S">boot.S</a> performs these operations:</p>
 <ol>
 <li>Adjust the IRQ return address to the instruction where execution should resume.</li>
 <li>Use <code>srsdb</code> to store that address and the saved processor status on the SVC stack.</li>
@@ -35,7 +35,7 @@
         // Keep waiting. The timer must give the other task CPU time.
     }
 }</code></pre>
-<p>This is a simplified version of <code>wait_for_other_task()</code> in <a href="../../crates/armv7/src/scheduler.rs">scheduler.rs</a>. The implementation uses atomic values so the tasks can observe each other’s progress.</p>
+<p>This is a simplified version of <code>wait_for_other_task()</code> in <a href="../../crates/gabix-armv7/src/scheduler.rs">scheduler.rs</a>. The implementation uses atomic values so the tasks can observe each other’s progress.</p>
 <p>Before reading the answer: A publishes round 1 and starts waiting. What lets B publish round 1?</p>
 <details><summary>Show the sequence</summary><p>The timer interrupts A. Its handler yields to the dispatcher, which starts B. B publishes round 1 and can proceed to round 2, where it waits for A. A later timer interrupt switches back to A. Repeated timer interrupts let both tasks finish all eight rounds.</p></details>
 <p>The test checks both final progress values, both Finished states, and at least eight timer preemptions. If the timer never switches tasks, the first task waits indefinitely. QEMU has a timeout; the physical Pi has a watchdog around this boot test to return a stalled kernel to the UART loader.</p>

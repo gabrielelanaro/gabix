@@ -1,4 +1,4 @@
-#[path = "../crates/kernel-core/src/net/wifi.rs"]
+#[path = "../crates/gabix-kernel/src/net/wifi.rs"]
 mod wifi;
 
 #[test]

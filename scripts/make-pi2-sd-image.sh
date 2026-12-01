@@ -49,7 +49,7 @@ python3 "$script_dir/make-fat16.py" "$boot" "$boot_start" \
     "START.ELF=$firmware_dir/start.elf" \
     "FIXUP.DAT=$firmware_dir/fixup.dat" \
     "KERNEL7.IMG=$loader" \
-    "CONFIG.TXT=$repo_root/crates/pi2/boot/config.txt"
+    "CONFIG.TXT=$repo_root/crates/gabix-arm-pi2/boot/config.txt"
 
 python3 "$script_dir/pi2-install.py" create-partition "$kernel" "$temporary/slots"
 private_image=$(mktemp "$(dirname "$output")/.gabix-arm-pi2.XXXXXX")

@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/armv7", "crates/arm-virt", "crates/pi2", "crates/x86_64", "crates/kernel-core"]
-default-members = ["crates/x86_64"]
+members = ["crates/gabix-armv7", "crates/gabix-arm-virt", "crates/gabix-arm-pi2", "crates/gabix-x86_64", "crates/gabix-kernel"]
+default-members = ["crates/gabix-x86_64"]
 resolver = "2"
 
 # Allowed dependencies between workspace packages, using Cargo package names.
@@ -19,7 +19,7 @@ panic = "abort"
 
 # Production binaries whose direct calls appear in the architecture browser.
 [workspace.metadata.architecture-browser.builds]
-gabix-x86_64 = "crates/x86_64/x86_64-gabix.json"
+gabix-x86_64 = "crates/gabix-x86_64/x86_64-gabix.json"
 gabix-arm-virt = "armv7a-none-eabihf"
 
 [workspace.metadata.architecture-browser.builds.pi2-ab-bootloader]

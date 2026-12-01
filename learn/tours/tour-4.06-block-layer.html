@@ -420,7 +420,7 @@
       <span class="tour-step-title">Refactor: VirtioBlk owns VirtQueue</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/virtio.rs</code> (VirtioBlk struct + new methods), <code>crates/x86_64/src/main.rs</code> (use new API)
+      <strong>Files:</strong> <code>src/virtio.rs</code> (VirtioBlk struct + new methods), <code>crates/gabix-x86_64/src/main.rs</code> (use new API)
     </div>
 
     <p>
@@ -463,7 +463,7 @@
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— old vs new</span>
     </div>
 <pre><span class="c">// Old (L7-L8):</span>
@@ -566,7 +566,7 @@ virtio_dev.setup_queue(<span class="n">64</span>);
       <span class="tour-step-title">Verify: read multiple sectors</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>crates/x86_64/src/main.rs</code> (3 read_sector calls + assertions)
+      <strong>Files:</strong> <code>crates/gabix-x86_64/src/main.rs</code> (3 read_sector calls + assertions)
     </div>
 
     <p>
@@ -576,7 +576,7 @@ virtio_dev.setup_queue(<span class="n">64</span>);
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— the test block</span>
     </div>
 <pre><span class="k">let</span> block0 = virtio_dev.read_sector(<span class="n">0</span>);
@@ -624,7 +624,7 @@ virtio_dev.setup_queue(<span class="n">64</span>);
   </ul>
 
   <p>
-    <strong><code>crates/x86_64/src/main.rs</code></strong> (-100 lines net):
+    <strong><code>crates/gabix-x86_64/src/main.rs</code></strong> (-100 lines net):
   </p>
   <ul>
     <li><code>virtio_dev</code> now <code>mut</code> (was immutable)</li>

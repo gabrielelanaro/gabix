@@ -332,7 +332,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
     <h2 class="tour-step-h2">
       <span class="tour-step-num">5.2</span><span class="tour-step-title">PCI config space access — <code>src/pci.rs</code></span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/pci.rs</code> (new), <code>crates/x86_64/src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/pci.rs</code> (new), <code>crates/gabix-x86_64/src/main.rs</code></div>
 
     <p>
       New module <code>pci.rs</code> with two functions —
@@ -385,7 +385,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
       <code>0xCFC</code>. The <code>x86_64</code> crate's
       <code>Port::new</code> + <code>read</code>/<code>write</code> wraps
       the <code>in</code>/<code>out</code> instructions &mdash; same
-      pattern as <code>src/pit.rs</code> and <code>crates/x86_64/src/drivers/serial/uart16550.rs</code>.
+      pattern as <code>src/pit.rs</code> and <code>crates/gabix-x86_64/src/drivers/serial/uart16550.rs</code>.
     </p>
 
     <p>
@@ -416,7 +416,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— PCI config access smoke test</span>
     </div>
 <pre><span class="k">println!</span>(<span class="s">"[test] PCI config space access (5.2)"</span>);
@@ -465,7 +465,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
     <h2 class="tour-step-h2">
       <span class="tour-step-num">5.3</span><span class="tour-step-title">Walk bus 0, list every device</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/pci.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/pci.rs</code>, <code>crates/gabix-x86_64/src/main.rs</code></div>
 
     <p>
       The kernel can now see the PCI bus. This step builds the walk on
@@ -600,7 +600,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
     <h2 class="tour-step-h2">
       <span class="tour-step-num">5.4</span><span class="tour-step-title">Find virtio-blk specifically, decode its BARs</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/pci.rs</code>, <code>crates/x86_64/src/main.rs</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/pci.rs</code>, <code>crates/gabix-x86_64/src/main.rs</code></div>
 
     <p>
       Step 5.3 walked every device. Step 5.4 picks out the virtio-blk
@@ -714,7 +714,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
     <h3>Wiring it in</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— Call find_virtio_blk + print_bars after enumerate</span>
     </div>
 <pre><span class="f">pci::enumerate</span>();

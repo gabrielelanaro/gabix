@@ -400,7 +400,7 @@
 
   <p>
     <strong>One new file</strong> (<code>src/ext2.rs</code>, 98 lines)
-    and <strong>one modified</strong> (<code>crates/x86_64/src/main.rs</code>, added
+    and <strong>one modified</strong> (<code>crates/gabix-x86_64/src/main.rs</code>, added
     the Lesson 10 test block). The ext2 module is fully isolated —
     depends only on <code>crate::virtio::VirtioBlk</code> for the
     <code>read_sector</code> method. Next lesson (inode lookup) will
@@ -468,7 +468,7 @@ ext2 magic at offset 1080 (should be 53 EF):
       <span class="tour-step-title">Superblock struct + parser</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/ext2.rs</code> (new module), <code>crates/x86_64/src/main.rs</code> (declare module)
+      <strong>Files:</strong> <code>src/ext2.rs</code> (new module), <code>crates/gabix-x86_64/src/main.rs</code> (declare module)
     </div>
 
     <p>
@@ -544,7 +544,7 @@ ext2 magic at offset 1080 (should be 53 EF):
       <span class="tour-step-title">Read superblock from disk + verify</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>src/ext2.rs</code> (read_superblock function), <code>crates/x86_64/src/main.rs</code> (test block)
+      <strong>Files:</strong> <code>src/ext2.rs</code> (read_superblock function), <code>crates/gabix-x86_64/src/main.rs</code> (test block)
     </div>
 
     <p>
@@ -572,7 +572,7 @@ ext2 magic at offset 1080 (should be 53 EF):
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/x86_64/src/main.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/main.rs</span>
       <span class="snippet-what">— the Lesson 10 test</span>
     </div>
 <pre><span class="k">let</span> sb = ext2::read_superblock(&amp;<span class="k">mut</span> virtio_dev);
@@ -629,7 +629,7 @@ sb.print();
   </p>
 
   <p>
-    <strong><code>crates/x86_64/src/main.rs</code></strong>: declared <code>mod ext2;</code>, added Lesson 10 test block, removed Lesson 8 signature check (disk no longer has the signature), removed Lesson 9 zero-byte check on sectors 1/2 (they now contain ext2 metadata).
+    <strong><code>crates/gabix-x86_64/src/main.rs</code></strong>: declared <code>mod ext2;</code>, added Lesson 10 test block, removed Lesson 8 signature check (disk no longer has the signature), removed Lesson 9 zero-byte check on sectors 1/2 (they now contain ext2 metadata).
   </p>
 
   <h2>Commits</h2>

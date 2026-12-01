@@ -13,7 +13,7 @@
 <p>Read the vertex data and the independent check on the Mac. These are the two ends of the same draw.</p>
 <h2>Decode the top corner</h2>
 <p>The assembler stores two 16-bit coordinates. Dividing by 16 gives (32, 8). The following words supply depth, reciprocal W and three varying values. Each vertex occupies 24 bytes.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/pi2/probes/v3d_lists.S#L51">crates/pi2/probes/v3d_lists.S · line 51</a> · Coordinates and attributes</figcaption><pre><code>vertices:
+<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/probes/v3d_lists.S#L51">crates/gabix-arm-pi2/probes/v3d_lists.S · line 51</a> · Coordinates and attributes</figcaption><pre><code>vertices:
     .short 32*16, 8*16
     .word 0x3f800000, 0x3f800000, 0x3e200000, 0x3f4e0000, 0x3f800000    <span class="c">// Z, reciprocal W, and three varying values</span>
     .short 8*16, 56*16

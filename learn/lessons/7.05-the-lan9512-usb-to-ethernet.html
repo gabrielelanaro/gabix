@@ -99,7 +99,7 @@
 <p class="cap2">The ARM fills the setup packet (request type <code>0x40</code>, request <code>WRITE_REGISTER</code>=<code>0xa0</code>, the register index) and the four-byte value; the DWC2 performs the SETUP+DATA+STATUS transaction on EP0; the LAN9512 writes the register. <code>read_register</code> is the reverse &mdash; <code>control_read</code> with type <code>0xc0</code>, request <code>0xa1</code>, four bytes returned (<code>lan9512.rs:159, 173-175</code>).</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/net/lan9512/mod.rs</span> · <span class="what">register access over USB</span></div>
+<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/net/lan9512/mod.rs</span> · <span class="what">register access over USB</span></div>
 <pre><code><span class="k">unsafe fn</span> <span class="f">read_register</span>(host: <span class="k">&amp;mut</span> <span class="t">Dwc2</span>, device: <span class="t">UsbDevice</span>, register: <span class="t">u16</span>) -&gt; <span class="t">Option</span>&lt;<span class="t">u32</span>&gt; {
     <span class="k">let mut</span> bytes = [<span class="n">0u8</span>; <span class="n">4</span>];
     <span class="k">if</span> host.<span class="f">control_read</span>(device, USB_VENDOR_DEVICE_READ, READ_REGISTER, UNUSED_REQUEST_VALUE, register, <span class="k">&amp;mut</span> bytes)? != bytes.len() {
@@ -187,7 +187,7 @@
 </div>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/net/lan9512/mod.rs</span> · <span class="what">configure, trimmed</span></div>
+<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/net/lan9512/mod.rs</span> · <span class="what">configure, trimmed</span></div>
 <pre><code><span class="f">write_register</span>(<span class="k">&amp;mut</span> host, device, HW_CFG, LITE_RESET_REQUEST)?;            <span class="c">// reset the MAC</span>
 <span class="f">wait_register_clear</span>(<span class="k">&amp;mut</span> host, device, HW_CFG, LITE_RESET_REQUEST)?;
 
@@ -213,7 +213,7 @@
 
 <h2>4. Frames over bulk: TX and RX</h2>
 
-<p>Once configured, frames cross the two bulk endpoints. <code>transmit()</code> prefixes the Ethernet frame with an eight-byte smsc95xx header &mdash; a command/length word followed by a length word &mdash; and sends the result with <code>bulk_out</code>. <code>receive()</code> reads bytes with <code>bulk_in</code>, then <code>read_rx_frame</code> strips the four-byte RX status header and the four-byte trailing frame-check sequence and returns the frame. The header layout is defined in <code>crates/pi2/src/drivers/net/lan9512/framing.rs</code>, which the driver and its host tests both use.</p>
+<p>Once configured, frames cross the two bulk endpoints. <code>transmit()</code> prefixes the Ethernet frame with an eight-byte smsc95xx header &mdash; a command/length word followed by a length word &mdash; and sends the result with <code>bulk_out</code>. <code>receive()</code> reads bytes with <code>bulk_in</code>, then <code>read_rx_frame</code> strips the four-byte RX status header and the four-byte trailing frame-check sequence and returns the frame. The header layout is defined in <code>crates/gabix-arm-pi2/src/drivers/net/lan9512/framing.rs</code>, which the driver and its host tests both use.</p>
 
 <div class="legend">
   <span class="lg-item"><span class="lg-chip"></span> ARM</span>
@@ -244,7 +244,7 @@
 <p class="cap2">TX: the ARM prefixes the frame with the eight-byte smsc95xx TX header (command/length word + length word) and calls <code>bulk_out</code>; the DWC2 sends it to the LAN9512's bulk OUT endpoint, which puts the bytes on the wire. RX reverses: <code>bulk_in</code> reads framed bytes, then <code>read_rx_frame</code> strips the four-byte RX status header and the four-byte FCS. <code>write_tx_frame</code> <code>smsc95xx.rs:27-42</code>; <code>bulk_out</code> <code>lan9512.rs:143</code>; <code>bulk_in</code> <code>lan9512.rs:178</code>; <code>read_rx_frame</code> <code>smsc95xx.rs:45-63</code>.</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/net/lan9512/framing.rs</span> · <span class="what">TX header</span></div>
+<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/net/lan9512/framing.rs</span> · <span class="what">TX header</span></div>
 <pre><code><span class="k">let</span> command_a = length <span class="k">as</span> <span class="t">u32</span> | TX_FIRST_SEGMENT | TX_LAST_SEGMENT;
 out[..<span class="n">4</span>].<span class="f">copy_from_slice</span>(<span class="k">&amp;</span>command_a.<span class="f">to_le_bytes</span>());      <span class="c">// command + length</span>
 out[<span class="n">4</span>..<span class="n">8</span>].<span class="f">copy_from_slice</span>(<span class="k">&amp;</span>(length <span class="k">as</span> <span class="t">u32</span>).<span class="f">to_le_bytes</span>());  <span class="c">// frame length</span>
@@ -254,7 +254,7 @@ out[TX_HEADER_LEN..total].<span class="f">copy_from_slice</span>(frame);        
 <p>USB bulk transfers carry a one-bit packet ID that toggles between <code>DATA0</code> and <code>DATA1</code> from packet to packet. <code>update_pid()</code> flips gabix's <code>tx_pid</code> and <code>rx_pid</code> when an odd number of packets crossed the endpoint, so the next transfer uses the opposite PID. A wrong PID makes the device reject every packet with a NAK; keeping the PID in sync is required.</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/net/lan9512/mod.rs</span> · <span class="what">transmit / receive over bulk</span></div>
+<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/net/lan9512/mod.rs</span> · <span class="what">transmit / receive over bulk</span></div>
 <pre><code><span class="k">fn</span> <span class="f">transmit</span>(<span class="k">&amp;mut</span> self, frame: <span class="k">&amp;</span>[<span class="t">u8</span>]) -&gt; <span class="t">bool</span> {
     <span class="k">unsafe</span> { self.transmit_frame(frame) }
 }</code></pre>
@@ -280,7 +280,7 @@ out[TX_HEADER_LEN..total].<span class="f">copy_from_slice</span>(frame);        
 <p class="cap2">On the Pi, <code>UsbEthernet::Lan9512</code> supplies the trait; in QEMU, <code>UsbEthernet::Rndis</code> supplies it (<code>ethernet.rs:7-24</code>). <code>configure()</code> picks which by reading the vendor and product ID from enumeration (<code>ethernet.rs:13-19</code>). The ARP/IP/UDP stack above the trait holds <code>FrameDevice</code> and is the same code on both machines.</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/ethernet.rs</span> · <span class="what">dispatch by vendor/product ID</span></div>
+<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/ethernet.rs</span> · <span class="what">dispatch by vendor/product ID</span></div>
 <pre><code><span class="k">pub enum</span> <span class="t">UsbEthernet</span> { <span class="t">Lan9512</span>(<span class="t">Lan9512Ethernet</span>), <span class="t">Rndis</span>(<span class="t">RndisEthernet</span>) }
 
 <span class="k">impl</span> <span class="t">UsbEthernet</span> {
@@ -312,12 +312,12 @@ out[TX_HEADER_LEN..total].<span class="f">copy_from_slice</span>(frame);        
 </div>
 
 <div class="callout">
-<strong>Primary source.</strong> The SMSC/Microchip LAN9512 datasheet documents the register map (HW_CFG, MAC_CR, ADDRL/ADDRH, the E2P_CMD/E2P_DATA EEPROM interface) and the smsc95xx TX/RX header format. gabix's driver is <code>crates/pi2/src/drivers/net/lan9512/mod.rs</code>; the frame encoder and decoder are in <code>crates/pi2/src/drivers/net/lan9512/framing.rs</code>; the trait dispatch is <code>crates/pi2/src/drivers/ethernet.rs</code>.
+<strong>Primary source.</strong> The SMSC/Microchip LAN9512 datasheet documents the register map (HW_CFG, MAC_CR, ADDRL/ADDRH, the E2P_CMD/E2P_DATA EEPROM interface) and the smsc95xx TX/RX header format. gabix's driver is <code>crates/gabix-arm-pi2/src/drivers/net/lan9512/mod.rs</code>; the frame encoder and decoder are in <code>crates/gabix-arm-pi2/src/drivers/net/lan9512/framing.rs</code>; the trait dispatch is <code>crates/gabix-arm-pi2/src/drivers/ethernet.rs</code>.
 </div>
 
 <p style="margin-top:1.6rem;color:#555">If anything is unclear, ask. The agent can re-explain register access over USB, trace a single Ethernet frame from <code>transmit()</code> onto the wire, or contrast the LAN9512 path with the QEMU RNDIS path.</p>
 
 </div><footer class="lesson-footer">
-<div class="footer-block"><h4>Sources</h4><p style="margin:0">SMSC LAN9512 datasheet · gabix: <code>crates/pi2/src/drivers/net/lan9512/mod.rs</code>, <code>crates/pi2/src/drivers/net/lan9512/framing.rs</code>, <code>crates/pi2/src/drivers/ethernet.rs</code></p></div>
+<div class="footer-block"><h4>Sources</h4><p style="margin:0">SMSC LAN9512 datasheet · gabix: <code>crates/gabix-arm-pi2/src/drivers/net/lan9512/mod.rs</code>, <code>crates/gabix-arm-pi2/src/drivers/net/lan9512/framing.rs</code>, <code>crates/gabix-arm-pi2/src/drivers/ethernet.rs</code></p></div>
 <nav class="lesson-nav"><a href="7.04-dwc2-host-controller.html">&larr; 7.04 The DWC2 host controller</a><a href="../reference/modules.html#m7">Module 7 &uarr;</a></nav>
 </footer></article></body></html>

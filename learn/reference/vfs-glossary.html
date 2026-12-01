@@ -264,7 +264,7 @@
       <p class="term-def">
         Rust attribute that registers a static as the allocator for all <code>Box</code>,
         <code>Vec</code>, <code>String</code>, <code>Arc</code>, etc. in the crate. In
-        mini-os this is <code>ALLOCATOR: LockedHeap</code> in <code>crates/x86_64/src/allocator.rs</code>.
+        mini-os this is <code>ALLOCATOR: LockedHeap</code> in <code>crates/gabix-x86_64/src/allocator.rs</code>.
         Without this attribute and an <code>init(start, size)</code> call,
         <code>Box::new</code> panics.
       </p>
@@ -303,7 +303,7 @@
       <p class="term-def">The exclusive numeric limit <code>0x0000_8000_0000_0000</code>
       for the low canonical address half in four-level x86 paging. Gabix also has
       kernel mappings below this limit, so it does not identify memory owned by a
-      user process. Source: <code>crates/x86_64/src/syscall/user.rs:3</code>.</p>
+      user process. Source: <code>crates/gabix-x86_64/src/syscall/user.rs:3</code>.</p>
     </div>
     <div class="term">
       <div class="term-name"><code>is_low_half_range(ptr, len)</code></div>
@@ -311,7 +311,7 @@
       whether the numeric interval stays below that limit. It accepts zero and
       does not inspect page presence or access permissions. Callers still need
       readable or writable mappings before dereferencing a pointer; an invalid
-      mapping can fault inside the kernel. Source: <code>crates/x86_64/src/syscall/user.rs:10</code>.</p>
+      mapping can fault inside the kernel. Source: <code>crates/gabix-x86_64/src/syscall/user.rs:10</code>.</p>
     </div>
   </section>
 

@@ -96,7 +96,7 @@ class LayoutAuditTests(unittest.TestCase):
 
     def test_move_target_spec_clears_placement_finding(self):
         source = self.write("x86_64-gabix.json", '{"arch":"x86_64","os":"none"}\n')
-        target = self.root / "crates/x86_64/x86_64-gabix.json"
+        target = self.root / "crates/gabix-x86_64/x86_64-gabix.json"
         target.parent.mkdir(parents=True)
 
         def misplaced():
@@ -112,11 +112,11 @@ class LayoutAuditTests(unittest.TestCase):
 
     def test_scan_locates_duplicate_probe_source(self):
         body = ".global draw\ndraw:\n  bx lr\n"
-        driver = "crates/pi2/src/drivers/draw.S"
-        probe = "crates/pi2/probes/triangle.S"
+        driver = "crates/gabix-arm-pi2/src/drivers/draw.S"
+        probe = "crates/gabix-arm-pi2/probes/triangle.S"
         self.write(driver, body)
         self.write(probe, body)
-        self.write("crates/pi2/probes/draw.S", ".global setup\nsetup:\n  bx lr\n")
+        self.write("crates/gabix-arm-pi2/probes/draw.S", ".global setup\nsetup:\n  bx lr\n")
 
         def duplicates():
             report = self.audit()

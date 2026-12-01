@@ -133,8 +133,8 @@ printf 'write %s /hello.txt\nwrite %s /secret.txt\nquit\n' \
   <!-- ============================================================ -->
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">14.4</span><span class="tour-step-title">Mount at boot + verify</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>crates/x86_64/src/main.rs</code></div>
-    <div class="snippet-meta"><span class="snippet-file">crates/x86_64/src/main.rs</span><span class="snippet-what">— mount + test</span></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/main.rs</code></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/main.rs</span><span class="snippet-what">— mount + test</span></div>
 <pre><span class="k">let</span> ext2_fs = ext2::<span class="t">Ext2</span>::new(virtio_dev);  <span class="c">// moves dev into Ext2</span>
 fs::mount(<span class="t">Box</span>::new(ext2_fs));
 

@@ -112,7 +112,7 @@ virtio TX → IPv4 → QEMU hostfwd → Mac socket receives the echo</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.1</span><span class="tour-step-title">The user program requests the receive proof</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a>, <a href="../../crates/x86_64/src/main.rs">crates/x86_64/src/main.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a></div>
       <p>The ring-3 fixture selects syscall <code>903</code>. It supplies no packet buffer. The kernel owns the network device, polls RX, and returns the echoed payload length after the in-kernel handler has sent the reply.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs:6–18</a><span class="snippet-what">ring-3 trigger and success marker</span></div>
 <pre data-lang="rust">const SYS_NET_UDP_WAIT: u64 = 903;
@@ -124,7 +124,7 @@ if payload_len == 0 || payload_len == u64::MAX {
     sys_exit(10);
 }
 sys_write(1, b"[udp_echo] guest UDP echo verified\n");</pre>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs:371–387</a><span class="snippet-what">syscall number enters the kernel dispatcher</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs:371–387</a><span class="snippet-what">syscall number enters the kernel dispatcher</span></div>
 <pre data-lang="rust">const SYS_NET_UDP_WAIT: u64 = 903;
 
 match num {
@@ -136,9 +136,9 @@ match num {
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.2</span><span class="tour-step-title">IPv4 presents the bounded payload to UDP</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/net/ipv4.rs">crates/x86_64/src/net/ipv4.rs</a>, <a href="../../src/virtio.rs">src/virtio.rs</a> · <code>NetDevice::dispatch_frame</code> around lines 946–995</div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/net/ipv4.rs">crates/gabix-x86_64/src/net/ipv4.rs</a>, <a href="../../src/virtio.rs">src/virtio.rs</a> · <code>NetDevice::dispatch_frame</code> around lines 946–995</div>
       <p>Ethernet first identifies IPv4 with EtherType <code>0x0800</code>. IPv4 validates version, header length, total length, header checksum, and fragment fields. The protocol byte then identifies UDP as <code>17</code>. The IPv4 total length supplies UDP’s outer boundary.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/net/ipv4.rs">crates/x86_64/src/net/ipv4.rs:29–71</a><span class="snippet-what">IPv4 validation and protocol field</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/net/ipv4.rs">crates/gabix-x86_64/src/net/ipv4.rs:29–71</a><span class="snippet-what">IPv4 validation and protocol field</span></div>
 <pre data-lang="rust">let total_len = u16::from_be_bytes([packet[2], packet[3]]);
 if total_len &lt; IPV4_HEADER_LEN as u16 || total_len as usize &gt; packet.len() {
     return None;
@@ -165,7 +165,7 @@ Some(Self { total_len, protocol: packet[9], /* ... */ })</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.3</span><span class="tour-step-title">UDP reads eight header bytes and 20 payload bytes</span></h2>
-      <div class="tour-files"><strong>File:</strong> <a href="../../crates/x86_64/src/net/udp.rs">crates/x86_64/src/net/udp.rs</a> · <code>UdpDatagram::parse</code> around lines 24–53</div>
+      <div class="tour-files"><strong>File:</strong> <a href="../../crates/gabix-x86_64/src/net/udp.rs">crates/gabix-x86_64/src/net/udp.rs</a> · <code>UdpDatagram::parse</code> around lines 24–53</div>
       <p>UDP stores four big-endian 16-bit fields. The length includes the header, so the parser can expose exactly one datagram payload while respecting the enclosing IPv4 slice.</p>
       <div class="byte-layout">
         <div class="byte-layout-header"><span class="byte-layout-name">UDP datagram received by mini-os</span><span class="byte-layout-size">28 bytes</span></div>
@@ -178,7 +178,7 @@ Some(Self { total_len, protocol: packet[9], /* ... */ })</pre>
         </div>
         <div class="byte-layout-note">UDP length 28 − fixed header 8 = payload length 20. Each field is written most-significant byte first.</div>
       </div>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/net/udp.rs">crates/x86_64/src/net/udp.rs:24–53</a><span class="snippet-what">length boundary, checksum, and borrowed payload</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/net/udp.rs">crates/gabix-x86_64/src/net/udp.rs:24–53</a><span class="snippet-what">length boundary, checksum, and borrowed payload</span></div>
 <pre data-lang="rust">if bytes.len() &lt; UDP_HEADER_LEN {
     return None;
 }
@@ -198,7 +198,7 @@ Some(Self { header, payload: &amp;bytes[UDP_HEADER_LEN..length as usize] })</pre
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.4</span><span class="tour-step-title">The checksum includes a pseudo-header</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/net/udp.rs">crates/x86_64/src/net/udp.rs</a>, <a href="../../crates/kernel-core/src/net/checksum.rs">crates/kernel-core/src/net/checksum.rs</a> · <code>write_datagram</code> around lines 56–99</div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/net/udp.rs">crates/gabix-x86_64/src/net/udp.rs</a>, <a href="../../crates/gabix-kernel/src/net/checksum.rs">crates/gabix-kernel/src/net/checksum.rs</a> · <code>write_datagram</code> around lines 56–99</div>
       <p>UDP’s checksum covers transport bytes plus IPv4 endpoint context. The pseudo-header is calculation input; IPv4 does not transmit it as part of the UDP datagram.</p>
       <div class="checksum-stack" aria-label="UDP checksum inputs">
         <div class="pseudo"><strong>pseudo-header</strong> · source IP <code>10.0.2.2</code> as seen by the guest + destination IP <code>10.0.2.15</code> + zero + protocol <code>17</code> + UDP length <code>28</code></div>
@@ -206,7 +206,7 @@ Some(Self { header, payload: &amp;bytes[UDP_HEADER_LEN..length as usize] })</pre
         <div><strong>odd-byte rule</strong> · <code>internet_checksum_parts</code> carries a pending byte across slices and pads an odd final byte for calculation</div>
       </div>
       <div class="formula">checksum input = pseudo-header ∥ UDP header with checksum zero ∥ payload</div>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/net/udp.rs">crates/x86_64/src/net/udp.rs:78–87</a><span class="snippet-what">assemble the pseudo-header and transmit a nonzero checksum</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/net/udp.rs">crates/gabix-x86_64/src/net/udp.rs:78–87</a><span class="snippet-what">assemble the pseudo-header and transmit a nonzero checksum</span></div>
 <pre data-lang="rust">pseudo_header[8] = 0;
 pseudo_header[9] = PROTOCOL_UDP;
 pseudo_header[10..12].copy_from_slice(&amp;(length as u16).to_be_bytes());
@@ -216,7 +216,7 @@ let checksum = checksum::internet_checksum_parts(&amp;[
 ]);
 let transmitted_checksum = if checksum == 0 { 0xffff } else { checksum };
 out[6..8].copy_from_slice(&amp;transmitted_checksum.to_be_bytes());</pre>
-      <p>The boot proof in <a href="../../crates/x86_64/src/main.rs"><code>crates/x86_64/src/main.rs:712–749</code></a> builds <code>53000 → 5555</code> with payload <code>hello</code>, rejects an impossible length, flips one payload bit, and confirms checksum validation rejects the corruption.</p>
+      <p>The boot proof in <a href="../../crates/gabix-x86_64/src/main.rs"><code>crates/gabix-x86_64/src/main.rs:712–749</code></a> builds <code>53000 → 5555</code> with payload <code>hello</code>, rejects an impossible length, flips one payload bit, and confirms checksum validation rejects the corruption.</p>
     </section>
 
     <section class="tour-step">
@@ -292,9 +292,9 @@ pub struct UdpPacket {
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.8</span><span class="tour-step-title">The syscall returns after the kernel echo</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a></div>
       <p><code>sys_net_udp_wait</code> polls for <code>NetRxEvent::Udp</code>, filters for destination port <code>5555</code>, and returns the payload length to <code>/udp_echo.elf</code>. The test waits for the guest marker before sending, so the single QEMU session proves the complete host → guest → host route.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/x86_64/src/syscall.rs">crates/x86_64/src/syscall.rs:828–859</a><span class="snippet-what">ring-3 wait, port check, and completion</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs:828–859</a><span class="snippet-what">ring-3 wait, port check, and completion</span></div>
 <pre data-lang="rust">println!("[udp] rx wait: user requested UDP echo on guest port {}",
     net::udp::ECHO_PORT);
 

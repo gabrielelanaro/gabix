@@ -50,7 +50,7 @@
 <div class="component lit"><b>One QPU</b><span>executes vector</span></div></div>
 <p>Within a QPU, register files hold operands. Its add and multiply pipelines can issue compatible arithmetic operations together. Each arithmetic pipeline can use operands held in those registers.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=14">Broadcom guide · p. 14</a></small>
 </figure>
-<p class="src">One 64-bit QPU instruction stored as two 32-bit words · <a href="../../../crates/pi2/probes/v3d_lists.S#L66">v3d_lists.S, line 66</a></p>
+<p class="src">One 64-bit QPU instruction stored as two 32-bit words · <a href="../../../crates/gabix-arm-pi2/probes/v3d_lists.S#L66">v3d_lists.S, line 66</a></p>
 <pre><code>.word 0xffffcd28, 0xe00208e7    <span class="c">// ldi r3, packed fragment color</span></code></pre>
 <p>The two hexadecimal words in Gabix encode one load-immediate instruction. Its destination is r3. The first word supplies the literal value. The second encodes the operation and its destination. <a href="https://docs.broadcom.com/doc/12358545#page=26">Broadcom guide · p. 26</a></p>
 <section class="practice">

@@ -27,18 +27,18 @@ This file is the project's spine. It serves three purposes:
 
 ### Other files
 
-- `crates/x86_64/src/main.rs` — kernel entry point and panic/allocation handlers.
-- `crates/x86_64/src/arch/` — x86 boot, paging, interrupts, context switching, and syscall entry.
-- `crates/x86_64/src/drivers/` — device interfaces plus PCI and virtio block/network implementations.
-- `crates/x86_64/src/fs/` — x86 mount state and descriptor entries for regular files and sockets.
-- `crates/x86_64/src/net/` — protocol state, sockets, and the architecture-independent frame-device owner.
-- `crates/x86_64/src/syscall/` — file, socket, process, time, and user-memory syscall handlers; `crates/x86_64/src/syscall.rs` only dispatches numbers.
-- `crates/x86_64/src/task/` — scheduler mechanics and process lifecycle operations.
-- `crates/kernel-core/` — shared kernel code, including descriptor slots, open files, the inode cache, and ext2.
-- `crates/armv7/` — shared ARMv7 reset, memory management, and scheduling.
-- `crates/armv7/src/drivers/serial/pl011.rs` — polling UART driver shared by both ARM kernels and the Pi bootloader.
-- `crates/arm-virt/` — QEMU `virt` kernel and device adapters.
-- `crates/pi2/` — Raspberry Pi 2B kernel, firmware configuration, and device adapters.
+- `crates/gabix-x86_64/src/main.rs` — kernel entry point and panic/allocation handlers.
+- `crates/gabix-x86_64/src/arch/` — x86 boot, paging, interrupts, context switching, and syscall entry.
+- `crates/gabix-x86_64/src/drivers/` — device interfaces plus PCI and virtio block/network implementations.
+- `crates/gabix-x86_64/src/fs/` — x86 mount state and descriptor entries for regular files and sockets.
+- `crates/gabix-x86_64/src/net/` — protocol state, sockets, and the architecture-independent frame-device owner.
+- `crates/gabix-x86_64/src/syscall/` — file, socket, process, time, and user-memory syscall handlers; `crates/gabix-x86_64/src/syscall.rs` only dispatches numbers.
+- `crates/gabix-x86_64/src/task/` — scheduler mechanics and process lifecycle operations.
+- `crates/gabix-kernel/` — shared kernel code, including descriptor slots, open files, the inode cache, and ext2.
+- `crates/gabix-armv7/` — shared ARMv7 reset, memory management, and scheduling.
+- `crates/gabix-armv7/src/drivers/serial/pl011.rs` — polling UART driver shared by both ARM kernels and the Pi bootloader.
+- `crates/gabix-arm-virt/` — QEMU `virt` kernel and device adapters.
+- `crates/gabix-arm-pi2/` — Raspberry Pi 2B kernel, firmware configuration, and device adapters.
 - `tests/` — external behavioral test drivers and user-space fixture programs.
 - `scripts/make-disk.sh` — builds an ext2 disk and installs a caller-selected program as `/init.elf`.
 

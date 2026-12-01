@@ -73,7 +73,7 @@
 <p>Reset the values, disable saving, and repeat. A returns with 10 because its saved value was never updated to 11. This illustrates why the context switch must preserve the values a suspended function expects to keep.</p>
 
 <h2>5. Find these operations in the Rust code</h2>
-<p>Open <a href="../../crates/armv7/src/scheduler.rs">scheduler.rs</a>. Read these functions in order:</p>
+<p>Open <a href="../../crates/gabix-armv7/src/scheduler.rs">scheduler.rs</a>. Read these functions in order:</p>
 <ol>
 <li><code>spawn(entry)</code> registers a task and prepares its private stack.</li>
 <li><code>run_until_finished()</code> scans the task slots in order. It selects a Ready task, marks it Running, and switches to it. This selection loop is the <strong>dispatcher</strong>.</li>
@@ -91,7 +91,7 @@
 </tbody></table>
 <p>Our x86 scheduler also supports timer-driven preemption. The cooperative behavior modeled in this lesson switches at explicit yields and task returns. ARM now also supports timer preemption, described in lesson 3.06.</p>
 <details><summary>Optional: read the ARM context-switch instructions</summary>
-<p>In <a href="../../crates/armv7/src/context.rs">context.rs</a>, register <code>r0</code> points to the context being saved and <code>r1</code> points to the context being resumed.</p>
+<p>In <a href="../../crates/gabix-armv7/src/context.rs">context.rs</a>, register <code>r0</code> points to the context being saved and <code>r1</code> points to the context being resumed.</p>
 <pre><code>push {r4-r11, lr}  <span class="c">// Copy these registers onto the current stack.</span>
 str sp, [r0]      <span class="c">// Store this stack position in the saved context.</span>
 ldr sp, [r1]      <span class="c">// Load the other context's stack position.</span>
@@ -99,7 +99,7 @@ pop {r4-r11, lr}  <span class="c">// Load registers from that stack.</span>
 bx lr            <span class="c">// Continue at the restored return address.</span></code></pre>
 <p>The set of registers follows the function-call rules, also called the calling convention. Because yielding happens through a function call, the compiler already handles values in registers that a function call may overwrite.</p>
 <p>A new task has no suspended call to restore. <code>spawn</code> therefore prepares nine words on its stack in the layout that <code>pop</code> expects: eight register values and the address of <code>task_entry</code>. The first switch starts that wrapper. After those words are removed, the stack pointer is aligned to eight bytes as required at function entry.</p>
-<p>Compare the <a href="../../crates/x86_64/src/arch/context.rs">x86 context switch</a>. For the ARM register and stack rules, see the <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst">ARM procedure-call standard</a>.</p>
+<p>Compare the <a href="../../crates/gabix-x86_64/src/arch/context.rs">x86 context switch</a>. For the ARM register and stack rules, see the <a href="https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst">ARM procedure-call standard</a>.</p>
 </details>
 
 <h2>7. What currently runs on the Pi</h2>

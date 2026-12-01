@@ -25,7 +25,7 @@ function draw(){
  lab.dataset.flow=s.flow;
  get('request').textContent=s.flow==='request'?'interrupt request →':'no request';
  get('memory-flow').textContent=s.flow==='save'?'save →':s.flow==='load'?'← load':'saved in memory';
- get('source').href=`../../crates/armv7/src/${s.source}`;
+ get('source').href=`../../crates/gabix-armv7/src/${s.source}`;
  get('source').textContent=`Code: ${s.source}`;
  get('feedback').textContent='';
  get('question').hidden=position!==5;

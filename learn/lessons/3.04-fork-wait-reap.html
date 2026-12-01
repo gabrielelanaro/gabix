@@ -350,7 +350,7 @@
     <div class="recipe-step">
       <div class="recipe-num">2</div>
       <div class="recipe-body">
-        <strong>FD inheritance in <code>spawn_fork_child</code> (<code>crates/x86_64/src/task.rs</code>).</strong>
+        <strong>FD inheritance in <code>spawn_fork_child</code> (<code>crates/gabix-x86_64/src/task.rs</code>).</strong>
         Read the parent's <code>fd_table</code> out of
         <code>PROCESS_TABLE</code> (under the existing lock, before
         allocating the child), call <code>clone_shallow</code>, pass the
@@ -363,7 +363,7 @@
     <div class="recipe-step">
       <div class="recipe-num">3</div>
       <div class="recipe-body">
-        <strong>Close FDs at exit in <code>mark_current_zombie</code> (<code>crates/x86_64/src/task.rs</code>).</strong>
+        <strong>Close FDs at exit in <code>mark_current_zombie</code> (<code>crates/gabix-x86_64/src/task.rs</code>).</strong>
         After setting <code>exit_status</code>, swap
         <code>proc.fd_table</code> for <code>FdTable::new()</code> and drop
         the old one in scope. Add a log line counting how many FDs were
@@ -374,7 +374,7 @@
     <div class="recipe-step">
       <div class="recipe-num">4</div>
       <div class="recipe-body">
-        <strong><code>wait(pid, status_ptr)</code> — extend <code>sys_wait</code> (<code>crates/x86_64/src/syscall.rs</code>) and <code>wait_for_zombie_child</code> (<code>crates/x86_64/src/task.rs</code>).</strong>
+        <strong><code>wait(pid, status_ptr)</code> — extend <code>sys_wait</code> (<code>crates/gabix-x86_64/src/syscall.rs</code>) and <code>wait_for_zombie_child</code> (<code>crates/gabix-x86_64/src/task.rs</code>).</strong>
         Add a <code>WaitTarget</code> enum
         (<code>Any</code> / <code>Specific(Pid)</code>). <code>sys_wait</code>
         reads <code>arg1</code> as the target pid (positive = specific,
@@ -497,7 +497,7 @@
         Read the companion walkthrough:
         <a href="../tours/tour-3.04-fork-wait-reap.html">tour-3.04-fork-wait-reap.html</a>.
         It follows the Rust through <code>src/fs.rs</code>,
-        <code>crates/x86_64/src/task.rs</code>, and <code>crates/x86_64/src/syscall.rs</code> with
+        <code>crates/gabix-x86_64/src/task.rs</code>, and <code>crates/gabix-x86_64/src/syscall.rs</code> with
         the serial-output verification.
       </p>
     </div>

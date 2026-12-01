@@ -349,7 +349,7 @@
     validated, program headers walked, entry point confirmed inside
     an r-x segment. Lesson 16 actually runs it. Four pieces of
     existing infrastructure come together: the ELF parser
-    (<code>crates/x86_64/src/elf.rs</code>), the <code>AddressSpace</code> type
+    (<code>crates/gabix-x86_64/src/elf.rs</code>), the <code>AddressSpace</code> type
     from the memory layer, the frame allocator, and the user-mode
     entry path. None of them are new — Lesson 16 just wires them
     into one function.
@@ -576,7 +576,7 @@
     <div class="step-title"><span class="step-num">16.1</span><code>map_segment</code> — allocate, map, copy, zero one PT_LOAD</div>
     <div class="step-detail">
       <p>
-        In <code>crates/x86_64/src/elf.rs</code> (or a new <code>crates/x86_64/src/exec.rs</code>,
+        In <code>crates/gabix-x86_64/src/elf.rs</code> (or a new <code>crates/gabix-x86_64/src/exec.rs</code>,
         your call), add a helper that takes a parsed
         <code>ProgramHeader</code>, the raw file bytes, and a target
         <code>&amp;AddressSpace</code>, then installs the segment:
@@ -652,7 +652,7 @@
     <div class="step-title"><span class="step-num">16.2</span><code>exec_elf(path)</code> — drive the whole load</div>
     <div class="step-detail">
       <p>
-        In <code>crates/x86_64/src/main.rs</code> (or a new module), a function
+        In <code>crates/gabix-x86_64/src/main.rs</code> (or a new module), a function
         that takes a path, returns nothing on success. It chains
         VFS → parser → mapper:
       </p>
