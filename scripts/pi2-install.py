@@ -35,7 +35,7 @@ def load_module(name, path):
 
 
 client = load_module("sd_client", ROOT / "scripts/pi2-sd-transfer.py")
-fat = load_module("fat", ROOT / "scripts/make-pi2-uart-smoke-from-official.py")
+fat = load_module("fat", ROOT / "scripts/pi2_fat32.py")
 
 
 class Card:

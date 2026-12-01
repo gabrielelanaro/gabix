@@ -131,11 +131,10 @@ Use `sh scripts/build-arm.sh raspi2b` for QEMU. This selects the Pi emulator tar
 and its kernel load address (`0x10000`). The physical Pi uses `armv7a-none-eabihf`
 and loads its kernel at `0x100000`.
 
-To assemble a bootable Raspberry Pi 2B SD image, run:
+To build and verify a bootable Raspberry Pi 2B SD image, run:
 
 ```sh
 sh scripts/make-pi2-sd-image.sh
-python3 scripts/verify-pi2-image.py target/gabix-arm-pi2.img
 ```
 
 Pi firmware starts `pi2-ab-bootloader` from `kernel7.img` at 0x8000. The loader

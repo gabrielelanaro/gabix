@@ -13,58 +13,14 @@ The image is preserved separately from disposable build output.
 - Registry status: `hardware-passed`
 - Protection: read-only permissions plus macOS user-immutable flag (`uchg`)
 
-## Reproducible steps
+## Reproducing the historical procedure
 
-1. Verify the protected smoke baseline:
+The loader-only tools and procedure are preserved in Git at revision
+`09587bd`. To verify the archived image with the current tools, run:
 
-   ```sh
-   python3 scripts/pi2-image-registry.py verify \
-     pi2-uart-smoke-working-2026-08-09
-   ```
-
-2. Build the Pi 2 loader and derive a new image from the complete working
-   smoke image. The source must have SHA-256
-   `66abb107a93d2db17729e7fcc5bedc2c4c6be15c5d2844d0e29d0306e870d5c6`:
-
-   ```sh
-   sh scripts/make-pi2-loader-image.sh \
-     target/official/gabix-official-with-gabix-smoke-clockfix.img \
-     target/official/gabix-pi2-loader-full.img
-   ```
-
-3. Verify the candidate image and identify the external SD device. The tested
-   device was `/dev/disk7` / `/dev/rdisk7`:
-
-   ```sh
-   loader_kernel=$(sh scripts/build-arm.sh pi2-loader | tail -1)
-   python3 scripts/verify-pi2-loader-image.py \
-     target/official/gabix-pi2-loader-full.img "$loader_kernel" \
-     targets/armv7/boot/config.txt \
-     --source ~/Documents/Gabix-Images/gabix-pi2-uart-smoke-working-2026-08-09.img
-   diskutil list external physical
-   ```
-
-4. Unmount and write the complete image with a progress display:
-
-   ```sh
-   diskutil unmountDisk /dev/disk7
-   sudo dd if=target/official/gabix-pi2-loader-full.img \
-     of=/dev/rdisk7 bs=16m conv=sync status=progress
-   sync
-   ```
-
-5. Mount the card and compare `BOOTCODE.BIN`, `START.ELF`, `FIXUP.DAT`,
-   `KERNEL7.IMG`, and `CONFIG.TXT` byte-for-byte against the image. All five
-   comparisons passed in this test.
-
-6. Unmount the card, start exactly one UART monitor at 115200 baud, insert the
-   card into the Pi, and power-cycle it:
-
-   ```sh
-   sh scripts/monitor-pi2-uart.sh stop
-   sh scripts/monitor-pi2-uart.sh start /dev/cu.usbserial-0001
-   tail -f /path/from-the-monitor-output/screenlog.0
-   ```
+```sh
+python3 scripts/pi2-image-registry.py verify pi2-uart-loader-full-2026-08-15
+```
 
 ## Physical result
 
