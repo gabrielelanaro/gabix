@@ -335,7 +335,7 @@ function createGraphView(onCamera) {
     graphActive.set(key, active);
     const controls = new Map();
     const visibleNodes = graph.nodes.filter(node => neighborhood.has(node.id)).concat(extraNodes);
-    // A module that is also a dependency endpoint keeps a selectable card inside its group.
+    // A visible ancestor represents its module directly in the group heading.
     const parents = new Set();
     if (modules) {
       for (const node of visibleNodes) {
@@ -352,9 +352,9 @@ function createGraphView(onCamera) {
       let display = node;
       if (modules) {
         const path = node.id.split("::").slice(1);
-        const isGroup = parents.has(node.id);
-        const name = path.length ? (isGroup ? "self" : path.pop()) : "Root module · " + node.path.split("/").pop();
-        display = { ...node, name, qualified_name: name, module: path };
+        const isGroup = !path.length || parents.has(node.id);
+        const name = isGroup ? (path.at(-1) || node.package) : path.pop();
+        display = { ...node, name, qualified_name: name, module: path, groupEndpoint: isGroup };
       }
       const card = graphCard(display, node.id === active, relationships);
       if (modules) {
@@ -400,7 +400,7 @@ function createGraphView(onCamera) {
       const group = document.createElement("section");
       group.className = box.parent ? "graph-module" : "graph-package";
       group.classList.toggle("graph-context-group", !prominentGroups.has(box));
-      group.append(graphText("h2", box.name));
+      if (!box.endpoint) group.append(graphText("h2", box.name));
       group.setAttribute("aria-label", box.name);
       const parent = box.parent;
       position(group, parent ? { x: box.x - parent.x - 1, y: box.y - parent.y - 1 } : box);
@@ -411,6 +411,10 @@ function createGraphView(onCamera) {
     }
     for (const card of cards) {
       const { x, y, container } = layout.positions.get(card.id);
+      if (card.groupEndpoint) {
+        card.element.classList.add("graph-group-heading");
+        card.card.style.height = layout.positions.get(card.id).height + "px";
+      }
       position(card.element, { x: x - container.x - 1, y: y - container.y - 1 });
       groups.get(container).append(card.element);
     }

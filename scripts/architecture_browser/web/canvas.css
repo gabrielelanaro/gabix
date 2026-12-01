@@ -556,3 +556,5 @@ footer {
 #quick-empty { padding: 14px; }
 @media (max-width: 760px) { #quick-open kbd { display: none; } header { gap: 8px; } }
 @media (max-width: 560px) { header { display: grid; grid-template-columns: 1fr auto; } .view-tabs { grid-column: 1 / -1; } }
+
+.graph-group-heading .graph-card { padding-block: 0; background: var(--surface); }

@@ -39,7 +39,8 @@ function layoutGraph(cards, edges, selected) {
       if (!group.modules.has(name)) group.modules.set(name, { name, modules: new Map(), cards: [] });
       group = group.modules.get(name);
     }
-    group.cards.push(card);
+    if (card.groupEndpoint) group.endpoint = card;
+    else group.cards.push(card);
   }
 
   function pack(group) {
@@ -48,7 +49,7 @@ function layoutGraph(cards, edges, selected) {
         rank: ranks.get(card.id), order: appearance.get(card.id), hasSelection: card.id === selected })),
       ...Array.from(group.modules.values(), pack)
     ];
-    const hasSelection = items.some(item => item.hasSelection);
+    const hasSelection = group.endpoint?.id === selected || items.some(item => item.hasSelection);
     const lanes = new Map();
     for (const item of items) {
       if (!lanes.has(item.rank)) lanes.set(item.rank, []);
@@ -62,9 +63,10 @@ function layoutGraph(cards, edges, selected) {
         height: column.reduce((total, item) => total + item.height, (column.length - 1) * rowGap)
       };
     });
-    const contentHeight = Math.max(...columns.map(column => column.height));
-    const width = 2 * groupPadding + columns.reduce((total, column) => total + column.width,
-      (columns.length - 1) * laneGap);
+    const contentHeight = Math.max(0, ...columns.map(column => column.height));
+    const contentWidth = columns.reduce((total, column) => total + column.width,
+      Math.max(0, columns.length - 1) * laneGap);
+    const width = Math.max(group.endpoint ? graphNodeWidth : 0, contentWidth + 2 * groupPadding);
     const height = 2 * groupPadding + titleHeight + contentHeight;
     let left = groupPadding;
     for (const column of columns) {
@@ -77,9 +79,9 @@ function layoutGraph(cards, edges, selected) {
       left += column.width + laneGap;
     }
     return {
-      name: group.name, items, width, height, hasSelection,
-      rank: hasSelection ? 0 : Math.min(...items.map(item => item.rank)),
-      order: Math.min(...items.map(item => item.order))
+      name: group.name, endpoint: group.endpoint, items, width, height, hasSelection,
+      rank: hasSelection ? 0 : Math.min(ranks.get(group.endpoint?.id) ?? Infinity, ...items.map(item => item.rank)),
+      order: Math.min(appearance.get(group.endpoint?.id) ?? Infinity, ...items.map(item => item.order))
     };
   }
 
@@ -88,8 +90,11 @@ function layoutGraph(cards, edges, selected) {
       positions.set(item.id, { x, y, width: item.width, height: item.height, container: parent });
       return;
     }
-    const box = { name: item.name, x, y: y + titleHeight, width: item.width, height: item.height - titleHeight, parent };
+    const box = { name: item.name, endpoint: item.endpoint?.id, x, y: y + titleHeight, width: item.width, height: item.height - titleHeight, parent };
     containers.push(box);
+    if (box.endpoint) {
+      positions.set(box.endpoint, { x, y, width: graphNodeWidth, height: titleHeight, container: box });
+    }
     for (const child of item.items) place(child, x + child.x, y + child.y, box);
   }
 
