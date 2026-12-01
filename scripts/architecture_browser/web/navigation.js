@@ -1,55 +1,34 @@
 "use strict";
 
 function createNavigationHistory(capture, restore) {
-  const back = document.getElementById("nav-back");
-  const forward = document.getElementById("nav-forward");
-  const limit = 100;
-  let entries = [];
-  let index = -1;
   let timer;
   let restoring = false;
 
-  function updateButtons() {
-    back.disabled = index <= 0;
-    forward.disabled = index >= entries.length - 1;
-  }
-
-  function record() {
+  function save(replace) {
     clearTimeout(timer);
-    timer = undefined;
     if (restoring) return;
-    const state = JSON.stringify(capture());
-    if (entries[index] === state) return;
-    entries.splice(index + 1);
-    entries.push(state);
-    if (entries.length > limit) entries.shift();
-    index = entries.length - 1;
-    updateButtons();
+    const state = capture();
+    if (JSON.stringify(history.state?.architectureView) === JSON.stringify(state)) return;
+    const entry = { architectureView: state };
+    if (replace) history.replaceState(entry, "");
+    else history.pushState(entry, "");
   }
 
-  function go(direction) {
-    if (timer !== undefined) record();
-    const destination = index + direction;
-    if (destination < 0 || destination >= entries.length) return;
+  function revisit(entry) {
+    clearTimeout(timer);
+    if (!entry?.architectureView) return;
     restoring = true;
     try {
-      restore(JSON.parse(entries[destination]));
-      index = destination;
+      restore(entry.architectureView);
     } finally {
       restoring = false;
-      updateButtons();
     }
   }
 
-  back.onclick = () => go(-1);
-  forward.onclick = () => go(1);
-  document.addEventListener("pointerdown", () => {
-    if (timer !== undefined) record();
-  }, { capture: true });
+  window.addEventListener("popstate", event => revisit(event.state));
   for (const eventName of ["click", "change"]) {
     document.addEventListener(eventName, event => {
-      if (event.target.closest("button, select, input[type=checkbox]") &&
-          !event.target.closest(".history-controls")) record();
+      if (event.target.closest("button, select, input[type=checkbox]")) save(false);
     });
   }
 
@@ -57,12 +36,12 @@ function createNavigationHistory(capture, restore) {
     schedule() {
       if (restoring) return;
       clearTimeout(timer);
-      timer = setTimeout(record, 180);
+      timer = setTimeout(() => save(true), 180);
     },
-    reset() {
-      entries = [];
-      index = -1;
-      record();
+    reset() { save(true); },
+    initialize() {
+      if (history.state?.architectureView) revisit(history.state);
+      else save(true);
     }
   };
 }

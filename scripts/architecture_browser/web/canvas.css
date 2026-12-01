@@ -421,15 +421,6 @@ footer {
 #cross-pane-links path { fill: none; stroke: var(--change-color); stroke-width: 2.5; stroke-linecap: round; }
 #workspace[hidden], #graph-view[hidden], body.graph-mode > header > .search { display: none; }
 .view-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
-.history-controls { display: flex; gap: 4px; }
-.history-controls button {
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-}
-.history-controls button:disabled { opacity: .42; cursor: default; }
 .view-tabs button {
   padding: 6px 10px;
   border: 1px solid transparent;

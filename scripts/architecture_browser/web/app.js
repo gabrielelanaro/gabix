@@ -302,4 +302,4 @@ if (initial.before) {
   tree.load(initial);
 }
 navigation = createNavigationHistory(captureNavigation, restoreNavigation);
-navigation.reset();
+navigation.initialize();
