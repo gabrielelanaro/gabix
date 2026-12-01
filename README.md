@@ -12,6 +12,8 @@ the current directory tree and its placement findings in `target/architecture-ma
 
 ## Where new modules go
 
+Within the Pi package, `board/` wires startup, networking and syscall hooks. Place authenticated commands in `management/`, SD image staging and installation in `update/`, and user ELF upload and execution in `user_program/`. The A/B bootloader and board-check binaries have their own directories under `src/bin/`.
+
 Place each workspace package in `crates/<package.name>/`, using the exact name from its Cargo manifest.
 
 Name each kernel package and its binary `gabix-<architecture>`, adding
@@ -75,7 +77,7 @@ may import `armv7` and `kernel-core`. The Pi loader and `armv7` may also import
 `pl011`, which uses the byte-console trait from `kernel-core`. The x86 kernel and `armv7` may import
 `kernel-core`. Shared code calls board implementations through a trait or a
 hook supplied by the board. For example, [ARM syscall dispatch](crates/gabix-armv7/src/syscall.rs)
-accepts a reset hook, and [the Pi supplies it](crates/gabix-arm-pi2/src/syscall.rs).
+accepts a reset hook, and [the Pi supplies it](crates/gabix-arm-pi2/src/board/syscall_hooks.rs).
 
 Cargo checks these rules when it builds `gabix-kernel`. The check reads
 `cargo metadata`, including optional, build, development and target-specific

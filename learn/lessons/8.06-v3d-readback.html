@@ -36,7 +36,7 @@
 </div>
 <div data-step="2" hidden>
 <div class="bus" aria-hidden="true"><span class="chip" data-role="ram">Probe output</span><span class="wire on"></span><span class="chip" data-role="cpu">Wi-Fi</span><span class="wire"></span><span class="chip" data-role="ram">Mac file</span></div><div class="registers"><div><span class="field-label">Mac requests</span><span class="value">offset 8192</span></div><div><span class="field-label">Bytes in reply</span><span class="value">512</span></div></div>
-<p class="caption">The Mac asks repeatedly for the next result chunk. Here it requests the 512 bytes beginning at 8192. The Pi copies them out of the probe result, including our pixel at position 80 in the chunk.</p><span class="src"><a href="../../scripts/pi2-ram-probe.py#L37">Request the chunk</a> · <a href="../../crates/gabix-armv7/src/ram_probe.rs#L112">Serve the result</a></span>
+<p class="caption">The Mac asks repeatedly for the next result chunk. Here it requests the 512 bytes beginning at 8192. The Pi copies them out of the probe result, including our pixel at position 80 in the chunk.</p><span class="src"><a href="../../scripts/pi2-ram-probe.py#L37">Request the chunk</a> · <a href="../../crates/gabix-arm-pi2/src/management/ram_probe.rs#L112">Serve the result</a></span>
 </div>
 <div data-step="3" hidden>
 <div class="bus" aria-hidden="true"><span class="chip" data-role="ram">Probe output</span><span class="wire"></span><span class="chip" data-role="cpu">Wi-Fi</span><span class="wire on"></span><span class="chip" data-role="ram">Mac file</span></div><div class="memory"><span class="">8272</span><span class="selected">28</span><span class="selected">cd</span><span class="selected">ff</span><span class="selected">ff</span></div>

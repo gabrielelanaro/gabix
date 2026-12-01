@@ -1,16 +1,10 @@
 //! Bounded Ethernet uploads into staging storage or the inactive kernel copy.
 //! UDP retries acknowledge only sectors already written and read back.
-use crate::{boot_trial::KernelTarget, drivers::mmc::shared_card::SharedCard, sd_install};
-use gabix_kernel::boot_record::{crc32, update_crc};
-use gabix_kernel::device::WritableBlockDevice;
+use crate::{boot::trial::KernelTarget, drivers::mmc::shared_card::SharedCard, update::sd_install};
+use crate::update::staging::{self, DATA_SECTOR, MAX_BYTES, SECTOR_BYTES};
+use gabix_kernel::boot_record::crc32;
 
 pub const PORT: u16 = 5556;
-const HEADER_SECTOR: u64 = 8192;
-const DATA_SECTOR: u64 = HEADER_SECTOR + 1;
-const END_SECTOR: u64 = 12288;
-const SECTOR_BYTES: u32 = 512;
-const MAX_BYTES: u32 = ((END_SECTOR - DATA_SECTOR) * SECTOR_BYTES as u64) as u32;
-const DISK_MAGIC: &[u8; 8] = b"GABIXNET";
 const WIRE_MAGIC: &[u8; 4] = b"GBSD";
 const HEADER_LEN: usize = 20;
 // Little-endian UDP header; requests and replies share these positions.
@@ -21,14 +15,6 @@ mod wire_field {
     pub(super) const VALUE_OR_STATUS: usize = 16;
 }
 const REPLY_OPERATION_BIT: u32 = 1 << 31;
-// First 24 bytes of the staging header sector; CRC covers the first 20.
-mod disk_field {
-    pub(super) const LENGTH: usize = 8;
-    pub(super) const IMAGE_CRC: usize = 12;
-    pub(super) const COMPLETE: usize = 16;
-    pub(super) const HEADER_CRC: usize = 20;
-    pub(super) const HEADER_BYTES: usize = 24;
-}
 const BEGIN: u32 = 1;
 const DATA: u32 = 2;
 const FINISH: u32 = 3;
@@ -116,11 +102,11 @@ impl UploadTarget {
 
 pub struct Receiver {
     #[cfg(feature = "pi-ram-probes")]
-    probe: crate::ram_probe::Runner,
+    probe: crate::management::ram_probe::Runner,
     card: SharedCard,
-    journal: crate::diagnostics::Journal,
+    journal: crate::diagnostics::journal::Journal,
 
-    authentication: crate::management_auth::Authentication,
+    authentication: crate::management::auth::Authentication,
     status: [u8; status_field::BYTES],
     requests: u32,
     tx_failures: u32,
@@ -143,37 +129,13 @@ pub struct Receiver {
 impl Receiver {
     pub fn initialize(mut card: SharedCard) -> Option<Self> {
         sd_install::validate_staging_card(&mut card)?;
-        let header = card.try_read_sector(HEADER_SECTOR)?;
-        // A valid header identifies previously claimed staging storage. It does
-        // not recheck the payload CRC here; verified is restored from its flag.
-        let owned = header[..8] == *DISK_MAGIC
-            && word(&header, disk_field::HEADER_CRC) == crc32(&header[..disk_field::HEADER_CRC]);
-        if !owned {
-            // First use requires an empty region, not merely an empty header.
-            for sector in HEADER_SECTOR..END_SECTOR {
-                if sector % 64 == 0 {
-                    crate::drivers::watchdog::bcm2835::arm_deadman(15);
-                }
-                if card.try_read_sector(sector)? != [0; 512] {
-                    return None;
-                }
-            }
-        }
-        let length = if owned {
-            word(&header, disk_field::LENGTH)
-        } else {
-            0
-        };
-        if owned && (length == 0 || length > MAX_BYTES || word(&header, disk_field::COMPLETE) > 1) {
-            return None;
-        }
-        let verified = owned && word(&header, disk_field::COMPLETE) == 1;
+        let staging::Header { length, verified, expected_crc } = staging::open(&mut card)?;
         let journal =
-            crate::diagnostics::Journal::open(&mut card, crate::drivers::timer::uptime_millis())?;
+            crate::diagnostics::journal::Journal::open(&mut card, crate::drivers::timer::uptime_millis())?;
 
         let boot_number = journal.persistent_boot_number()?;
         if let Some(record) = sd_install::read_boot_record(&mut card) {
-            crate::diagnostics::event(format_args!(
+            crate::diagnostics::journal::event(format_args!(
                 "boot selection active={} pending={} attempted={} running={}",
                 record.active_copy,
                 record.pending_copy,
@@ -181,19 +143,19 @@ impl Receiver {
                 record.running_copy
             ));
         }
-        crate::diagnostics::event(format_args!(
+        crate::diagnostics::journal::event(format_args!(
             "reset_status_raw={:#x}",
             crate::drivers::watchdog::bcm2835::status()
         ));
 
-        let authentication = crate::management_auth::Authentication::new(boot_number);
+        let authentication = crate::management::auth::Authentication::new(boot_number);
         Some(Self {
             card,
             journal,
 
             authentication,
             #[cfg(feature = "pi-ram-probes")]
-            probe: crate::ram_probe::Runner::new(),
+            probe: crate::management::ram_probe::Runner::new(),
             status: [0; status_field::BYTES],
             requests: 0,
             tx_failures: 0,
@@ -203,11 +165,7 @@ impl Receiver {
             repeated_errors: 0,
             session: 0,
             length,
-            expected_crc: if owned {
-                word(&header, disk_field::IMAGE_CRC)
-            } else {
-                0
-            },
+            expected_crc,
             next: if verified { length } else { 0 },
             verified,
             failed: false,
@@ -237,11 +195,11 @@ impl Receiver {
             return Some(36);
         }
         match self.authentication.verify(packet) {
-            crate::management_auth::Request::Rejected => return None,
-            crate::management_auth::Request::Retry => {
+            crate::management::auth::Request::Rejected => return None,
+            crate::management::auth::Request::Retry => {
                 return Some(self.authentication.reply(reply))
             }
-            crate::management_auth::Request::Fresh(inner) => {
+            crate::management::auth::Request::Fresh(inner) => {
                 let mut response = [0; 532];
                 let length = self.handle_command(peer, inner, &mut response)?;
                 self.authentication.seal(&response[..length]);
@@ -268,8 +226,8 @@ impl Receiver {
         // A blocked socket syscall pumps this same receiver. Keep the running
         // executable and its devices owned until it exits.
 
-        if crate::user_upload::wifi::running()
-            && !matches!(operation, STATUS | READ_LOG | REBOOT | crate::user_upload::wifi::RESULT)
+        if crate::user_program::managed_execution::running()
+            && !matches!(operation, STATUS | READ_LOG | REBOOT | crate::user_program::managed_execution::RESULT)
         {
             reply[..HEADER_LEN].copy_from_slice(&packet[..HEADER_LEN]);
             reply[4..8].copy_from_slice(&(operation | REPLY_OPERATION_BIT).to_le_bytes());
@@ -293,7 +251,7 @@ impl Receiver {
             ),
         };
 
-        let result = match crate::user_upload::wifi::command(
+        let result = match crate::user_program::managed_execution::command(
             operation, session, argument, value, data, &mut reply[HEADER_LEN..],
         ) {
             Some(Ok(length)) => (OK, length),
@@ -308,7 +266,7 @@ impl Receiver {
             self.last_error = (operation, status);
             self.repeated_errors = self.repeated_errors.saturating_add(1);
             if self.repeated_errors.is_power_of_two() {
-                crate::diagnostics::event(format_args!(
+                crate::diagnostics::journal::event(format_args!(
                     "management operation={} offset={} failure={} count={}",
                     operation, argument, status, self.repeated_errors
                 ));
@@ -352,7 +310,7 @@ impl Receiver {
                 status = OK;
             }
         } else if operation == REBOOT && data.is_empty() {
-            crate::diagnostics::line(b"management reboot requested");
+            crate::diagnostics::journal::line(b"management reboot requested");
             self.maintenance(true);
             if self.journal.flush(&mut self.card, self.last_request) {
                 self.reboot_at = Some(self.last_request + 1000);
@@ -488,7 +446,7 @@ impl Receiver {
                 self.expected_crc = value;
                 self.next = 0;
                 self.verified = false;
-                crate::diagnostics::line(if kernel {
+                crate::diagnostics::journal::line(if kernel {
                     b"kernel update started"
                 } else {
                     b"staging upload started"
@@ -526,11 +484,7 @@ impl Receiver {
         }
         // Pad the final partial sector with zeroes and verify the whole sector
         // before advancing the next offset.
-        let mut sector = [0; 512];
-        sector[..data.len()].copy_from_slice(data);
-        if self.card.write_sector(lba, &sector).is_err()
-            || self.card.try_read_sector(lba) != Some(sector)
-        {
+        if !staging::write_verified(&mut self.card, lba, data) {
             return IO_ERROR;
         }
         self.next += data.len() as u32;
@@ -538,22 +492,16 @@ impl Receiver {
     }
 
     fn finish_transfer(&mut self) -> u32 {
-        let mut crc = !0;
-        for offset in (0..self.length).step_by(SECTOR_BYTES as usize) {
-            let lba = self.target.data_sector() + offset as u64 / SECTOR_BYTES as u64;
-            let Some(sector) = self.card.try_read_sector(lba) else {
-                return IO_ERROR;
-            };
-            crc = update_crc(crc, &sector[..(self.length - offset).min(SECTOR_BYTES) as usize]);
-        }
-        if !crc != self.expected_crc {
-            return CHECKSUM;
+        match staging::matches_checksum(&mut self.card, self.target.data_sector(), self.length, self.expected_crc) {
+            Ok(true) => {}
+            Ok(false) => return CHECKSUM,
+            Err(()) => return IO_ERROR,
         }
         if !self.verified && !self.persist_upload_state(true) {
             return IO_ERROR;
         }
         self.verified = true;
-        crate::diagnostics::line(b"upload verified and committed");
+        crate::diagnostics::journal::line(b"upload verified and committed");
         self.maintenance(true);
         OK
     }
@@ -575,7 +523,7 @@ impl Receiver {
 
     /// Refresh cached network fields. STATUS combines this snapshot with current
     /// storage counters; the two groups need not describe the same instant.
-    pub(super) fn network_status(&mut self, network: &crate::network::DhcpStatus, link: u32) {
+    pub(crate) fn network_status(&mut self, network: &gabix_armv7::network::DhcpStatus, link: u32) {
         let put = |bytes: &mut [u8], at: usize, value: u32| {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes())
         };
@@ -668,7 +616,7 @@ impl Receiver {
     }
 
     pub fn confirm_boot(&mut self) -> bool {
-        crate::boot_trial::confirm(&mut self.card)
+        crate::boot::trial::confirm(&mut self.card)
     }
 
     // A failed read-back may follow a completed write. Callers latch I/O failure.
@@ -680,19 +628,7 @@ impl Receiver {
                 target.invalidate(&mut self.card)
             };
         }
-        let mut header = [0; 512];
-        header[..8].copy_from_slice(DISK_MAGIC);
-        header[disk_field::LENGTH..disk_field::IMAGE_CRC]
-            .copy_from_slice(&self.length.to_le_bytes());
-        header[disk_field::IMAGE_CRC..disk_field::COMPLETE]
-            .copy_from_slice(&self.expected_crc.to_le_bytes());
-        header[disk_field::COMPLETE..disk_field::HEADER_CRC]
-            .copy_from_slice(&(complete as u32).to_le_bytes());
-        let checksum = crc32(&header[..disk_field::HEADER_CRC]);
-        header[disk_field::HEADER_CRC..disk_field::HEADER_BYTES]
-            .copy_from_slice(&checksum.to_le_bytes());
-        self.card.write_sector(HEADER_SECTOR, &header).is_ok()
-            && self.card.try_read_sector(HEADER_SECTOR) == Some(header)
+        staging::persist(&mut self.card, self.length, self.expected_crc, complete)
     }
 }
 

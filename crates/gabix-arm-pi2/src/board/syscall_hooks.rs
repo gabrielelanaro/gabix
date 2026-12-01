@@ -8,7 +8,7 @@ pub(crate) const FIRST_FILE_FD: usize = if cfg!(feature = "pi-sd-transfer") {
 };
 
 pub const HOOKS: SyscallHooks = SyscallHooks {
-    reset: crate::platform::reset,
+    reset: crate::board::platform::reset,
     exit,
     #[cfg(feature = "pi-sd-transfer")]
     extension: Some(dispatch_extension),
@@ -22,8 +22,8 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
         #[cfg(feature = "pi-hardware")]
         crate::drivers::watchdog::bcm2835::stop_deadman();
         #[cfg(feature = "pi-sd-transfer")]
-        crate::user_upload::wifi::exited(_frame.argument(0));
-        _frame.resume_in_supervisor(crate::arm_kernel_after_user_trampoline as *const () as usize as u32);
+        crate::user_program::managed_execution::exited(_frame.argument(0));
+        _frame.resume_in_supervisor(crate::board::startup::arm_kernel_after_user_trampoline as *const () as usize as u32);
         0
     }
     #[cfg(not(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user")))]
@@ -32,7 +32,8 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
 
 #[cfg(feature = "pi-sd-transfer")]
 unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
-    use crate::{memory, drivers::gpu::vc4_v3d as v3d, user_upload::wifi};
+    use gabix_armv7::memory;
+    use crate::{drivers::gpu::vc4_v3d as v3d, user_program::managed_execution as wifi};
 
     if let Some(result) = dispatch_socket(frame) {
         return Some(result);
@@ -54,14 +55,14 @@ unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
 
 #[cfg(feature = "pi-sd-transfer")]
 fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
-    use crate::user_upload::{tcp, wifi};
+    use crate::{board::socket_hooks as tcp, user_program::managed_execution as wifi};
     use gabix_armv7::drivers::serial::pl011::Pl011;
 
     if !wifi::running() {
         return None;
     }
 
-    let mut console = Pl011::new(crate::platform::UART_BASE);
+    let mut console = Pl011::new(crate::board::platform::UART_BASE);
     let mut discovery_tick = 0;
     tcp::syscall(
         frame.number(),
@@ -71,9 +72,9 @@ fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
         |reason| {
             if matches!(reason, tcp::PollReason::Waiting) {
                 crate::drivers::watchdog::bcm2835::arm_deadman(10);
-                crate::flush_diagnostics(false);
+                crate::board::startup::flush_diagnostics(false);
             }
-            crate::poll_ethernet_and_reply(&mut console, &mut discovery_tick);
+            crate::board::network::poll_ethernet_and_reply(&mut console, &mut discovery_tick);
         },
     )
 }

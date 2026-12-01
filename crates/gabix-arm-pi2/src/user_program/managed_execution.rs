@@ -1,6 +1,6 @@
 //! One authenticated ELF upload in RAM. Network handling queues entry only;
 //! the foreground service enters user mode after the signed reply is cached.
-use crate::{memory, user};
+use gabix_armv7::{memory, user};
 use core::ptr::addr_of_mut;
 use gabix_kernel::{boot_record::crc32, elf::Elf32};
 
@@ -134,7 +134,7 @@ pub fn running() -> bool {
 }
 
 pub fn exited(code: u32) {
-    super::tcp::reset();
+    crate::board::socket_hooks::reset();
     let upload = unsafe { &mut *addr_of_mut!(UPLOAD) };
     if matches!(upload.state, State::Running) {
         upload.state = State::Exited(code);

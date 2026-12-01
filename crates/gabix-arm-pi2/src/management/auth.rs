@@ -42,11 +42,11 @@ impl Authentication {
             reply_len: 0,
         }
     }
-    pub(super) fn challenge(&self) -> (u64, u64) {
+    pub(crate) fn challenge(&self) -> (u64, u64) {
         (self.boot, self.sequence)
     }
 
-    pub(super) fn rejected_requests(&self) -> u32 {
+    pub(crate) fn rejected_requests(&self) -> u32 {
         self.rejected
     }
 

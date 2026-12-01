@@ -115,7 +115,7 @@
   <div class="transfer"><strong>Mac → Gabix → Pi RAM</strong><span>Upload <code>v3d.img</code></span></div>
   <p class="caption">Gabix receives the compiled ARM program in chunks. <code>data</code> holds one chunk from the Mac. <code>image</code> is the reserved region of Pi RAM. With <code>offset = 0</code> and 512 bytes of data, this Rust line fills bytes 0 through 511. The uploaded program is our <strong>probe</strong>.</p>
   <div class="source-excerpt">
-    <p>Rust · <a href="../../crates/gabix-armv7/src/ram_probe.rs#L77">ram_probe.rs · Runner::command</a></p>
+    <p>Rust · <a href="../../crates/gabix-arm-pi2/src/management/ram_probe.rs#L77">ram_probe.rs · Runner::command</a></p>
     <pre><code>image[offset..offset + data.len()].copy_from_slice(data);
 self.received += data.len();</code></pre>
   </div>
@@ -124,7 +124,7 @@ self.received += data.len();</code></pre>
   <div class="transfer"><strong>Mac → Gabix on the ARM</strong><span>Request <code>RUN · input 00</code></span></div>
   <p class="caption">The Pi receives <code>RUN</code> over Wi-Fi. In the Gabix kernel, <code>entry</code> points to the uploaded <code>probe()</code>. The first two arguments tell it where to find <code>00</code> and how many input bytes to read. The last two give it a place to write the answer and the available space. The ARM executes the call.</p>
   <div class="source-excerpt">
-    <p>Rust · <a href="../../crates/gabix-armv7/src/ram_probe.rs#L99">ram_probe.rs · Runner::command</a></p>
+    <p>Rust · <a href="../../crates/gabix-arm-pi2/src/management/ram_probe.rs#L99">ram_probe.rs · Runner::command</a></p>
     <pre><code>let count = unsafe {
     entry(
         data.as_ptr(), data.len(),

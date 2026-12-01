@@ -1,16 +1,13 @@
+use super::{MAX_USER_ELF_SIZE, USER_EXECUTION_DEADMAN_SECONDS};
 #[cfg(feature = "pi-sd-transfer")]
-pub mod tcp;
-#[cfg(feature = "pi-sd-transfer")]
-pub mod wifi;
-
+use super::managed_execution as wifi;
 use gabix_armv7::drivers::serial::pl011::Pl011;
-use crate::{memory, user, write_line};
+use gabix_armv7::{memory, user};
+use crate::board::startup::write_line;
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 
-const MAX_USER_ELF_SIZE: u32 = 512 * 1024;
 // drivers::timer provides 100 ticks per second.
 const UPLOAD_IDLE_TIMEOUT_TICKS: u64 = 100;
-const USER_EXECUTION_DEADMAN_SECONDS: u32 = 10;
 const ETHERNET_POLL_INTERVAL_TICKS: u64 = 1;
 #[cfg(feature = "pi-sd-transfer")]
 const SERVICE_WATCHDOG_SECONDS: u32 = 15;
@@ -36,10 +33,10 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
     #[cfg(feature = "pi-sd-transfer")]
     let mut next_watchdog_tick = last_uart_byte_tick;
     #[cfg(feature = "pi-sd-transfer")]
-    crate::confirm_sd_boot(uart_console);
+    crate::board::startup::confirm_sd_boot(uart_console);
     write_line(uart_console, b"GABIX USER READY");
     #[cfg(feature = "pi-sd-transfer")]
-    crate::flush_diagnostics(true);
+    crate::board::startup::flush_diagnostics(true);
 
     loop {
         #[cfg(feature = "pi-sd-transfer")]
@@ -52,7 +49,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
             next_watchdog_tick = crate::drivers::timer::ticks() + SERVICE_WATCHDOG_REFRESH_TICKS;
         }
         #[cfg(feature = "pi-sd-transfer")]
-        crate::flush_diagnostics(false);
+        crate::board::startup::flush_diagnostics(false);
         // 1. Read one UART byte, or detect an interrupted upload. Any received
         // byte refreshes the idle timer; the timeout is checked only when RX is empty.
         let uart_upload_event = if let Some(byte) = uart_console.try_read_byte() {
@@ -75,7 +72,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
             let uart_upload_in_progress = uart_upload_receiver.is_upload_active();
             let ethernet_poll_is_due = current_tick >= next_ethernet_poll_tick;
             if !uart_upload_in_progress && ethernet_poll_is_due {
-                crate::poll_ethernet_and_reply(uart_console, &mut next_dhcp_discover_tick);
+                crate::board::network::poll_ethernet_and_reply(uart_console, &mut next_dhcp_discover_tick);
                 next_ethernet_poll_tick = current_tick + ETHERNET_POLL_INTERVAL_TICKS;
             }
             core::hint::spin_loop();

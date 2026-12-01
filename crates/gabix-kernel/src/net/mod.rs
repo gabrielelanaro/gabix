@@ -9,6 +9,7 @@ pub mod ipv4;
 pub mod mdns;
 pub mod stack;
 pub mod tcp;
+pub mod tcp_connection;
 pub mod udp;
 pub mod wifi;
 

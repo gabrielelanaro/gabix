@@ -50,14 +50,14 @@ pub fn line(text: &[u8]) {
     }
 }
 
-pub(super) struct JournalStatus {
-    pub(super) boot_number: u64,
-    pub(super) newest_sequence: u64,
-    pub(super) oldest_sequence: u64,
-    pub(super) write_errors: u32,
-    pub(super) dropped_lines: u32,
-    pub(super) corrupt_records: u32,
-    pub(super) capacity_sectors: u32,
+pub(crate) struct JournalStatus {
+    pub(crate) boot_number: u64,
+    pub(crate) newest_sequence: u64,
+    pub(crate) oldest_sequence: u64,
+    pub(crate) write_errors: u32,
+    pub(crate) dropped_lines: u32,
+    pub(crate) corrupt_records: u32,
+    pub(crate) capacity_sectors: u32,
 }
 
 pub struct Journal {
@@ -79,7 +79,7 @@ impl Journal {
     /// logging, which the managed receiver refuses for authenticated service.
     pub fn open(card: &mut SharedCard, now: u64) -> Option<Self> {
         let mbr = card.try_read_sector(0)?;
-        let Some(first_sector) = crate::sd_install::journal_start(&mbr, card.sector_count()) else {
+        let Some(first_sector) = crate::update::sd_install::journal_start(&mbr, card.sector_count()) else {
             // Private-link bootstrap kernels can install the partition first.
             // They must not touch unallocated storage just to start logging.
             return Some(Self {
@@ -131,11 +131,11 @@ impl Journal {
         Some(journal)
     }
 
-    pub(super) fn persistent_boot_number(&self) -> Option<u64> {
+    pub(crate) fn persistent_boot_number(&self) -> Option<u64> {
         (self.boot != 0).then_some(self.boot)
     }
 
-    pub(super) fn status(&self) -> JournalStatus {
+    pub(crate) fn status(&self) -> JournalStatus {
         JournalStatus {
             boot_number: self.boot,
             newest_sequence: self.sequence,

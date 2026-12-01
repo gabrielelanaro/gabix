@@ -12,7 +12,7 @@ required-features = ["pi-sd-transfer"]
 
 [[bin]]
 name = "pi2-board-check"
-path = "src/board_check.rs"
+path = "src/bin/board_check/main.rs"
 required-features = ["pi-tools"]
 test = false
 bench = false

@@ -17,11 +17,11 @@ TEMPLATE = ROOT / "scripts/templates/architecture-map.html"
 CHECKS = [
     ("TCP", "Accepted sends bypass flow control and retry tracking", "The x86 server advances its send sequence for each outgoing chunk. The Pi sender retains pending data and limits writes to the advertised window.", "crates/gabix-x86_64/src/net/tcp.rs",
      ["pub fn send(&self, payload:", "for chunk in payload.chunks(SEND_MSS)", "connection.send_next = connection.send_next.wrapping_add(chunk.len() as u32)"]),
-    ("Descriptors", "Fixed descriptor numbers for Pi sockets", "The Pi listener and stream have global descriptor numbers. x86 resolves socket handles through the calling process’s table.", "crates/gabix-arm-pi2/src/user_upload/tcp.rs",
+    ("Descriptors", "Fixed descriptor numbers for Pi sockets", "The Pi listener and stream have global descriptor numbers. x86 resolves socket handles through the calling process’s table.", "crates/gabix-arm-pi2/src/board/socket_hooks.rs",
      ["const LISTENER: u32 = 3;", "const STREAM: u32 = 4;"]),
-    ("Syscalls", "Socket availability depends on the Wi-Fi uploader", "The Pi socket syscall handler checks the uploader’s running flag. Process state should determine access to descriptors.", "crates/gabix-arm-pi2/src/user_upload/tcp.rs",
+    ("Syscalls", "Socket availability depends on the Wi-Fi uploader", "The Pi socket syscall handler checks the uploader’s running flag. Process state should determine access to descriptors.", "crates/gabix-arm-pi2/src/board/socket_hooks.rs",
      ["pub fn syscall(", "if !super::wifi::running()"]),
-    ("Networking", "A socket wait drives board management", "Waiting on a socket constructs a UART console and calls the board network loop. This couples socket blocking to board servicing.", "crates/gabix-arm-pi2/src/user_upload/tcp.rs",
+    ("Networking", "A socket wait drives board management", "Waiting on a socket constructs a UART console and calls the board network loop. This couples socket blocking to board servicing.", "crates/gabix-arm-pi2/src/board/socket_hooks.rs",
      ["fn wait_for(", "crate::console::Pl011::new(", "crate::poll_ethernet_and_reply("]),
 ]
 
