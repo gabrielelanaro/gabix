@@ -164,7 +164,7 @@ def main():
     p.add_argument("case", choices=["all", "hung", "candidate", "recovery"])
     p.add_argument("--ram", action="store_true")
     p.add_argument("--address", default="10.0.2.15")
-    p.add_argument("--kernel", type=Path, default=ROOT / "target/private-wifi/build/armv7a-none-eabihf/release/gabix-pi2.img")
+    p.add_argument("--kernel", type=Path, default=ROOT / "target/private-wifi/build/armv7a-none-eabihf/release/gabix-arm-pi2.img")
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

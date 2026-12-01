@@ -6,13 +6,13 @@ echo "=== TEST Raspberry Pi 2B builds hardware kernel ==="
 pi2_test_dir=$(mktemp -d)
 trap 'rm -rf "$pi2_test_dir"' EXIT
 . "$REPO_ROOT/tests/pi2-build-inputs.sh"
-image=$(sh "$REPO_ROOT/scripts/build-arm.sh" gabix-pi2)
+image=$(sh "$REPO_ROOT/scripts/build-arm.sh" gabix-arm-pi2)
 toolchain=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 readobj="$toolchain/lib/rustlib/$rust_host/bin/llvm-readobj"
-elf="$(dirname "$image")/gabix-pi2"
+elf="$(dirname "$image")/gabix-arm-pi2"
 
-if [ "$(basename "$image")" = "gabix-pi2.img" ] &&
+if [ "$(basename "$image")" = "gabix-arm-pi2.img" ] &&
     [ -s "$image" ] &&
     "$readobj" --file-header "$elf" | grep -Fq "Entry: 0x100000"; then
     echo "[raspi2b-hardware-kernel] PASS"

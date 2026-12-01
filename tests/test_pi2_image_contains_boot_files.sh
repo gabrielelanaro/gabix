@@ -5,7 +5,7 @@
 echo "=== TEST Pi 2 image contains boot files ==="
 temporary=$(mktemp -d /tmp/mini-os-pi2-image.XXXXXX)
 firmware="$temporary/firmware"
-image="$temporary/gabix-pi2.img"
+image="$temporary/gabix-arm-pi2.img"
 mkdir "$firmware"
 printf 'test bootcode\n' >"$firmware/bootcode.bin"
 printf 'test start firmware\n' >"$firmware/start.elf"

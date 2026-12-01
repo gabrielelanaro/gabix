@@ -53,10 +53,10 @@ case "$platform" in
         binary=pi2-ab-bootloader
         image_name=kernel-$platform.img
         ;;
-    gabix-pi2|pi2-wifi-dev)
-        binary=gabix-pi2
+    gabix-arm-pi2|pi2-wifi-dev)
+        binary=gabix-arm-pi2
         feature=pi-sd-transfer
-        image_name=gabix-pi2.img
+        image_name=gabix-arm-pi2.img
         . "$script_dir/prepare-pi2-wifi-env.sh"
         if [ "$platform" = pi2-wifi-dev ]; then
             feature=pi-ram-probes
@@ -97,7 +97,7 @@ case "$platform" in
     *) echo "unknown ARM build target: $platform" >&2; exit 2 ;;
 esac
 case "$binary" in
-    gabix-arm-virt|gabix-pi2) ;;
+    gabix-arm-virt|gabix-arm-pi2) ;;
     *) feature=${feature:+$feature,}pi-tools ;;
 esac
 rust_sysroot=$(rustc --print sysroot)

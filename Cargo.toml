@@ -9,7 +9,7 @@ gabix-kernel = []
 gabix-pl011 = ["gabix-kernel"]
 gabix-armv7 = ["gabix-kernel", "gabix-pl011"]
 gabix-arm-virt = ["gabix-armv7", "gabix-kernel"]
-gabix-pi2 = ["gabix-armv7", "gabix-kernel", "gabix-pl011"]
+gabix-arm-pi2 = ["gabix-armv7", "gabix-kernel", "gabix-pl011"]
 gabix-x86_64 = ["gabix-kernel"]
 
 [profile.dev]
@@ -24,14 +24,14 @@ gabix-x86_64 = "crates/x86_64/x86_64-gabix.json"
 gabix-arm-virt = "armv7a-none-eabihf"
 
 [workspace.metadata.architecture-browser.builds.pi2-ab-bootloader]
-package = "gabix-pi2"
+package = "gabix-arm-pi2"
 bin = "pi2-ab-bootloader"
 target = "armv7a-none-eabihf"
 features = ["pi-tools", "pi-sd-loader"]
 
-[workspace.metadata.architecture-browser.builds.gabix-pi2]
-package = "gabix-pi2"
-bin = "gabix-pi2"
+[workspace.metadata.architecture-browser.builds.gabix-arm-pi2]
+package = "gabix-arm-pi2"
+bin = "gabix-arm-pi2"
 target = "armv7a-none-eabihf"
 # Compile-only inputs used by include_bytes! when inspecting this variant.
 placeholder-files = ["GABIX_PI_MANAGEMENT_KEY", "GABIX_WIFI_PMK_FILE", "GABIX_WIFI_FIRMWARE"]

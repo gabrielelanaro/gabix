@@ -113,6 +113,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gabix-arm-pi2"
+version = "0.1.0"
+dependencies = [
+ "gabix-armv7",
+ "gabix-kernel",
+ "gabix-pl011",
+ "hmac",
+ "sha2",
+]
+
+[[package]]
 name = "gabix-arm-virt"
 version = "0.1.0"
 dependencies = [
@@ -138,17 +149,6 @@ dependencies = [
  "hmac",
  "sha1",
  "spin",
-]
-
-[[package]]
-name = "gabix-pi2"
-version = "0.1.0"
-dependencies = [
- "gabix-armv7",
- "gabix-kernel",
- "gabix-pl011",
- "hmac",
- "sha2",
 ]
 
 [[package]]

@@ -183,7 +183,7 @@ function createGraphView(onCamera) {
       arrow.setAttribute("d", `M${base},${y - 5} L${x},${y} L${base},${y + 5}${triangle ? " Z" : ""}`);
       layer.append(line, arrow);
 
-      if (triangle) {
+      if (triangle && activeView !== "modules") {
         let start = points[0], end = points[1];
         for (let i = 1; i < points.length; i++) {
           if (Math.abs(points[i][0] - points[i - 1][0]) > Math.abs(end[0] - start[0])) {

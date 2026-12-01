@@ -12,8 +12,9 @@ the current directory tree and its placement findings in `target/architecture-ma
 
 ## Where new modules go
 
-Name each kernel package and its binary `gabix-<target>`: `gabix-x86_64`,
-`gabix-arm-virt`, and `gabix-pi2`.
+Name each kernel package and its binary `gabix-<architecture>`, adding
+`-<board>` for board-specific kernels: `gabix-x86_64`,
+`gabix-arm-virt`, and `gabix-arm-pi2`.
 
 
 Choose the package that owns the behavior. Declare a module in its parent and
@@ -84,12 +85,12 @@ Build a kernel from the repository root:
 ```sh
 cargo build-x86       # x86-64
 cargo build-arm-virt  # QEMU ARM virt
-sh scripts/build-arm.sh gabix-pi2  # Pi 2B kernel with authenticated Wi-Fi updates
+sh scripts/build-arm.sh gabix-arm-pi2  # Pi 2B kernel with authenticated Wi-Fi updates
 ```
 
 For optimized builds, pass `--release` to Cargo or set `GABIX_ARM_PROFILE=release`
 for the Pi build script. The
-ARM builds select separate board packages, `gabix-arm-virt` and `gabix-pi2`.
+ARM builds select separate board packages, `gabix-arm-virt` and `gabix-arm-pi2`.
 Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloader
 share the polling UART driver in `crates/pl011/`. The bootloader owns the Pi timer
 and its serial upload deadlines.
@@ -98,11 +99,11 @@ To assemble a bootable Raspberry Pi 2B SD image, run:
 
 ```sh
 sh scripts/make-pi2-sd-image.sh
-python3 scripts/verify-pi2-image.py target/gabix-pi2.img
+python3 scripts/verify-pi2-image.py target/gabix-arm-pi2.img
 ```
 
 Pi firmware starts `pi2-ab-bootloader` from `kernel7.img` at 0x8000. The loader
-starts `gabix-pi2` from the selected SD slot at 0x100000. The kernel accepts
+starts `gabix-arm-pi2` from the selected SD slot at 0x100000. The kernel accepts
 authenticated updates over Wi-Fi. A fresh image contains that kernel in both
 slots and an ext2 root filesystem. The verifier checks both kernel checksums.
 
@@ -143,7 +144,7 @@ DHCP, and UDP echo.
 
 ## Put the image on the Pi
 
-Use Raspberry Pi Imager to write `target/gabix-pi2.img` to an SD card. Then
+Use Raspberry Pi Imager to write `target/gabix-arm-pi2.img` to an SD card. Then
 connect the Pi 2B Ethernet port to the router. Check the router for the Pi’s
 DHCP lease, ping the assigned address, and use
 [`scripts/pi2-echo.py`](scripts/pi2-echo.py) to check UDP echo. Use
