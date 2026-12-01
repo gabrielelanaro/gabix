@@ -95,8 +95,8 @@ class LayoutAuditTests(unittest.TestCase):
                                      sum(len(f["findings"]) for f in records))
 
     def test_move_target_spec_clears_placement_finding(self):
-        source = self.write("x86_64-mini-os.json", '{"arch":"x86_64","os":"none"}\n')
-        target = self.root / "crates/x86_64/x86_64-mini-os.json"
+        source = self.write("x86_64-gabix.json", '{"arch":"x86_64","os":"none"}\n')
+        target = self.root / "crates/x86_64/x86_64-gabix.json"
         target.parent.mkdir(parents=True)
 
         def misplaced():

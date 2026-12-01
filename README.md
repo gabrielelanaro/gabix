@@ -12,6 +12,10 @@ the current directory tree and its placement findings in `target/architecture-ma
 
 ## Where new modules go
 
+Name each kernel package and its binary `gabix-<target>`: `gabix-x86_64`,
+`gabix-arm-virt`, and `gabix-pi2`.
+
+
 Choose the package that owns the behavior. Declare a module in its parent and
 give its source the same name. For example, the Pi's `crate::drivers::timer`
 lives at `crates/pi2/src/drivers/timer.rs`. A directory groups child modules.

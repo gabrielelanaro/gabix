@@ -188,7 +188,7 @@ hexdump -C <span class="s">"</span><span class="n">$DISK_IMG</span><span class="
 <span class="k">set</span> -e
 
 DISK_IMG=disk.img
-KERNEL=target/x86_64-mini-os/debug/bootimage-mini-os.bin
+KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
 
 <span class="k">if</span> [ ! -f <span class="s">"</span><span class="n">$DISK_IMG</span><span class="s">"</span> ]; <span class="k">then</span>
     <span class="k">echo</span> <span class="s">"Run ./scripts/make-disk.sh first to create </span><span class="n">$DISK_IMG</span><span class="s">"</span> &gt;&amp;<span class="n">2</span>

@@ -1,4 +1,4 @@
-# mini-os
+# Gabix
 
 A bare-metal Linux-like OS written in Rust, built to learn Linux internals by re-implementing them.
 

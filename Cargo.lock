@@ -159,6 +159,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gabix-x86_64"
+version = "0.1.0"
+dependencies = [
+ "bootloader",
+ "gabix-kernel",
+ "lazy_static",
+ "linked_list_allocator",
+ "pic8259",
+ "spin",
+ "x86_64 0.15.4",
+]
+
+[[package]]
 name = "hmac"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -216,19 +229,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
 dependencies = [
  "scopeguard",
-]
-
-[[package]]
-name = "mini-os"
-version = "0.1.0"
-dependencies = [
- "bootloader",
- "gabix-kernel",
- "lazy_static",
- "linked_list_allocator",
- "pic8259",
- "spin",
- "x86_64 0.15.4",
 ]
 
 [[package]]

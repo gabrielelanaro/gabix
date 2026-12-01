@@ -1,5 +1,5 @@
 #!/bin/sh
-# Create or reset the test disk image used by mini-os for the virtio-blk path.
+# Create or reset the test disk image used by Gabix for the virtio-blk path.
 #
 # Lesson 10: format as ext2 so the kernel can parse a real filesystem.
 # Lesson 14: write hello.txt + secret.txt into the ext2 filesystem via debugfs.

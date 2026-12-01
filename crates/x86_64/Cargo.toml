@@ -1,5 +1,5 @@
 [package]
-name = "mini-os"
+name = "gabix-x86_64"
 version = "0.1.0"
 edition = "2021"
 

@@ -10,7 +10,7 @@ gabix-pl011 = ["gabix-kernel"]
 gabix-armv7 = ["gabix-kernel", "gabix-pl011"]
 gabix-arm-virt = ["gabix-armv7", "gabix-kernel"]
 gabix-pi2 = ["gabix-armv7", "gabix-kernel", "gabix-pl011"]
-mini-os = ["gabix-kernel"]
+gabix-x86_64 = ["gabix-kernel"]
 
 [profile.dev]
 panic = "abort"
@@ -20,7 +20,7 @@ panic = "abort"
 
 # Production binaries whose direct calls appear in the architecture browser.
 [workspace.metadata.architecture-browser.builds]
-mini-os = "crates/x86_64/x86_64-mini-os.json"
+gabix-x86_64 = "crates/x86_64/x86_64-gabix.json"
 gabix-arm-virt = "armv7a-none-eabihf"
 
 [workspace.metadata.architecture-browser.builds.pi2-ab-bootloader]

@@ -31,7 +31,7 @@ else
 fi
 
 DISK_IMG=disk.img
-KERNEL=target/x86_64-mini-os/debug/bootimage-mini-os.bin
+KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
 
 # Resolve repo root (parent of tests/).
 TESTS_DIR=$(cd "$(dirname "$0")" && pwd)

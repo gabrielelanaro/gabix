@@ -1,5 +1,5 @@
 #!/bin/sh
-# Launch mini-os in QEMU with the virtio-blk disk attached.
+# Launch Gabix in QEMU with the virtio-blk disk attached.
 #
 # Builds the bootimage first (cargo bootimage), then launches QEMU with two
 # drives: the kernel bootimage and the raw disk image. Serial output goes to
@@ -14,7 +14,7 @@
 set -e
 
 DISK_IMG=disk.img
-KERNEL=target/x86_64-mini-os/debug/bootimage-mini-os.bin
+KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
 
 if [ ! -f "$DISK_IMG" ]; then
     echo "Run ./scripts/make-disk.sh first to create $DISK_IMG" >&2
