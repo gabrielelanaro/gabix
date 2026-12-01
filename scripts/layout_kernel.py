@@ -96,14 +96,6 @@ def prepare(root: Path, paths: list[str]):
                 if assembly in files:
                     _probe_assembly[assembly] = registered
 
-        # The shell toolchain directly invokes rustc for the separate UART smoke binary.
-        smoke = package + "src/uart_smoke.rs"
-        script = "scripts/build-pi2-uart-smoke.sh"
-        if smoke in read(script) and "#![no_main]" in read(smoke):
-            _probe_sources[smoke] = f"{script} builds the standalone UART smoke executable"
-            if 'include_str!("uart_smoke.S")' in read(smoke):
-                _probe_assembly[package + "src/uart_smoke.S"] = smoke
-
     for path in sorted(files):
         if path.startswith((*ARM_PACKAGES, X86)) and path.endswith(".rs"):
             for module in re.findall(r'gabix_kernel::net::(\w+)::', read(path)):

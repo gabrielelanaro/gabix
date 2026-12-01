@@ -33,10 +33,10 @@
 <div class="component lit"><b>Control list executor</b><span>current advances</span></div></div>
 <p>The ARM sets the end address. With the thread stopped at end and a nonempty list ready, this write starts fetching. Each record tells the CLE what to do and how many bytes belong to it.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=62">Broadcom guide · p. 62</a></small>
 </figure>
-<p class="src">The thread numbers in Gabix · <a href="../../../crates/gabix-arm-pi2/probes/v3d.rs#L30">v3d.rs, line 30</a></p>
+<p class="src">The thread numbers in Gabix · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L30">v3d.rs, line 30</a></p>
 <pre><code>const BINNING: usize = 0;
 const RENDERING: usize = 1;</code></pre>
-<p class="src">The two ARM stores in submit() · <a href="../../../crates/gabix-arm-pi2/probes/v3d.rs#L189">v3d.rs, line 189</a></p>
+<p class="src">The two ARM stores in submit() · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L189">v3d.rs, line 189</a></p>
 <pre><code>write(V3D + 0x110 + thread * 4, bus(start));
 write(V3D + 0x108 + thread * 4, bus(end));</code></pre>
 <figure class="stepper" data-stepper>

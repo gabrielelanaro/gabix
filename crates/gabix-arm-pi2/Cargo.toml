@@ -22,76 +22,6 @@ name = "pi2-ab-bootloader"
 required-features = ["pi-tools"]
 path = "src/bin/ab_bootloader/main.rs"
 
-[[bin]]
-name = "pi2-handoff-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_handoff_probe.rs"
-
-[[bin]]
-name = "pi2-svc-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_svc_probe.rs"
-
-[[bin]]
-name = "pi2-bss-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_bss_probe.rs"
-
-[[bin]]
-name = "pi2-allocator-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_allocator_probe.rs"
-
-[[bin]]
-name = "pi2-rust-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_rust_probe.rs"
-
-[[bin]]
-name = "pi2-rust-bss-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_rust_bss_probe.rs"
-
-[[bin]]
-name = "pi2-allocator-init-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_allocator_init_probe.rs"
-
-[[bin]]
-name = "pi2-large-bss-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_large_bss_probe.rs"
-
-[[bin]]
-name = "pi2-atomic-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_atomic_probe.rs"
-
-[[bin]]
-name = "pi2-mmu-atomic-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_mmu_atomic_probe.rs"
-
-[[bin]]
-name = "pi2-usb-enumeration-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_usb_enumeration_probe.rs"
-
-[[bin]]
-name = "pi2-lan9512-configure-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_lan9512_configure_probe.rs"
-
-[[bin]]
-name = "pi2-lan9512-transmit-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_lan9512_transmit_probe.rs"
-
-[[bin]]
-name = "pi2-lan9512-receive-probe"
-required-features = ["pi-tools"]
-path = "probes/pi2_lan9512_receive_probe.rs"
-
 [dependencies]
 gabix-armv7 = { path = "../gabix-armv7" }
 gabix-kernel = { path = "../gabix-kernel", default-features = false, features = ["kernel"] }
@@ -103,12 +33,7 @@ default = ["pi-sd-transfer"]
 pi-tools = []
 pi-hardware = []
 pi-network-dev = ["pi-hardware"]
-pi-network-dhcp-size-probe = []
-pi-network-dhcp-packet-probe = []
 pi-network-pre-timer-probe = ["pi-hardware"]
-pi-network-arp-receive-probe = []
-pi-network-arp-reply-probe = ["pi-network-arp-receive-probe"]
-pi-network-repeated-receive-probe = []
 pi-network-no-irq-dev = ["pi-hardware"]
 pi-lifecycle = []
 pi-uart-user = []

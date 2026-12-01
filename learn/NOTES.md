@@ -374,7 +374,7 @@ contract, so it could not reveal the baud-rate mistake.
 
 The first derived image replaced `KERNEL7.IMG` while retaining the official
 `CONFIG.TXT`. The official configuration did not contain
-`init_uart_clock=3000000`. Gabix's [uart_smoke.S](../crates/gabix-arm-pi2/probes/uart_smoke.S)
+`init_uart_clock=3000000`. Gabix's [uart_smoke.S](https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/uart_smoke.S)
 hardcoded PL011 `IBRD=1` and `FBRD=40`, which produce approximately 115200 baud
 with a 3 MHz UART clock.
 

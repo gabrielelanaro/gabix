@@ -30,9 +30,9 @@
 <div class="component lit"><b>Completed-frame counter</b><span>count advances</span></div></div>
 <p>For our one-tile frame, packet 25 stores the tile and signals the end of the frame. The render completion counter advances. The ARM saved its previous value before it submitted the job.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=62">Broadcom guide · p. 62</a></small>
 </figure>
-<p class="src">Last record in the render list · <a href="../../../crates/gabix-arm-pi2/probes/v3d_lists.S#L43">v3d_lists.S, line 43</a></p>
+<p class="src">Last record in the render list · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d_lists.S#L43">v3d_lists.S, line 43</a></p>
 <pre><code>.byte 25                        <span class="c">// Store tile, signal end of frame</span></code></pre>
-<p class="src">ARM reads the counter before submission and waits for a change · <a href="../../../crates/gabix-arm-pi2/probes/v3d.rs#L187">v3d.rs, line 187</a></p>
+<p class="src">ARM reads the counter before submission and waits for a change · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L187">v3d.rs, line 187</a></p>
 <pre><code>let counter = V3D + 0x134 + thread * 4;
 let previous = read(counter);
 write(V3D + 0x110 + thread * 4, bus(start));
@@ -55,7 +55,7 @@ wait(|| read(counter) != previous)</code></pre>
 <div class="component lit"><b>Mac result</b><span>new bytes → Mac</span></div></div>
 <p>Gabix invalidates the ARM cache lines for the output range, then copies the pixels into the probe result. The Mac retrieves those bytes over Wi-Fi. For 64 × 64 pixels at four bytes each, that is 16,384 bytes.</p></div></div><small><a href="https://docs.broadcom.com/doc/12358545#page=46">Broadcom guide · p. 46</a></small>
 </figure>
-<p class="src">The true argument selects invalidation in cache() · <a href="../../../crates/gabix-arm-pi2/probes/v3d.rs#L273">v3d.rs, line 273</a></p>
+<p class="src">The true argument selects invalidation in cache() · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L273">v3d.rs, line 273</a></p>
 <pre><code>cache(
     addr_of!(pixels) as usize,
     addr_of!(pixels) as usize + FRAME_BYTES,
