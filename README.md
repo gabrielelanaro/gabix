@@ -23,12 +23,12 @@ Name each kernel package and its binary `gabix-<architecture>`, adding
 
 Choose the package that owns the behavior. Declare a module in its parent and
 give its source the same name. For example, the Pi's `crate::drivers::timer`
-lives at `crates/gabix-arm-pi2/src/drivers/timer.rs`. A directory groups child modules.
+lives at `crates/gabix-arm-pi2/src/drivers/timer/mod.rs`. A directory groups child modules.
 Types and functions can live together in the module that owns their state.
 
-For all file-backed Rust modules, `mod usb;` maps to either `usb.rs` or
-`usb/mod.rs`. Its child `mod dwc2;` maps to `usb/dwc2.rs` or
-`usb/dwc2/mod.rs`. A leaf module needs only a file. Inline helper modules
+When a module has a directory, put its source inside that directory as
+`mod.rs`. For example, `drivers/usb/mod.rs` declares the leaf module
+`dwc2` in `drivers/usb/dwc2.rs`. Inline helper modules
 can stay in the parent file.
 
 `sh scripts/lint.sh` checks module declarations starting at all Cargo target roots and

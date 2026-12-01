@@ -32,7 +32,7 @@ This file is the project's spine. It serves three purposes:
 - `crates/gabix-x86_64/src/drivers/` — device interfaces plus PCI and virtio block/network implementations.
 - `crates/gabix-x86_64/src/fs/` — x86 mount state and descriptor entries for regular files and sockets.
 - `crates/gabix-x86_64/src/net/` — protocol state, sockets, and the architecture-independent frame-device owner.
-- `crates/gabix-x86_64/src/syscall/` — file, socket, process, time, and user-memory syscall handlers; `crates/gabix-x86_64/src/syscall.rs` only dispatches numbers.
+- `crates/gabix-x86_64/src/syscall/` — file, socket, process, time, and user-memory syscall handlers; `crates/gabix-x86_64/src/syscall/mod.rs` only dispatches numbers.
 - `crates/gabix-x86_64/src/task/` — scheduler mechanics and process lifecycle operations.
 - `crates/gabix-kernel/` — shared kernel code, including descriptor slots, open files, the inode cache, and ext2.
 - `crates/gabix-armv7/` — shared ARMv7 reset, memory management, and scheduling.

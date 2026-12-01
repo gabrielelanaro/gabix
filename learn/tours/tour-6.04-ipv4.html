@@ -92,7 +92,7 @@
       Short answer: the code added for Lesson 23 is larger than the
       first tour showed. The new kernel behavior lives in
       <code>crates/gabix-kernel/src/net/checksum.rs</code>, <code>crates/gabix-x86_64/src/net/ipv4.rs</code>,
-      <code>src/virtio.rs</code>, <code>crates/gabix-x86_64/src/syscall.rs</code>, and
+      <code>src/virtio.rs</code>, <code>crates/gabix-x86_64/src/syscall/mod.rs</code>, and
       <code>crates/gabix-x86_64/src/main.rs</code>. The end-to-end packet proof starts in
       <code>/net_smoke.elf</code>.
     </p>
@@ -135,7 +135,7 @@
         <td>Connects IPv4 to the real virtio-net TX/RX path and lets syscall code borrow the initialized device.</td>
       </tr>
       <tr>
-        <td><code>crates/gabix-x86_64/src/syscall.rs</code></td>
+        <td><code>crates/gabix-x86_64/src/syscall/mod.rs</code></td>
         <td>Adds <code>SYS_NET_TX_TEST</code> and <code>SYS_NET_RX_WAIT</code>.</td>
         <td>Lets a ring-3 fixture trigger TX and RX without putting the packet proof in the boot path.</td>
       </tr>
@@ -525,7 +525,7 @@ virtio::install_net_device(net);</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.10</span><span class="tour-step-title">Let a user program request TX and RX</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/syscall.rs</code>, <code>tests/fixtures/net_smoke.rs</code>, <code>scripts/make-disk.sh</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/syscall/mod.rs</code>, <code>tests/fixtures/net_smoke.rs</code>, <code>scripts/make-disk.sh</code></div>
     <p>
       The network smoke fixture is a normal ring-3 ELF on the ext2
       disk. It prints a marker, calls a TX syscall, prints another
@@ -544,7 +544,7 @@ let rx_len = sys_net_rx_wait();
 if rx_len == 0 || rx_len == u64::MAX {
     fail(20, b"[net_smoke] ipv4 rx failed\n");
 }</pre>
-    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall.rs</span><span class="snippet-what">network syscall dispatch</span></div>
+    <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall/mod.rs</span><span class="snippet-what">network syscall dispatch</span></div>
 <pre data-lang="rust">const SYS_NET_TX_TEST: u64 = 900;
 const SYS_NET_RX_WAIT: u64 = 901;
 
@@ -619,7 +619,7 @@ proof_count=$(grep -c "\[ip\] \*\*\* user-triggered host-forwarded UDP packet re
     <code>NetDevice::send_ipv4_packet</code> and
     <code>NetDevice::poll_rx</code> in <code>src/virtio.rs</code>, then
     <code>sys_net_tx_test</code> and <code>sys_net_rx_wait</code> in
-    <code>crates/gabix-x86_64/src/syscall.rs</code>, then <code>tests/fixtures/net_smoke.rs</code>.
+    <code>crates/gabix-x86_64/src/syscall/mod.rs</code>, then <code>tests/fixtures/net_smoke.rs</code>.
     That order follows the packet from bytes to user-triggered device work.
   </p>
   </div>

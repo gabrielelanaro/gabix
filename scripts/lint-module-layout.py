@@ -24,6 +24,10 @@ def check(src, targets, parser, check_names, *, scan_orphans=True):
         if key in contexts:
             return
         contexts.add(key)
+        directory_for_module = path.with_suffix("")
+        if path not in visited and path.name != "mod.rs" and directory_for_module.is_dir():
+            errors.append(f"{path}: module directory {directory_for_module}/ exists; "
+                          f"move this file to {directory_for_module / 'mod.rs'}")
         visited.add(path)
         root = parser.parse(path.read_bytes()).root_node
 

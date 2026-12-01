@@ -112,7 +112,7 @@ virtio TX → IPv4 → QEMU hostfwd → Mac socket receives the echo</pre></div>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.1</span><span class="tour-step-title">The user program requests the receive proof</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs</a>, <a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a></div>
       <p>The ring-3 fixture selects syscall <code>903</code>. It supplies no packet buffer. The kernel owns the network device, polls RX, and returns the echoed payload length after the in-kernel handler has sent the reply.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs:6–18</a><span class="snippet-what">ring-3 trigger and success marker</span></div>
 <pre data-lang="rust">const SYS_NET_UDP_WAIT: u64 = 903;
@@ -124,7 +124,7 @@ if payload_len == 0 || payload_len == u64::MAX {
     sys_exit(10);
 }
 sys_write(1, b"[udp_echo] guest UDP echo verified\n");</pre>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs:371–387</a><span class="snippet-what">syscall number enters the kernel dispatcher</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs:371–387</a><span class="snippet-what">syscall number enters the kernel dispatcher</span></div>
 <pre data-lang="rust">const SYS_NET_UDP_WAIT: u64 = 903;
 
 match num {
@@ -292,9 +292,9 @@ pub struct UdpPacket {
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.8</span><span class="tour-step-title">The syscall returns after the kernel echo</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a></div>
       <p><code>sys_net_udp_wait</code> polls for <code>NetRxEvent::Udp</code>, filters for destination port <code>5555</code>, and returns the payload length to <code>/udp_echo.elf</code>. The test waits for the guest marker before sending, so the single QEMU session proves the complete host → guest → host route.</p>
-      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs:828–859</a><span class="snippet-what">ring-3 wait, port check, and completion</span></div>
+      <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs:828–859</a><span class="snippet-what">ring-3 wait, port check, and completion</span></div>
 <pre data-lang="rust">println!("[udp] rx wait: user requested UDP echo on guest port {}",
     net::udp::ECHO_PORT);
 

@@ -179,12 +179,12 @@
       bytes (say <code>b"hello vfs\n"</code>).
     </li>
     <li>
-      <strong><code>crates/gabix-x86_64/src/task.rs</code>:</strong> add <code>fd_table: FdTable</code> field
+      <strong><code>crates/gabix-x86_64/src/task/mod.rs</code>:</strong> add <code>fd_table: FdTable</code> field
       to <code>Task</code>. Initialize in <code>Task::new</code>. Expose an accessor that
       returns <code>&amp;mut FdTable</code> for the current task.
     </li>
     <li>
-      <strong><code>crates/gabix-x86_64/src/syscall.rs</code>:</strong> add the four syscall numbers to the
+      <strong><code>crates/gabix-x86_64/src/syscall/mod.rs</code>:</strong> add the four syscall numbers to the
       dispatch match, write the four handlers, plus a <code>copy_bytes_from_user</code> /
       <code>copy_bytes_to_user</code> helper (for now, just memcpy — no validation against
       the user's address space yet, that's a security pass for later).

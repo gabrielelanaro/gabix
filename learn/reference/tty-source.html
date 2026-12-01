@@ -290,7 +290,7 @@
 <span id="targets-armv7-src-scheduler-rs-16"><span class="c">  16 </span>    Ready,</span>
 <span id="targets-armv7-src-scheduler-rs-17"><span class="c">  17 </span>    Running,</span>
 <span id="targets-armv7-src-scheduler-rs-18"><span class="c">  18 </span>    Finished,</span>
-<span id="targets-armv7-src-scheduler-rs-19"><span class="c">  19 </span>}</span></code></pre><h2>crates/gabix-x86_64/src/syscall.rs</h2><pre><code><span id="src-syscall-rs-30"><span class="c">  30 </span><span class="c">/// Route the register arguments prepared by arch/x86_64/syscall.rs. Each handler</span></span>
+<span id="targets-armv7-src-scheduler-rs-19"><span class="c">  19 </span>}</span></code></pre><h2>crates/gabix-x86_64/src/syscall/mod.rs</h2><pre><code><span id="src-syscall-rs-30"><span class="c">  30 </span><span class="c">/// Route the register arguments prepared by arch/x86_64/syscall.rs. Each handler</span></span>
 <span id="src-syscall-rs-31"><span class="c">  31 </span><span class="c">/// validates its own user pointers and supported arguments; this dispatcher only</span></span>
 <span id="src-syscall-rs-32"><span class="c">  32 </span><span class="c">/// selects the operation. Open/exec/accept/wait implement the argument subsets</span></span>
 <span id="src-syscall-rs-33"><span class="c">  33 </span><span class="c">/// visible below. Reboot currently ignores arguments and performs no privilege</span></span>

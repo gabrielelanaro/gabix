@@ -632,7 +632,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">3.4</span><span class="tour-step-title">Path resolution in <code>sys_open</code></span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>crates/gabix-x86_64/src/syscall.rs</code>, <code>crates/gabix-x86_64/src/main.rs</code> (test)</div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>src/fs.rs</code>, <code>crates/gabix-x86_64/src/syscall/mod.rs</code>, <code>crates/gabix-x86_64/src/main.rs</code> (test)</div>
 
     <p>
       The Lesson 2 <code>sys_open</code> ignored its path argument and returned
@@ -730,7 +730,7 @@
     <h3>The new sys_open</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">crates/gabix-x86_64/src/syscall.rs</span>
+      <span class="snippet-file">crates/gabix-x86_64/src/syscall/mod.rs</span>
       <span class="snippet-what">— sys_open (replaces Lesson 2 stub)</span>
     </div>
 <pre><span class="k">fn</span> <span class="f">sys_open</span>(name_ptr: <span class="t">u64</span>) -&gt; <span class="t">u64</span> {

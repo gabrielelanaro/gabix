@@ -47,7 +47,7 @@ extern "C" fn virtio_net_rx_inner() {
     crate::apic::end_of_interrupt();
 }</pre></section>
 
-    <section class="step"><h2><span class="tag">29.2</span>The deferred task blocks between drains</h2><p class="files"><a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a> · <a href="../../src/virtio.rs">src/virtio.rs</a> · <a href="../../crates/gabix-x86_64/src/task.rs">crates/gabix-x86_64/src/task.rs</a></p><p><code>main</code> installs the device, spawns <code>net-rx</code>, and publishes its PID. The task disables interrupts around “drain until empty, then Blocked,” closing the empty-ring/lost-wakeup race. <code>try_lock</code> returns immediately if NET_DEVICE is held, so the task does not wait with interrupts disabled.</p><pre data-lang="rust">loop {
+    <section class="step"><h2><span class="tag">29.2</span>The deferred task blocks between drains</h2><p class="files"><a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a> · <a href="../../src/virtio.rs">src/virtio.rs</a> · <a href="../../crates/gabix-x86_64/src/task/mod.rs">crates/gabix-x86_64/src/task/mod.rs</a></p><p><code>main</code> installs the device, spawns <code>net-rx</code>, and publishes its PID. The task disables interrupts around “drain until empty, then Blocked,” closing the empty-ring/lost-wakeup race. <code>try_lock</code> returns immediately if NET_DEVICE is held, so the task does not wait with interrupts disabled.</p><pre data-lang="rust">loop {
     without_interrupts(|| {
         if try_with_net_device(|device| while device.poll_rx().is_some() {}).is_some() {
             crate::task::block_current();
@@ -66,7 +66,7 @@ extern "C" fn virtio_net_rx_inner() {
     udp_packet.payload(),
 );</pre></section>
 
-    <section class="step"><h2><span class="tag">29.5</span>Blocking receive registers the waiter and blocks the task under one lock</h2><p class="files"><a href="../../crates/gabix-x86_64/src/syscall.rs">crates/gabix-x86_64/src/syscall.rs</a> · <a href="../../crates/gabix-x86_64/src/task.rs">crates/gabix-x86_64/src/task.rs</a></p><p><code>block_current_if</code> passes the current PID to the closure, which calls <code>socket::register_waiter_if_empty</code>. If the closure returns true, <code>block_current_if</code> marks the scheduler entry Blocked under the same lock. Interrupts stay disabled through the <code>yield_now</code> call, so a timer cannot preempt the syscall between the waiter registration and the context switch.</p><pre data-lang="rust">interrupts::disable();
+    <section class="step"><h2><span class="tag">29.5</span>Blocking receive registers the waiter and blocks the task under one lock</h2><p class="files"><a href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs</a> · <a href="../../crates/gabix-x86_64/src/task/mod.rs">crates/gabix-x86_64/src/task/mod.rs</a></p><p><code>block_current_if</code> passes the current PID to the closure, which calls <code>socket::register_waiter_if_empty</code>. If the closure returns true, <code>block_current_if</code> marks the scheduler entry Blocked under the same lock. Interrupts stay disabled through the <code>yield_now</code> call, so a timer cannot preempt the syscall between the waiter registration and the context switch.</p><pre data-lang="rust">interrupts::disable();
 let should_block = task::block_current_if(|pid| socket.register_waiter_if_empty(pid));
 if should_block { task::yield_now(); } else { interrupts::enable(); }</pre></section>
 

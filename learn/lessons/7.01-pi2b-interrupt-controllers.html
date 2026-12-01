@@ -86,7 +86,7 @@
 <p>This region also owns the local timer — the one interrupt source gabix actually uses on the Pi. The local timer is special: it is entirely inside this region, so it skips the GPU controller and routes straight to a core. That is why gabix's timer setup is short — three register writes and the CPU's interrupt enable:</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/timer.rs</span> · <span class="what">gabix's only real interrupt on the Pi: the local timer</span></div>
+<div class="snip-meta"><span>crates/gabix-arm-pi2/src/drivers/timer/mod.rs</span> · <span class="what">gabix's only real interrupt on the Pi: the local timer</span></div>
 <pre><code>pub unsafe fn init() {
     write32(LOCAL_TIMER_ROUTE, 0);                                   <span class="c">// send the timer interrupt to core 0</span>
     write32(LOCAL_TIMER_ACK, TIMER_INTERRUPT_FLAG | TIMER_RELOAD_NOW); <span class="c">// clear and reload the countdown</span>

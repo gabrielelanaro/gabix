@@ -12,7 +12,7 @@
     <div class="lesson-eyebrow">Code tour · Lesson 33</div>
     <h1 class="lesson-title">TCP passive open, echo, and teardown</h1>
     <p class="lesson-subtitle">Route an inbound SYN to a listener, return an accepted stream descriptor, and close both byte directions with FIN.</p>
-    <div class="lesson-meta"><span><strong>Core</strong> <code>crates/gabix-x86_64/src/net/tcp.rs</code></span><span><strong>Syscalls</strong> <code>crates/gabix-x86_64/src/syscall.rs</code></span><span><strong>Proof</strong> <code>tests/test_tcp_echo.sh</code></span></div>
+    <div class="lesson-meta"><span><strong>Core</strong> <code>crates/gabix-x86_64/src/net/tcp.rs</code></span><span><strong>Syscalls</strong> <code>crates/gabix-x86_64/src/syscall/mod.rs</code></span><span><strong>Proof</strong> <code>tests/test_tcp_echo.sh</code></span></div>
   </header>
   <div class="content">
     <p class="lead">A host program cannot connect to mini-os until the kernel can associate an inbound SYN with a listening port. Lesson 33 adds TCP socket descriptors, listener and connection tables, blocking <code>accept</code> and <code>read</code>, stream writes, and the passive side of the FIN exchange. A ring-3 server on port 8080 proves the path through QEMU's TCP forwarding.</p>
@@ -37,7 +37,7 @@ static ref CONNECTIONS:
 
     <section class="step"><h2><span class="tag">33.3</span>Blocking calls publish a waiter before yielding</h2>
       <p><code>accept</code> removes the next completed connection and assigns it a descriptor. An empty queue stores the current process identifier before the scheduler switches tasks. The final handshake ACK calls <code>wake</code> for that identifier.</p>
-      <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall.rs</span><span class="snippet-what">— blocking accept loop</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall/mod.rs</span><span class="snippet-what">— blocking accept loop</span></div>
 <pre data-lang="rust"><code>loop {
     if let Some(connection) = listener.pop_accepted() {
         return with_current_fd_table(

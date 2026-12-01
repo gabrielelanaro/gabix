@@ -122,7 +122,7 @@ if let Some(outbound) =
     <section class="step">
       <h2><span class="tag">32.6</span>The end-to-end test removes one segment before device transmission</h2>
       <p>The test-only branch returns success for the first data segment without passing it to virtio-net. The second and third segments reach slirp first. Slirp keeps them out of order and waits for the missing sequence range.</p>
-      <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall.rs</span><span class="snippet-what">— deterministic loss injection</span></div>
+      <div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall/mod.rs</span><span class="snippet-what">— deterministic loss injection</span></div>
 <pre data-lang="rust"><code>if outbound.flags &amp; net::tcp::FLAG_PSH != 0
     &amp;&amp; DROPPED_FIRST_DATA.compare_exchange(
         false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()

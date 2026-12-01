@@ -26,15 +26,35 @@ class DriverLayoutTests(unittest.TestCase):
             (src / "fs/cache/mod.rs").touch()
             self.assertTrue(any("mod cache requires exactly one" in e for e in validate()))
             (src / "fs/cache/mod.rs").unlink()
+            (src / "fs/cache").rmdir()
             (src / "unused.rs").touch()
             self.assertIn("unused.rs: file has no matching module", validate()[0])
+
+    def test_parent_source_belongs_inside_its_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            src = Path(temp)
+            root = src / "lib.rs"
+            root.write_text("mod fs;")
+            parent = src / "fs.rs"
+            parent.write_text("mod cache;")
+            directory = src / "fs"
+            directory.mkdir()
+            (directory / "cache.rs").touch()
+
+            def validate():
+                return lint["check"](src, [root], lint["rust_parser"](), False)
+
+            self.assertEqual(len(validate()), 1)
+            self.assertIn(f"move this file to {directory / 'mod.rs'}", validate()[0])
+            parent.rename(directory / "mod.rs")
+            self.assertEqual(validate(), [])
 
     def test_driver_layout_reports_both_subsystem_choices_and_orphans(self):
         with tempfile.TemporaryDirectory() as temp:
             src = Path(temp)
             usb = src / "drivers/usb"
             usb.mkdir(parents=True)
-            (src / "drivers.rs").write_text("pub mod usb; mod misplaced {}")
+            (src / "drivers/mod.rs").write_text("pub mod usb; mod misplaced {}")
             (usb / "mod.rs").write_text("pub mod dwc2;")
             (usb / "dwc2.rs").touch()
             root = src / "lib.rs"

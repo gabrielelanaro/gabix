@@ -35,7 +35,7 @@ net_configure(ack);</code></pre>
 
 <h2>4. Syscall boundary</h2>
 <p>Syscall 904 operation 0 returns the MAC address. Operation 1 validates the required address and mask fields, copies the lease into kernel state, and prints the installed values.</p>
-<div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall.rs</span><span class="snippet-what"> — configuration installation</span></div><pre><code>net::configure(net::NetworkConfig {
+<div class="snippet-meta"><span class="snippet-file">crates/gabix-x86_64/src/syscall/mod.rs</span><span class="snippet-what"> — configuration installation</span></div><pre><code>net::configure(net::NetworkConfig {
     address: config.address,
     subnet_mask: config.subnet_mask,
     gateway: config.gateway,
