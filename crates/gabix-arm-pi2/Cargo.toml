@@ -8,15 +8,6 @@ autotests = false
 [[bin]]
 name = "gabix-arm-pi2"
 path = "src/main.rs"
-required-features = ["pi-sd-transfer"]
-
-[[bin]]
-name = "pi2-board-check"
-path = "src/bin/board_check/main.rs"
-required-features = ["pi-tools"]
-test = false
-bench = false
-
 [[bin]]
 name = "pi2-ab-bootloader"
 required-features = ["pi-tools"]

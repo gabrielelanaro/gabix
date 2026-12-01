@@ -14,7 +14,7 @@ if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
     echo "GABIX_ARM_PROFILE must be debug or release" >&2
     exit 2
 fi
-binary=pi2-board-check
+binary=gabix-arm-pi2
 kernel_base=
 case "$platform" in
     virt)

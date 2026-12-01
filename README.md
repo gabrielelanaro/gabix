@@ -12,7 +12,7 @@ the current directory tree and its placement findings in `target/architecture-ma
 
 ## Where new modules go
 
-Within the Pi package, `board/` wires startup, networking and syscall hooks. Place authenticated commands in `management/`, SD image staging and installation in `update/`, and user ELF upload and execution in `user_program/`. The A/B bootloader and board-check binaries have their own directories under `src/bin/`.
+Within the Pi package, `board/` wires startup, networking and syscall hooks. Place authenticated commands in `management/`, SD image staging and installation in `update/`, and user ELF upload and execution in `user_program/`. Production, emulator and development Pi kernels share the same binary target. The A/B bootloader lives under `src/bin/`.
 
 Place each workspace package in `crates/<package.name>/`, using the exact name from its Cargo manifest.
 
