@@ -6,6 +6,9 @@ cd "$repo_root"
 if [ "${1:-}" = "--driver-subsystems" ]; then
     exec python3 scripts/lint-module-layout.py --subsystems
 fi
+if [ "${1:-}" = "--function-order" ]; then
+    exec python3 scripts/lint-function-order.py
+fi
 if [ "${1:-}" = "--visibility" ]; then
     shift
     exec python3 "$repo_root/scripts/lint-rust-visibility.py" "$@"
