@@ -1,6 +1,6 @@
 //! Suspend a kernel call chain by saving its stack pointer and registers.
 //! The saved stack contains r4..r11 followed by lr (the return address).
-//! For timer preemption, boot.S has already saved the interrupted CPU state
+//! For timer preemption, vectors.S has already saved the interrupted CPU state
 //! on this same task's kernel stack before calling the Rust IRQ handler.
 
 use core::arch::naked_asm;

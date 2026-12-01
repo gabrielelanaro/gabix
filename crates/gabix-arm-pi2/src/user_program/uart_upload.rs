@@ -2,7 +2,7 @@ use super::{MAX_USER_ELF_SIZE, USER_EXECUTION_DEADMAN_SECONDS};
 #[cfg(feature = "pi-sd-transfer")]
 use super::managed_execution as wifi;
 use gabix_armv7::drivers::serial::pl011::Pl011;
-use gabix_armv7::{memory, user};
+use gabix_armv7::{memory, userspace::exec as user};
 use crate::board::startup::write_line;
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 

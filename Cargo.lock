@@ -135,7 +135,6 @@ name = "gabix-armv7"
 version = "0.1.0"
 dependencies = [
  "gabix-kernel",
- "linked_list_allocator",
  "spin",
 ]
 
@@ -145,6 +144,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "hmac",
+ "linked_list_allocator",
  "sha1",
  "spin",
 ]
@@ -156,7 +156,6 @@ dependencies = [
  "bootloader",
  "gabix-kernel",
  "lazy_static",
- "linked_list_allocator",
  "pic8259",
  "spin",
  "x86_64 0.15.4",

@@ -1,6 +1,7 @@
 //! Fixed ARM section tables for bootstrap and two process allocations.
 //! Tables are static and unlocked: single-core callers must exclude preemption
 //! and other access while mutating them. There is no table/frame reclamation.
+use super::MemoryLayout;
 use core::arch::asm;
 
 // One first-level entry maps 1 MiB; 4096 entries cover the 32-bit address space.
@@ -28,13 +29,6 @@ const USER_READ_WRITE: u32 = 0b11 << SECTION_ACCESS_SHIFT;
 const NORMAL_WRITE_BACK_SHARED: u32 =
     SECTION_SHAREABLE | SECTION_CACHEABLE | SECTION_BUFFERABLE;
 const NORMAL_NON_CACHEABLE: u32 = 0b001 << SECTION_TEX_SHIFT;
-#[derive(Clone, Copy)]
-pub struct MemoryLayout {
-    pub cacheable_ram: (u32, u32),
-    pub bootstrap_user_physical_base: Option<u32>,
-    pub process_physical_base: u32,
-}
-
 static mut BOOT_LAYOUT: Option<MemoryLayout> = None;
 
 fn layout() -> MemoryLayout {
@@ -276,7 +270,7 @@ pub fn bootstrap_user_range(address: u32, length: u32) -> bool {
     let Some(last) = length.checked_sub(1).and_then(|n| address.checked_add(n)) else {
         return false;
     };
-    if address < PROCESS_BASE || last >= crate::user::USER_STACK_TOP { return false; }
+    if address < PROCESS_BASE || last >= crate::userspace::exec::USER_STACK_TOP { return false; }
     (address / SECTION_SIZE..=last / SECTION_SIZE).all(|section| unsafe {
         let descriptor = (*core::ptr::addr_of!(BOOT_TABLE)).0[section as usize];
         descriptor & USER_READ_WRITE == USER_READ_WRITE

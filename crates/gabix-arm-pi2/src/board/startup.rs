@@ -8,14 +8,15 @@ use crate::management::service as sd_transfer;
 use super::{memory_layout, platform, syscall_hooks as syscall};
 use super::network::*;
 use super::checks::*;
-use gabix_armv7::allocator::IrqLockedHeap;
+use gabix_armv7::memory::heap::{self, KernelHeap};
 
 #[global_allocator]
-static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
-use gabix_armv7::{console, memory, process, scheduler};
+use gabix_kernel::BootConsole;
+use gabix_armv7::{memory, process, task as scheduler};
 #[cfg(not(feature = "pi-uart-user"))]
-use gabix_armv7::user;
+use gabix_armv7::userspace::exec as user;
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use core::alloc::Layout;
 use core::arch::asm;
@@ -24,7 +25,7 @@ use core::panic::PanicInfo;
 use gabix_kernel::device::FrameDevice;
 use gabix_kernel::fs::{ext2::Ext2, partition::OffsetBlockDevice};
 #[cfg(not(feature = "pi-uart-user"))]
-use gabix_armv7::network::NetworkEvent;
+use gabix_kernel::net::dhcp_client::NetworkEvent;
 use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
 
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
@@ -32,7 +33,7 @@ const LINUX_PARTITION_TYPE: u8 = 0x83;
 pub(crate) fn write_line(console: &mut Pl011, line: &[u8]) {
     #[cfg(feature = "pi-sd-transfer")]
     diagnostics::line(line);
-    console::write_line(console, line);
+    console.write_line(line);
 }
 
 pub extern "C" fn start_kernel() {
@@ -68,7 +69,7 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
     if memory::enable_identity_mapping(memory_layout::MEMORY) {
         write_line(console, b"gabix raspi2b memory mapped");
     }
-    ALLOCATOR.init();
+    heap::init(&ALLOCATOR);
     #[cfg(feature = "pi-sd-transfer")]
     {
         drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
@@ -104,7 +105,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
     }
     #[cfg(feature = "pi-hardware")]
     drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
-    if scheduler::task_resumes() {
+    if scheduler::boot_checks::task_resumes() {
         // Persistent builds release the boot-test watchdog. Diagnostic
         // builds keep their watchdog armed through device initialization.
         #[cfg(all(feature = "pi-hardware", not(any(
@@ -252,9 +253,9 @@ pub extern "C" fn arm_irq_entry() {
     }
 }
 
-pub extern "C" fn arm_svc_entry(frame: *mut gabix_armv7::syscall::UserFrame) {
+pub extern "C" fn arm_svc_entry(frame: *mut gabix_armv7::userspace::syscall::UserFrame) {
     unsafe {
-        gabix_armv7::syscall::dispatch(&mut *frame, &mut Pl011::new(UART_BASE), &syscall::HOOKS);
+        gabix_armv7::userspace::syscall::dispatch(&mut *frame, &mut Pl011::new(UART_BASE), &syscall::HOOKS);
     }
 }
 

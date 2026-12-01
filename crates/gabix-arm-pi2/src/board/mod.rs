@@ -1,3 +1,4 @@
+pub mod early_console;
 pub mod startup;
 pub mod platform;
 mod memory_layout;

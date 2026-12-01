@@ -9,7 +9,8 @@ use crate::diagnostics::journal as diagnostics;
 #[cfg(feature = "pi-sd-transfer")]
 use crate::management::service as sd_transfer;
 use super::startup::write_line;
-use gabix_armv7::{network, drivers::serial::pl011::Pl011};
+use gabix_kernel::net::dhcp_client as network;
+use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::device::FrameDevice;
 use network::{DhcpSession, NetworkEvent};
 #[cfg(feature = "pi-sd-transfer")]

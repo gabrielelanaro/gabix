@@ -73,7 +73,7 @@
 <p>Reset the values, disable saving, and repeat. A returns with 10 because its saved value was never updated to 11. This illustrates why the context switch must preserve the values a suspended function expects to keep.</p>
 
 <h2>5. Find these operations in the Rust code</h2>
-<p>Open <a href="../../crates/gabix-armv7/src/scheduler.rs">scheduler.rs</a>. Read these functions in order:</p>
+<p>Open <a href="https://github.com/gabrielelanaro/gabix/blob/93a47cf9cbbd09c2a8e950841134ba92d0e7e854/crates/gabix-armv7/src/scheduler.rs">scheduler.rs</a>. Read these functions in order:</p>
 <ol>
 <li><code>spawn(entry)</code> registers a task and prepares its private stack.</li>
 <li><code>run_until_finished()</code> scans the task slots in order. It selects a Ready task, marks it Running, and switches to it. This selection loop is the <strong>dispatcher</strong>.</li>
@@ -91,7 +91,7 @@
 </tbody></table>
 <p>Our x86 scheduler also supports timer-driven preemption. The cooperative behavior modeled in this lesson switches at explicit yields and task returns. ARM now also supports timer preemption, described in lesson 3.06.</p>
 <details><summary>Optional: read the ARM context-switch instructions</summary>
-<p>In <a href="../../crates/gabix-armv7/src/context.rs">context.rs</a>, register <code>r0</code> points to the context being saved and <code>r1</code> points to the context being resumed.</p>
+<p>In <a href="https://github.com/gabrielelanaro/gabix/blob/93a47cf9cbbd09c2a8e950841134ba92d0e7e854/crates/gabix-armv7/src/context.rs">context.rs</a>, register <code>r0</code> points to the context being saved and <code>r1</code> points to the context being resumed.</p>
 <pre><code>push {r4-r11, lr}  <span class="c">// Copy these registers onto the current stack.</span>
 str sp, [r0]      <span class="c">// Store this stack position in the saved context.</span>
 ldr sp, [r1]      <span class="c">// Load the other context's stack position.</span>

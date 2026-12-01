@@ -1,6 +1,6 @@
 //! One authenticated ELF upload in RAM. Network handling queues entry only;
 //! the foreground service enters user mode after the signed reply is cached.
-use gabix_armv7::{memory, user};
+use gabix_armv7::{memory, userspace::exec as user};
 use core::ptr::addr_of_mut;
 use gabix_kernel::{boot_record::crc32, elf::Elf32};
 

@@ -93,5 +93,5 @@ fn reset_table(index: usize) {
 fn current_table_index() -> usize {
     // A scheduled process owns its identity; the foreground user owns the last
     // table. Callers invoke this while in SVC context on the single core.
-    unsafe { crate::scheduler::current_process() }.unwrap_or(BOOTSTRAP_FD_SLOT)
+    unsafe { crate::task::current_process() }.unwrap_or(BOOTSTRAP_FD_SLOT)
 }

@@ -13,6 +13,7 @@ pub mod fs;
 pub mod io;
 #[cfg(feature = "kernel")]
 pub mod sync;
+pub mod syscall;
 pub mod loader_protocol;
 pub mod boot_record;
 #[cfg(feature = "kernel")]
@@ -25,6 +26,11 @@ pub trait BootConsole {
     /// Submit one byte. Completion timing and delivery guarantees belong to the
     /// platform adapter; this interface has no error or flush operation.
     fn write_byte(&mut self, byte: u8);
+
+    fn write_line(&mut self, line: &[u8]) {
+        for &byte in line { self.write_byte(byte); }
+        self.write_byte(b'\n');
+    }
 }
 
 #[cfg(feature = "kernel")]

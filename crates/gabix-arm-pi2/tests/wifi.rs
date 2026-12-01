@@ -240,7 +240,7 @@ mod bcm2835;
 use bcm2835 as random;
 
 #[cfg(feature = "pi-sd-transfer")]
-use gabix_armv7::network;
+use gabix_kernel::net::dhcp_client as network;
 #[cfg(feature = "pi-sd-transfer")]
 #[path = "../src/drivers/net/wifi_station.rs"]
 mod wifi_station;

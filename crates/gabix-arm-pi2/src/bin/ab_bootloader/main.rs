@@ -31,7 +31,8 @@ use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 
 core::arch::global_asm!(include_str!("start.S"));
 
-const UART_BASE: usize = 0x3f20_1000;
+#[path = "../../board/early_console.rs"]
+mod early_console;
 const SYSTEM_TIMER_LOW: usize = 0x3f00_3004;
 const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
@@ -46,8 +47,9 @@ const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
 
 #[no_mangle]
 extern "C" fn start_bootloader() -> ! {
+    unsafe { early_console::initialize() };
     clear_boot_handoff();
-    let mut uart = Pl011::new(UART_BASE);
+    let mut uart = Pl011::new(early_console::UART_BASE);
     let mut receiver = UploadReceiver::new();
     uart.write(b"GABIX LOADER READY\r\n");
     #[cfg(feature = "pi-sd-loader")]

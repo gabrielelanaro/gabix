@@ -1,4 +1,4 @@
-use gabix_armv7::syscall::{SyscallHooks, UserFrame};
+use gabix_armv7::userspace::syscall::{SyscallHooks, UserFrame};
 
 // Managed TCP uses 3 for the listener and 4 for the stream.
 pub(crate) const FIRST_FILE_FD: usize = if cfg!(feature = "pi-sd-transfer") {

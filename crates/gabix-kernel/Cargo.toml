@@ -8,10 +8,11 @@ path = "src/lib.rs"
 
 [features]
 default = ["kernel"]
-kernel = ["dep:spin"]
+kernel = ["dep:spin", "dep:linked_list_allocator"]
 wifi-security = ["kernel", "dep:hmac", "dep:sha1", "dep:aes"]
 
 [dependencies]
+linked_list_allocator = { version = "0.10", optional = true }
 spin = { version = "0.9", default-features = false, features = ["mutex", "spin_mutex"], optional = true }
 hmac = { version = "0.13", default-features = false, optional = true }
 sha1 = { version = "0.11", default-features = false, optional = true }

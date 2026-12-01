@@ -523,7 +523,7 @@ impl Receiver {
 
     /// Refresh cached network fields. STATUS combines this snapshot with current
     /// storage counters; the two groups need not describe the same instant.
-    pub(crate) fn network_status(&mut self, network: &gabix_armv7::network::DhcpStatus, link: u32) {
+    pub(crate) fn network_status(&mut self, network: &gabix_kernel::net::dhcp_client::DhcpStatus, link: u32) {
         let put = |bytes: &mut [u8], at: usize, value: u32| {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes())
         };
@@ -638,7 +638,7 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 
 /// Handle an update datagram before ordinary network traffic.
 pub fn handle_frame(
-    session: &gabix_armv7::network::DhcpSession,
+    session: &gabix_kernel::net::dhcp_client::DhcpSession,
     device: &mut impl gabix_kernel::device::FrameDevice,
     bytes: &[u8],
     receiver: &mut Receiver,

@@ -1,10 +1,10 @@
 #![no_std]
 #![no_main]
 
-use gabix_armv7::allocator::IrqLockedHeap;
+use gabix_armv7::memory::heap::KernelHeap;
 
 #[global_allocator]
-static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
+static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
 #[path = "../src/drivers/firmware/mailbox.rs"]
 mod mailbox;
@@ -13,17 +13,15 @@ mod bcm2835;
 use bcm2835 as reset;
 #[path = "../src/drivers/mmc/sdhci.rs"]
 mod sdhci;
-use gabix_armv7::console::write_line;
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::BootConsole;
 
-core::arch::global_asm!(
-    include_str!("../../gabix-armv7/src/boot.S"),
-    uart_base = const 0x3f20_1000, gpio_base = const 0x3f20_0000,
-    configure_gpio = const 1, stack_top = const 0x0800_0000,
-    irq_stack_top = const 0x07ff_0000, rust_entry = sym check,
-    irq_entry = sym fault, svc_entry = sym fault, memory_abort_entry = sym fault,
-    semihosting = const 0,
+#[path = "../src/board/early_console.rs"]
+mod early_console;
+
+gabix_armv7::entry_point!(
+    check, "../../gabix-armv7/src/boot", early_console::UART_BASE, early_console::initialize, 0x0800_0000u32,
+    0x07ff_0000u32, 0u32, fault, fault, fault
 );
 fn hex(console: &mut Pl011, value: u32) {
     for shift in (0..8).rev() {
@@ -32,25 +30,21 @@ fn hex(console: &mut Pl011, value: u32) {
     console.write_byte(b' ');
 }
 extern "C" fn check() {
-    let mut console = Pl011::new(0x3f20_1000);
+    let mut console = Pl011::new(early_console::UART_BASE);
     reset::arm_deadman(15);
-    write_line(&mut console, b"SD check: initialize");
+    console.write_line(b"SD check: initialize");
     if let Some(mut card) = unsafe { sdhci::SdCard::initialize() } {
-        write_line(
-            &mut console,
-            b"SD check: sector count (high then low words)",
+        console.write_line(b"SD check: sector count (high then low words)",
         );
         hex(&mut console, (card.sector_count() >> 32) as u32);
         hex(&mut console, card.sector_count() as u32);
-        write_line(&mut console, b"");
+        console.write_line(b"");
         if card.try_read_sector(card.sector_count() - 1).is_some() {
-            write_line(&mut console, b"SD check: final sector readable");
+            console.write_line(b"SD check: final sector readable");
         }
-        write_line(&mut console, b"SD check: initialized; reading MBR");
+        console.write_line(b"SD check: initialized; reading MBR");
         if let Some(sector) = card.try_read_sector(0) {
-            write_line(
-                &mut console,
-                b"SD check: MBR read; partition type/start/count",
+            console.write_line(b"SD check: MBR read; partition type/start/count",
             );
             for entry in sector[446..510].chunks_exact(16) {
                 hex(&mut console, entry[4] as u32);
@@ -62,7 +56,7 @@ extern "C" fn check() {
                     &mut console,
                     u32::from_le_bytes(entry[12..16].try_into().unwrap()),
                 );
-                write_line(&mut console, b"");
+                console.write_line(b"");
             }
             // This opt-in names the recovery image whose empty pre-partition
             // gap was checked against the saved original image. Never infer
@@ -95,12 +89,12 @@ extern "C" fn check() {
                     .copy_from_slice(&(MANAGED_SECTORS as u32).to_le_bytes());
             }
             if mode != Some("recovery-image-gap") && !managed {
-                write_line(&mut console, b"SD check: read-only; write opt-in absent");
+                console.write_line(b"SD check: read-only; write opt-in absent");
             } else if sector[440..444] != [0x8d, 0x2d, 0x1b, 0x41]
                 || sector[446..510] != expected
                 || sector[510..] != [0x55, 0xaa]
             {
-                write_line(&mut console, b"SD check: unexpected card; no writes");
+                console.write_line(b"SD check: unexpected card; no writes");
             } else {
                 use gabix_kernel::device::WritableBlockDevice;
                 let lba = if managed {
@@ -129,9 +123,9 @@ extern "C" fn check() {
                 }
                 let written = card.write_sector(lba, &pattern);
                 match written {
-                    Ok(()) => write_line(&mut console, b"SD check: write completed"),
+                    Ok(()) => console.write_line(b"SD check: write completed"),
                     Err(e) => {
-                        write_line(&mut console, b"SD check: write error");
+                        console.write_line(b"SD check: write error");
                         hex(
                             &mut console,
                             match e {
@@ -148,16 +142,16 @@ extern "C" fn check() {
                 let guards = card.try_read_sector(lba - 1) == Some(before)
                     && card.try_read_sector(lba + 1) == Some(after);
                 if written.is_ok() && matches && restored && guards {
-                    write_line(&mut console, b"SD check: PASS write/read/restore/neighbors");
+                    console.write_line(b"SD check: PASS write/read/restore/neighbors");
                 } else {
-                    write_line(&mut console, b"SD check: FAIL");
+                    console.write_line(b"SD check: FAIL");
                 }
             }
         } else {
-            write_line(&mut console, b"SD check: read failed");
+            console.write_line(b"SD check: read failed");
         }
     } else {
-        write_line(&mut console, b"SD check: initialization failed");
+        console.write_line(b"SD check: initialization failed");
     }
     drain_uart();
     reset::reset();
@@ -167,8 +161,8 @@ extern "C" fn fault() {
 }
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    let mut console = Pl011::new(0x3f20_1000);
-    write_line(&mut console, b"SD check: FAIL (precondition or exception)");
+    let mut console = Pl011::new(early_console::UART_BASE);
+    console.write_line(b"SD check: FAIL (precondition or exception)");
     drain_uart();
     reset::reset()
 }

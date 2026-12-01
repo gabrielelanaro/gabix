@@ -1,7 +1,6 @@
 use gabix_kernel::Platform;
 
-pub const UART_BASE: usize = 0x3f20_1000;
-pub const GPIO_BASE: usize = 0x3f20_0000;
+pub use super::early_console::UART_BASE;
 pub const SVC_STACK_TOP: u32 = 0x0800_0000;
 pub const IRQ_STACK_TOP: u32 = 0x07fe_0000;
 pub const PLATFORM: Platform = Platform::RaspberryPi2B;

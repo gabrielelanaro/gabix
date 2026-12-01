@@ -6,7 +6,7 @@ const UART_BUSY: u32 = 1 << 3;
 const TX_FIFO_FULL: u32 = 1 << 5;
 const RX_FIFO_EMPTY: u32 = 1 << 4;
 
-/// Polling access to a PL011 already configured by the boot code.
+/// Polling access to a PL011. Board startup configures it before use.
 /// Multiple handles do not serialize access; callers own that coordination.
 pub struct Pl011 {
     base: *mut u32,
@@ -19,6 +19,27 @@ impl Pl011 {
         Self {
             base: base as *mut u32,
         }
+    }
+
+    /// Configure the boot console for eight-bit words and enable both FIFOs.
+    ///
+    /// Safety: base must address the board's PL011, with exclusive access during setup.
+    pub unsafe fn initialize(base: usize, integer_divisor: u32, fractional_divisor: u32) {
+        const CONTROL: usize = 0x30 / 4;
+        const INTERRUPT_CLEAR: usize = 0x44 / 4;
+        const INTEGER_BAUD: usize = 0x24 / 4;
+        const FRACTIONAL_BAUD: usize = 0x28 / 4;
+        const LINE_CONTROL: usize = 0x2c / 4;
+        const EIGHT_BITS_WITH_FIFO: u32 = (3 << 5) | (1 << 4);
+        const ENABLE_TX_RX: u32 = 1 | (1 << 8) | (1 << 9);
+
+        let registers = base as *mut u32;
+        registers.add(CONTROL).write_volatile(0);
+        registers.add(INTERRUPT_CLEAR).write_volatile(0x7ff);
+        registers.add(INTEGER_BAUD).write_volatile(integer_divisor);
+        registers.add(FRACTIONAL_BAUD).write_volatile(fractional_divisor);
+        registers.add(LINE_CONTROL).write_volatile(EIGHT_BITS_WITH_FIFO);
+        registers.add(CONTROL).write_volatile(ENABLE_TX_RX);
     }
 
     /// Read at most one queued byte. Receive error bits are discarded.

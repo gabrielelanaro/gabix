@@ -1,13 +1,13 @@
-//! Frame-driven DHCP lease lifetime for the ARM network service.
+//! Frame-driven DHCP lease lifetime for a polled network interface.
 //! The caller polls with monotonic seconds and delivers incoming Ethernet
 //! frames. This object changes the interface address only after accepting a
 //! matching server reply; retries and lease expiry advance even without replies.
 
-use gabix_kernel::device::FrameDevice;
-use gabix_kernel::net::dhcp::{
+use crate::device::FrameDevice;
+use crate::net::dhcp::{
     DhcpClient, DhcpLease, DhcpOffer, DhcpReply, CLIENT_PORT, SERVER_PORT,
 };
-use gabix_kernel::net::stack::{NetworkInterface, MAX_FRAME_LEN};
+use crate::net::stack::{NetworkInterface, MAX_FRAME_LEN};
 
 // Client retry policy. Discovery/request back off exponentially; renewal and
 // rebinding retry halfway to their next deadline with a 60-second floor.
@@ -55,7 +55,7 @@ pub struct DhcpStatus {
 
 pub struct DhcpSession {
     interface: NetworkInterface,
-    mdns: gabix_kernel::net::mdns::Host,
+    mdns: crate::net::mdns::Host,
     client: DhcpClient,
     offer: Option<DhcpOffer>,
     lease: Option<DhcpLease>,
@@ -79,7 +79,7 @@ impl DhcpSession {
     pub const fn new(mac: [u8; 6], transaction_id: u32) -> Self {
         Self {
             interface: NetworkInterface::new(mac, UNSPECIFIED_IP),
-            mdns: gabix_kernel::net::mdns::Host::new(),
+            mdns: crate::net::mdns::Host::new(),
             client: DhcpClient::new(mac, transaction_id),
             offer: None,
             lease: None,

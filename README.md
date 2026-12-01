@@ -58,7 +58,7 @@ The UART recovery image builder selects the UART-only variant of the same binary
 
 Board kernels wire devices together in `main.rs`. Put board-specific drivers under
 `src/drivers/` and board services alongside that directory. For example, both
-ARM boards have a `drivers/timer.rs`. Each board acknowledges its own timer
+ARM boards have a `drivers/timer/` module. Each board acknowledges its own timer
 interrupt and calls the scheduler in `armv7`. The virt memory probe and fallback
 user image belong beside `main.rs` because startup uses them directly.
 
@@ -72,11 +72,12 @@ Writes update that cache in RAM. On a cache miss, ext2 reads the file through
 the block device supplied at boot.
 
 The workspace [Cargo manifest](Cargo.toml) lists the permitted package
-dependencies under `workspace.metadata.allowed-dependencies`. Each ARM board
-may import `armv7` and `kernel-core`. The Pi loader and `armv7` may also import
-`pl011`, which uses the byte-console trait from `kernel-core`. The x86 kernel and `armv7` may import
-`kernel-core`. Shared code calls board implementations through a trait or a
-hook supplied by the board. For example, [ARM syscall dispatch](crates/gabix-armv7/src/syscall.rs)
+dependencies under `workspace.metadata.allowed-dependencies`. Both ARM boards depend on `gabix-armv7` and `gabix-kernel`. ARM reset and vectors live in
+`gabix-armv7/src/boot/`; the board supplies its initial console configuration.
+The shared kernel owns DHCP leases, syscall numbers common to both architectures,
+and the heap wrapper. Each architecture supplies an interrupt guard and heap memory.
+The Pi loader uses the PL011 driver and the Pi's early console setup.
+[ARM syscall dispatch](crates/gabix-armv7/src/userspace/syscall.rs)
 accepts a reset hook, and [the Pi supplies it](crates/gabix-arm-pi2/src/board/syscall_hooks.rs).
 
 Cargo checks these rules when it builds `gabix-kernel`. The check reads

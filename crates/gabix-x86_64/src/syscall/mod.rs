@@ -6,26 +6,17 @@ mod socket;
 mod time;
 mod user;
 
-const SYS_READ: u64 = 0;
-const SYS_WRITE: u64 = 1;
-const SYS_OPEN: u64 = 2;
-const SYS_CLOSE: u64 = 3;
-const SYS_POLL: u64 = 7;
-const SYS_GETPID: u64 = 39;
-const SYS_SOCKET: u64 = 41;
-const SYS_CONNECT: u64 = 42;
-const SYS_ACCEPT: u64 = 43;
-const SYS_SENDTO: u64 = 44;
-const SYS_RECVFROM: u64 = 45;
-const SYS_BIND: u64 = 49;
-const SYS_LISTEN: u64 = 50;
-const SYS_FORK: u64 = 57;
-const SYS_EXECVE: u64 = 59;
-const SYS_EXIT: u64 = 60;
-const SYS_REBOOT: u64 = 169;
-const SYS_WAIT4: u64 = 61;
-const SYS_CLOCK_GETTIME: u64 = 228;
-const SYS_NET_CONFIGURE: u64 = 904;
+use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_GETPID, SYS_SOCKET, SYS_ACCEPT, SYS_BIND, SYS_LISTEN, SYS_EXIT, SYS_REBOOT};
+
+const SYS_POLL: u32 = 7;
+const SYS_CONNECT: u32 = 42;
+const SYS_SENDTO: u32 = 44;
+const SYS_RECVFROM: u32 = 45;
+const SYS_FORK: u32 = 57;
+const SYS_EXECVE: u32 = 59;
+const SYS_WAIT4: u32 = 61;
+const SYS_CLOCK_GETTIME: u32 = 228;
+const SYS_NET_CONFIGURE: u32 = 904;
 
 /// Route the register arguments prepared by arch/x86_64/syscall.rs. Each handler
 /// validates its own user pointers and supported arguments; this dispatcher only
@@ -41,7 +32,8 @@ pub(crate) extern "C" fn dispatch(
     arg5: u64,
     arg6: u64,
 ) -> u64 {
-    match num {
+    let Ok(number) = u32::try_from(num) else { return u64::MAX };
+    match number {
         SYS_READ => file::read(arg1, arg2, arg3),
         SYS_WRITE => file::write(arg1, arg2, arg3),
         SYS_OPEN => file::open(arg1),

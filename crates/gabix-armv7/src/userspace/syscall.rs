@@ -1,13 +1,7 @@
 use core::arch::asm;
 use gabix_kernel::BootConsole;
 
-const SYS_READ: u32 = 0;
-const SYS_WRITE: u32 = 1;
-const SYS_OPEN: u32 = 2;
-const SYS_CLOSE: u32 = 3;
-const SYS_GETPID: u32 = 39;
-const SYS_EXIT: u32 = 60;
-const SYS_REBOOT: u32 = 169;
+use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_GETPID, SYS_EXIT, SYS_REBOOT};
 
 const SYSCALL_NUMBER_REGISTER: usize = 7;
 const RESULT_REGISTER: usize = 0;
@@ -17,7 +11,7 @@ const STDOUT_FD: u32 = 1;
 const MAX_WRITE_BYTES: u32 = 4096;
 const MAX_PATH_BYTES: usize = 256;
 
-/// Matches boot.S .Lsvc: r0 through r12, followed by LR_svc.
+/// Matches vectors.S .Lsvc: r0 through r12, followed by LR_svc.
 /// r7 selects the call; r0-r3 carry arguments; the saved r0 becomes the result.
 /// The saved processor status remains in SPSR_svc, outside this frame.
 #[repr(C)]
@@ -59,7 +53,7 @@ pub unsafe fn dispatch(
     console: &mut impl BootConsole,
     hooks: &SyscallHooks,
 ) {
-    if let Some(id) = crate::scheduler::current_process() {
+    if let Some(id) = crate::task::current_process() {
         match frame.number() {
             SYS_EXIT => crate::process::exit_current(frame.registers[0]),
             SYS_GETPID => {
@@ -176,7 +170,7 @@ unsafe fn user_buffer_is_valid(address: u32, len: u32) -> bool {
     if len == 0 {
         return true;
     }
-    if crate::scheduler::current_process().is_some() {
+    if crate::task::current_process().is_some() {
         crate::memory::process_range_is_valid(address, len)
     } else {
         crate::memory::bootstrap_user_range(address, len)

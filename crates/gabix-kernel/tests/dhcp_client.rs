@@ -1,9 +1,7 @@
 //! Host test of the same frame-driven lease session used by ARM targets.
-#[path = "../crates/gabix-armv7/src/network.rs"]
-mod network;
 use gabix_kernel::device::{EthernetFrame, FrameDevice};
 use gabix_kernel::net::stack::NetworkInterface;
-use network::{DhcpSession, LeaseState, NetworkEvent};
+use gabix_kernel::net::dhcp_client::{DhcpSession, LeaseState, NetworkEvent};
 const MAC: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const SERVER_MAC: [u8; 6] = [2, 0, 0, 0, 0, 2];
 const ADDRESS: [u8; 4] = [192, 168, 178, 42];

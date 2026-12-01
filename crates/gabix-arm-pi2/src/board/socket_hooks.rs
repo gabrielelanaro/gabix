@@ -8,13 +8,9 @@ use gabix_kernel::net::tcp_connection::{TcpConnection, MAX_SEND, RX_CAPACITY};
 
 // The foreground ELF has one listener and one accepted stream. These use the
 // existing Gabix socket syscall numbers and sockaddr_in layout.
-const SYS_READ: u32 = 0;
-const SYS_WRITE: u32 = 1;
-const SYS_CLOSE: u32 = 3;
-const SYS_SOCKET: u32 = 41;
-const SYS_ACCEPT: u32 = 43;
-const SYS_BIND: u32 = 49;
-const SYS_LISTEN: u32 = 50;
+
+use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_CLOSE, SYS_SOCKET, SYS_ACCEPT, SYS_BIND, SYS_LISTEN};
+
 const AF_INET: u32 = 2;
 const SOCK_STREAM: u32 = 1;
 const LISTENER: u32 = 3;

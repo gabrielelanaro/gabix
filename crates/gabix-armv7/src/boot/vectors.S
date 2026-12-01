@@ -1,22 +1,3 @@
-    .syntax unified
-    .arm
-    .arch armv7-a
-    .arch_extension virt
-    .section .text.boot, "ax"
-    .global _start
-
-    .equ UART_BASE, {uart_base}
-    .equ GPIO_BASE, {gpio_base}
-    .equ CONFIGURE_GPIO, {configure_gpio}
-    .equ STACK_TOP, {stack_top}
-    .equ IRQ_STACK_TOP, {irq_stack_top}
-    .equ SEMIHOSTING, {semihosting}
-
-    .equ CPSR_MODE_MASK, 0x1f
-    .equ MODE_HYPERVISOR, 0x1a
-    .equ MODE_SUPERVISOR, 0x13
-    .equ MODE_IRQ, 0x12
-    .equ CORE_INDEX_MASK, 3
     .equ IRQ_RETURN_BIAS, 4
     .equ PREFETCH_ABORT_RETURN_BIAS, 4
     .equ DATA_ABORT_RETURN_BIAS, 8
@@ -26,109 +7,8 @@
     .equ FAULT_IS_INSTRUCTION, 1
     .equ FAULT_IS_DATA, 0
 
-    .equ GPIO_FUNCTION_SELECT_1, 0x04
-    .equ GPIO14_15_FUNCTION_MASK, ((7 << 12) | (7 << 15))
-    .equ GPIO14_15_ALT0_UART, ((4 << 12) | (4 << 15))
     .equ UART_FLAGS, 0x18
-    .equ UART_BAUD_INTEGER, 0x24
-    .equ UART_BAUD_FRACTION, 0x28
-    .equ UART_LINE_CONTROL, 0x2c
-    .equ UART_CONTROL, 0x30
-    .equ UART_INTERRUPT_CLEAR, 0x44
-    .equ UART_CLEAR_ALL_INTERRUPTS, 0x7ff
     .equ UART_TX_FIFO_FULL, (1 << 5)
-    .equ UART_EIGHT_BITS_WITH_FIFO, ((3 << 5) | (1 << 4))
-    .equ UART_ENABLE_TX_RX, ((1 << 0) | (1 << 8) | (1 << 9))
-    @ Preserved boot divisors; the effective baud rate depends on UARTCLK.
-    .equ BOOT_BAUD_INTEGER, 1
-    .equ BOOT_BAUD_FRACTION, 40
-    .equ SEMIHOST_EXIT_EXTENDED, 0x20
-    .equ SEMIHOST_SVC, 0x123456
-    .equ SEMIHOST_APPLICATION_EXIT, 0x20026
-
-_start:
-    cpsid if
-
-    @ Pi 2 firmware and the resident UART loader can enter the kernel in Hyp
-    @ mode. Normalize to SVC before programming VBAR or selecting banked
-    @ exception stacks.
-    mrs r0, cpsr
-    and r1, r0, #CPSR_MODE_MASK
-    cmp r1, #MODE_HYPERVISOR
-    bne .Lsvc_entry
-    bic r0, r0, #CPSR_MODE_MASK
-    orr r0, r0, #MODE_SUPERVISOR
-    adr lr, .Lsvc_entry
-    msr spsr_hyp, r0
-    msr elr_hyp, lr
-    eret
-
-.Lsvc_entry:
-
-    @ Raspberry Pi starts four cores at the same entry point.
-    mrc p15, 0, r0, c0, c0, 5
-    ands r0, r0, #CORE_INDEX_MASK
-    bne .Lpark
-
-    adr r0, .Lvectors
-    mcr p15, 0, r0, c12, c0, 0
-    isb
-
-    cps #MODE_IRQ
-    ldr sp, =IRQ_STACK_TOP
-    cps #MODE_SUPERVISOR
-    ldr sp, =STACK_TOP
-
-    ldr r0, =__bss_start
-    ldr r1, =__bss_end
-    mov r2, #0
-.Lzero_bss:
-    cmp r0, r1
-    strlo r2, [r0], #4
-    blo .Lzero_bss
-
-    @ Route GPIO14/15 to UART TXD0/RXD0 using alternate function 0.
-    .if CONFIGURE_GPIO
-    ldr r4, =GPIO_BASE
-    ldr r0, [r4, #GPIO_FUNCTION_SELECT_1]
-    ldr r1, =GPIO14_15_FUNCTION_MASK
-    bic r0, r0, r1
-    ldr r1, =GPIO14_15_ALT0_UART
-    orr r0, r0, r1
-    str r0, [r4, #GPIO_FUNCTION_SELECT_1]
-    .endif
-
-    @ Disable UART, clear pending interrupt flags, then set baud/line format.
-    ldr r4, =UART_BASE
-    mov r0, #0
-    str r0, [r4, #UART_CONTROL]
-    ldr r0, =UART_CLEAR_ALL_INTERRUPTS
-    str r0, [r4, #UART_INTERRUPT_CLEAR]
-    mov r0, #BOOT_BAUD_INTEGER
-    str r0, [r4, #UART_BAUD_INTEGER]
-    mov r0, #BOOT_BAUD_FRACTION
-    str r0, [r4, #UART_BAUD_FRACTION]
-    @ Eight data bits plus the 16-byte FIFOs. The UART userspace loader polls
-    @ RX, so the FIFO absorbs short host-side bursts between reads.
-    mov r0, #UART_EIGHT_BITS_WITH_FIFO
-    str r0, [r4, #UART_LINE_CONTROL]
-    ldr r0, =UART_ENABLE_TX_RX
-    str r0, [r4, #UART_CONTROL]
-
-    bl {rust_entry}
-
-.Lexit:
-    .if SEMIHOSTING
-    mov r0, #SEMIHOST_EXIT_EXTENDED
-    adr r1, .Lexit_block
-    svc #SEMIHOST_SVC
-    .endif
-    b .Lpark
-
-.Lpark:
-    wfe
-    b .Lpark
-
     @ These wrappers preserve integer state only; VFP/NEON state is not saved.
     .align 5
 .Lvectors:
@@ -202,7 +82,7 @@ _start:
     bx r7
 
 .Lsvc:
-    @ The 14-word layout is syscall::UserFrame. Its saved r0 is the return value.
+    @ The 14-word layout is userspace::syscall::UserFrame. Its saved r0 is the return value.
     @ SPSR_svc remains banked; this wrapper assumes an aligned SVC stack and
     @ no nested SVC. IRQ entry below preserves SPSR_svc across preemption.
     stmdb sp!, {{r0-r12, lr}}

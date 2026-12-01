@@ -1,37 +1,19 @@
-//! Bounded first userspace-process implementation: two private address spaces,
-//! scheduler-owned kernel stacks, user entry, exit status, and fault termination.
-//! Fork/exec/wait and dynamic allocation are separate lifecycle work.
-use crate::{memory, scheduler};
-use core::arch::{asm, global_asm};
+use super::*;
+use core::arch::global_asm;
 
-global_asm!(include_str!("process_probe.S"), options(raw));
+global_asm!(include_str!("isolation_check.S"), options(raw));
 extern "C" {
     static process_probe_start: u8;
     static process_probe_end: u8;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Outcome {
-    Running,
-    Exited(u32),
-    Fault {
-        address: u32,
-        status: u32,
-        instruction: bool,
-    },
-}
-// Single-core state: callers serialize updates with the scheduler/exception path.
-static mut OUTCOMES: [Outcome; memory::PROCESS_COUNT] = [Outcome::Running; memory::PROCESS_COUNT];
-static mut PREEMPTIONS: [u32; memory::PROCESS_COUNT] = [0; memory::PROCESS_COUNT];
-const CPSR_MODE_MASK: u32 = 0x1f;
-const CPSR_USER_MODE: u32 = 0x10;
 // Short-descriptor fault status is split between bits [3:0] and bit 10.
 const FAULT_STATUS_LOW_MASK: u32 = 0xf;
 const FAULT_STATUS_HIGH_BIT: u32 = 1 << 10;
 const SECTION_PERMISSION_FAULT: u32 = 0xd;
 const DATA_FAULT_WAS_WRITE: u32 = 1 << 11;
 
-// Probe ABI shared with process_probe.S: sentinel, forbidden address, access kind.
+// Probe ABI shared with isolation_check.S: sentinel, forbidden address, access kind.
 const PROBE_DATA_OFFSET: u32 = 0x10000;
 const PROBE_DATA: u32 = memory::PROCESS_BASE + PROBE_DATA_OFFSET;
 const PROBE_ADDRESS_OFFSET: u32 = 4;
@@ -39,59 +21,9 @@ const PROBE_ACCESS_OFFSET: u32 = 8;
 const PROBE_READ: u32 = 0;
 const PROBE_WRITE: u32 = 1;
 const PROBE_EXECUTE: u32 = 2;
-const PROBE_STACK_SEPARATION: u32 = 0x100;
+pub(super) const PROBE_STACK_SEPARATION: u32 = 0x100;
 const PROBE_EXECUTE_STACK_OFFSET: u32 = 0x200;
 const MINIMUM_PREEMPTIONS: u32 = 2;
-
-pub unsafe fn record_preemption(id: usize) {
-    PREEMPTIONS[id] += 1;
-}
-
-pub fn enter_current_process() {
-    unsafe {
-        let id = scheduler::current_process().expect("process task has identity");
-        // Different initial stack positions make missing SP_usr restoration
-        // observable even though both processes use the same stack section VA.
-        crate::user::enter(
-            memory::PROCESS_BASE,
-            memory::PROCESS_STACK_TOP - id as u32 * PROBE_STACK_SEPARATION,
-        );
-    }
-}
-
-pub unsafe fn exit_current(status: u32) -> ! {
-    let id = scheduler::current_process().expect("process exit has identity");
-    crate::fs::release_process(id);
-    OUTCOMES[id] = Outcome::Exited(status);
-    scheduler::finish_current_process();
-}
-
-/// User faults end only that process. Kernel faults keep the diagnostic halt.
-pub unsafe fn handle_memory_abort(
-    address: u32,
-    status: u32,
-    saved_status: u32,
-    instruction: bool,
-    report_kernel_fault: impl FnOnce(),
-) -> ! {
-    if saved_status & CPSR_MODE_MASK == CPSR_USER_MODE {
-        if let Some(id) = scheduler::current_process() {
-            crate::fs::release_process(id);
-            OUTCOMES[id] = Outcome::Fault {
-                address,
-                status,
-                instruction,
-            };
-            scheduler::finish_current_process();
-        } else {
-            crate::fs::release_bootstrap();
-        }
-    }
-    report_kernel_fault();
-    loop {
-        asm!("wfi");
-    }
-}
 
 /// Load a small position-independent flat image into a stopped process.
 /// Tables and backing regions are fixed for this first implementation.
