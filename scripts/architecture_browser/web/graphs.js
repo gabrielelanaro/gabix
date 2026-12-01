@@ -353,7 +353,7 @@ function createGraphView(onCamera) {
       if (modules) {
         const path = node.id.split("::").slice(1);
         const isGroup = parents.has(node.id);
-        const name = path.length ? (isGroup ? "self" : path.pop()) : "crate";
+        const name = path.length ? (isGroup ? "self" : path.pop()) : "Root module · " + node.path.split("/").pop();
         display = { ...node, name, qualified_name: name, module: path };
       }
       const card = graphCard(display, node.id === active, relationships);
