@@ -27,7 +27,7 @@ const BASE_FREQUENCY_HZ: u32 = 1193182;
 /// The divisor is `BASE_FREQUENCY_HZ / frequency_hz` and must fit in 16 bits,
 /// so the minimum programmable frequency is ~18.2 Hz. Frequencies above that
 /// work fine; very low frequencies overflow the 16-bit divisor.
-pub fn set_frequency(frequency_hz: u32) {
+pub(crate) fn set_frequency(frequency_hz: u32) {
     let divisor = BASE_FREQUENCY_HZ / frequency_hz;
     assert!(
         divisor <= u16::MAX as u32,

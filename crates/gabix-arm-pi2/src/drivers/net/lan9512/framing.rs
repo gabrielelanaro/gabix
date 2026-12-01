@@ -14,8 +14,8 @@ const RX_LENGTH_MASK: u32 = 0x3fff_0000;
 const RX_ERROR: u32 = 0x0000_8000;
 const ETHERNET_FCS_LEN: usize = 4;
 
-pub const TX_HEADER_LEN: usize = 8;
-pub const RX_HEADER_LEN: usize = 4;
+pub(crate) const TX_HEADER_LEN: usize = 8;
+pub(crate) const RX_HEADER_LEN: usize = 4;
 
 pub const fn is_lan9512(vendor_id: u16, product_id: u16) -> bool {
     vendor_id == SMSC_VENDOR_ID

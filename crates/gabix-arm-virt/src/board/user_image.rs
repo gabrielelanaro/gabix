@@ -4,7 +4,7 @@ const USER_HEADER_ENTRY_WORD: usize = 1;
 
 /// Read the flat-image header placed in RAM by the QEMU test loader.
 /// The magic is the only validation here; the entry address is returned as-is.
-pub fn loaded_entry() -> Option<u32> {
+pub(crate) fn loaded_entry() -> Option<u32> {
     unsafe {
         if core::ptr::read_volatile(USER_HEADER) == USER_MAGIC {
             Some(core::ptr::read_volatile(

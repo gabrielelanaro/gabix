@@ -12,15 +12,7 @@ const GICC_PMR: usize = 0x004;
 const GICC_IAR: usize = 0x00c;
 const GICC_EOIR: usize = 0x010;
 
-unsafe fn write32(address: usize, value: u32) {
-    core::ptr::write_volatile(address as *mut u32, value);
-}
-
-unsafe fn read32(address: usize) -> u32 {
-    core::ptr::read_volatile(address as *const u32)
-}
-
-pub unsafe fn enable_irq(irq: u32) {
+pub(crate) unsafe fn enable_irq(irq: u32) {
     // Stop distributor forwarding while clearing and enabling the timer source.
     write32(GIC_DISTRIBUTOR_BASE + GICD_CTLR, INTERFACE_DISABLED);
     write32(GIC_DISTRIBUTOR_BASE + GICD_ICPENDR0, 1 << irq);
@@ -31,12 +23,20 @@ pub unsafe fn enable_irq(irq: u32) {
     write32(GIC_CPU_BASE + GICC_CTLR, INTERFACE_ENABLED);
 }
 
+pub unsafe fn finish(ack: u32) {
+    write32(GIC_CPU_BASE + GICC_EOIR, ack);
+}
+
+unsafe fn write32(address: usize, value: u32) {
+    core::ptr::write_volatile(address as *mut u32, value);
+}
+
 pub unsafe fn acknowledge() -> u32 {
     read32(GIC_CPU_BASE + GICC_IAR)
 }
-pub fn irq_id(ack: u32) -> u32 {
-    ack & INTERRUPT_ID_MASK
+unsafe fn read32(address: usize) -> u32 {
+    core::ptr::read_volatile(address as *const u32)
 }
-pub unsafe fn finish(ack: u32) {
-    write32(GIC_CPU_BASE + GICC_EOIR, ack);
+pub(crate) fn irq_id(ack: u32) -> u32 {
+    ack & INTERRUPT_ID_MASK
 }

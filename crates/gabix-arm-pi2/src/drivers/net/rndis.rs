@@ -54,12 +54,75 @@ mod field {
 }
 const RNDIS_HEADER_LEN: usize = 44;
 
-pub struct RndisEthernet {
+pub(crate) struct RndisEthernet {
     host: Dwc2,
     bulk: BulkDevice,
     mac: [u8; 6],
     tx_pid: u32,
     rx_pid: u32,
+}
+
+impl FrameDevice for RndisEthernet {
+    fn mac_address(&self) -> [u8; 6] {
+        self.mac
+    }
+
+    fn transmit(&mut self, frame: &[u8]) -> bool {
+        if frame.len() > MAX_ETHERNET_FRAME_LEN {
+            return false;
+        }
+        let frame_len = frame.len().max(MIN_ETHERNET_BYTES_WITHOUT_FCS);
+        let message_len = RNDIS_HEADER_LEN + frame_len;
+        let mut message = [0u8; RNDIS_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
+        put_u32(&mut message, field::MESSAGE_TYPE, RNDIS_PACKET);
+        put_u32(&mut message, field::MESSAGE_LENGTH, message_len as u32);
+        put_u32(
+            &mut message,
+            field::DATA_OFFSET,
+            (RNDIS_HEADER_LEN - field::DATA_OFFSET) as u32,
+        );
+        put_u32(&mut message, field::DATA_LENGTH, frame_len as u32);
+        message[RNDIS_HEADER_LEN..RNDIS_HEADER_LEN + frame.len()].copy_from_slice(frame);
+        unsafe {
+            if self
+                .host
+                .bulk_out(
+                    &self.bulk,
+                    BulkOutput::Last,
+                    self.tx_pid,
+                    &message[..message_len],
+                )
+                .is_some()
+            {
+                Self::update_pid(&mut self.tx_pid, message_len, self.bulk.packet_size());
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    fn receive(&mut self) -> Option<EthernetFrame> {
+        let mut message = [0u8; RNDIS_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
+        let message_len = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut message)? };
+        if message_len < RNDIS_HEADER_LEN || get_u32(&message, field::MESSAGE_TYPE) != RNDIS_PACKET
+        {
+            return None;
+        }
+        Self::update_pid(&mut self.rx_pid, message_len, self.bulk.packet_size());
+        // DataOffset is relative to its own field, not the message beginning.
+        let data_offset = get_u32(&message, field::DATA_OFFSET) as usize + field::DATA_OFFSET;
+        let data_len = get_u32(&message, field::DATA_LENGTH) as usize;
+        let data_end = data_offset.checked_add(data_len)?;
+        if data_len == 0
+            || data_len > MAX_ETHERNET_FRAME_LEN
+            || data_end > message_len
+            || data_offset < RNDIS_HEADER_LEN
+        {
+            return None;
+        }
+        Some(EthernetFrame::from_bytes(&message[data_offset..data_end]))
+    }
 }
 
 impl RndisEthernet {
@@ -137,69 +200,6 @@ impl RndisEthernet {
 }
 
 unsafe impl Send for RndisEthernet {}
-
-impl FrameDevice for RndisEthernet {
-    fn mac_address(&self) -> [u8; 6] {
-        self.mac
-    }
-
-    fn transmit(&mut self, frame: &[u8]) -> bool {
-        if frame.len() > MAX_ETHERNET_FRAME_LEN {
-            return false;
-        }
-        let frame_len = frame.len().max(MIN_ETHERNET_BYTES_WITHOUT_FCS);
-        let message_len = RNDIS_HEADER_LEN + frame_len;
-        let mut message = [0u8; RNDIS_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
-        put_u32(&mut message, field::MESSAGE_TYPE, RNDIS_PACKET);
-        put_u32(&mut message, field::MESSAGE_LENGTH, message_len as u32);
-        put_u32(
-            &mut message,
-            field::DATA_OFFSET,
-            (RNDIS_HEADER_LEN - field::DATA_OFFSET) as u32,
-        );
-        put_u32(&mut message, field::DATA_LENGTH, frame_len as u32);
-        message[RNDIS_HEADER_LEN..RNDIS_HEADER_LEN + frame.len()].copy_from_slice(frame);
-        unsafe {
-            if self
-                .host
-                .bulk_out(
-                    &self.bulk,
-                    BulkOutput::Last,
-                    self.tx_pid,
-                    &message[..message_len],
-                )
-                .is_some()
-            {
-                Self::update_pid(&mut self.tx_pid, message_len, self.bulk.packet_size());
-                true
-            } else {
-                false
-            }
-        }
-    }
-
-    fn receive(&mut self) -> Option<EthernetFrame> {
-        let mut message = [0u8; RNDIS_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
-        let message_len = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut message)? };
-        if message_len < RNDIS_HEADER_LEN || get_u32(&message, field::MESSAGE_TYPE) != RNDIS_PACKET
-        {
-            return None;
-        }
-        Self::update_pid(&mut self.rx_pid, message_len, self.bulk.packet_size());
-        // DataOffset is relative to its own field, not the message beginning.
-        let data_offset = get_u32(&message, field::DATA_OFFSET) as usize + field::DATA_OFFSET;
-        let data_len = get_u32(&message, field::DATA_LENGTH) as usize;
-        let data_end = data_offset.checked_add(data_len)?;
-        if data_len == 0
-            || data_len > MAX_ETHERNET_FRAME_LEN
-            || data_end > message_len
-            || data_offset < RNDIS_HEADER_LEN
-        {
-            return None;
-        }
-        Some(EthernetFrame::from_bytes(&message[data_offset..data_end]))
-    }
-}
 
 unsafe fn send_command(host: &mut Dwc2, device: UsbDevice, command: &[u8]) -> Option<()> {
     host.control_write(

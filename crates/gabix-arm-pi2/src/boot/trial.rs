@@ -9,7 +9,7 @@ static mut TRIAL: Option<(u64, u32)> = None;
 
 /// Consume the RAM handoff once, validate it and match its CRC to this image.
 /// Safety: boot-time exclusive access; the handoff and image RAM must be readable.
-pub unsafe fn begin() {
+pub(crate) unsafe fn begin() {
     let mut bytes = [0u8; BootHandoff::BYTE_LEN];
     for (i, byte) in bytes.iter_mut().enumerate() {
         *byte = core::ptr::read_volatile((HANDOFF_ADDRESS + i) as *const u8);
@@ -30,13 +30,13 @@ pub unsafe fn begin() {
     TRIAL = Some(attempt);
     reset::arm_deadman(TRIAL_WATCHDOG_SECONDS);
 }
-pub fn is_active() -> bool {
-    unsafe { (*core::ptr::addr_of!(TRIAL)).is_some() }
-}
-pub fn refresh() {
+pub(crate) fn refresh() {
     if is_active() {
         reset::arm_deadman(TRIAL_WATCHDOG_SECONDS);
     }
+}
+pub(crate) fn is_active() -> bool {
+    unsafe { (*core::ptr::addr_of!(TRIAL)).is_some() }
 }
 /// Confirm only the attempted copy recorded on the same SD partition.
 /// Success requires writing the updated record and reading back identical bytes.
@@ -65,7 +65,7 @@ pub fn confirm(card: &mut SharedCard) -> bool {
 }
 
 /// The destination for one upload, chosen relative to the last confirmed copy.
-pub struct KernelTarget {
+pub(crate) struct KernelTarget {
     record_sector: u64,
     image_sector: u64,
     index: usize,
@@ -84,12 +84,12 @@ impl KernelTarget {
         })
     }
 
-    pub fn image_sector(&self) -> u64 {
+    pub(crate) fn image_sector(&self) -> u64 {
         self.image_sector
     }
 
     /// Clear the target's descriptor before writing any image bytes.
-    pub fn invalidate(&self, card: &mut SharedCard) -> bool {
+    pub(crate) fn invalidate(&self, card: &mut SharedCard) -> bool {
         self.persist(card, None)
     }
 

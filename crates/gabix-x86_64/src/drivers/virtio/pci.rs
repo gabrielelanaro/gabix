@@ -75,18 +75,6 @@ pub(super) fn parse_msix_capability(bus: u8, device: u8, func: u8) -> Option<Msi
     None
 }
 
-/// Human-readable label for a virtio capability sub-type.
-fn cap_type_name(cfg_type: u8) -> &'static str {
-    match cfg_type {
-        VIRTIO_CAP_COMMON => "common config",
-        VIRTIO_CAP_NOTIFY => "notifications",
-        VIRTIO_CAP_ISR => "ISR status",
-        VIRTIO_CAP_DEVICE_CONFIG => "device config",
-        VIRTIO_CAP_PCI_CONFIG => "PCI config (alt)",
-        _ => "unknown",
-    }
-}
-
 /// Walk the PCI capability list of the device at `bus`:`device`:`func`,
 /// collecting every virtio vendor-specific capability found.
 /// Assumes a well-formed list: malformed cycles and lengths are unchecked.
@@ -173,4 +161,16 @@ pub(super) fn parse_virtio_capabilities(
     }
 
     caps
+}
+
+/// Human-readable label for a virtio capability sub-type.
+fn cap_type_name(cfg_type: u8) -> &'static str {
+    match cfg_type {
+        VIRTIO_CAP_COMMON => "common config",
+        VIRTIO_CAP_NOTIFY => "notifications",
+        VIRTIO_CAP_ISR => "ISR status",
+        VIRTIO_CAP_DEVICE_CONFIG => "device config",
+        VIRTIO_CAP_PCI_CONFIG => "PCI config (alt)",
+        _ => "unknown",
+    }
 }

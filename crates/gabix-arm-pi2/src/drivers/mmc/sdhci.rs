@@ -110,6 +110,61 @@ pub struct SdCard {
     sector_count: u64,
 }
 
+impl BlockDevice for SdCard {
+    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
+        self.try_read_sector(sector).unwrap_or([0; SECTOR_BYTES])
+    }
+}
+
+impl WritableBlockDevice for SdCard {
+    fn write_sector(&mut self, sector: u64, data: &[u8; SECTOR_BYTES]) -> Result<(), BlockError> {
+        let argument = self.sector_argument(sector)?;
+        unsafe {
+            wait_data_idle()?;
+            start_single_block(
+                card_command::WRITE_SINGLE_BLOCK,
+                argument,
+                TRANSFER_SINGLE_BLOCK_WRITE_PIO,
+            );
+            wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
+            check_card_status(read32(RESPONSE_0))?;
+
+            // The controller requests one block. Each FIFO write supplies 4 bytes.
+            wait_interrupt_result(INTERRUPT_BUFFER_WRITE_READY)?;
+            for bytes in data.chunks_exact(DATA_WORD_BYTES) {
+                write32(BUFFER_DATA, u32::from_le_bytes(bytes.try_into().unwrap()));
+            }
+            wait_interrupt_result(INTERRUPT_TRANSFER_COMPLETE)?;
+            wait_data_idle()?;
+
+            // CMD13 confirms the card finished programming and returned to
+            // transfer state before we report success to the caller.
+            let started = microseconds();
+            loop {
+                start_command(
+                    card_command::SEND_STATUS,
+                    self.relative_address,
+                    RESPONSE_48 | COMMAND_CRC | COMMAND_INDEX,
+                    0,
+                );
+                wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
+                let status = read32(RESPONSE_0);
+                check_card_status(status)?;
+                let ready_for_data = status & CARD_READY_FOR_DATA != 0;
+                let transfer_state =
+                    (status >> CARD_STATE_SHIFT) & CARD_STATE_MASK == CARD_STATE_TRANSFER;
+                if ready_for_data && transfer_state {
+                    return Ok(());
+                }
+                if microseconds().wrapping_sub(started) >= IO_TIMEOUT_US {
+                    return Err(BlockError::Timeout);
+                }
+                wait_data_idle()?;
+            }
+        }
+    }
+}
+
 impl SdCard {
     /// Reset the controller and select the card for sector I/O.
     ///
@@ -274,61 +329,6 @@ fn sectors_from_csd(csd: u128) -> Option<u64> {
     }
 }
 
-impl BlockDevice for SdCard {
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
-        self.try_read_sector(sector).unwrap_or([0; SECTOR_BYTES])
-    }
-}
-
-impl WritableBlockDevice for SdCard {
-    fn write_sector(&mut self, sector: u64, data: &[u8; SECTOR_BYTES]) -> Result<(), BlockError> {
-        let argument = self.sector_argument(sector)?;
-        unsafe {
-            wait_data_idle()?;
-            start_single_block(
-                card_command::WRITE_SINGLE_BLOCK,
-                argument,
-                TRANSFER_SINGLE_BLOCK_WRITE_PIO,
-            );
-            wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
-            check_card_status(read32(RESPONSE_0))?;
-
-            // The controller requests one block. Each FIFO write supplies 4 bytes.
-            wait_interrupt_result(INTERRUPT_BUFFER_WRITE_READY)?;
-            for bytes in data.chunks_exact(DATA_WORD_BYTES) {
-                write32(BUFFER_DATA, u32::from_le_bytes(bytes.try_into().unwrap()));
-            }
-            wait_interrupt_result(INTERRUPT_TRANSFER_COMPLETE)?;
-            wait_data_idle()?;
-
-            // CMD13 confirms the card finished programming and returned to
-            // transfer state before we report success to the caller.
-            let started = microseconds();
-            loop {
-                start_command(
-                    card_command::SEND_STATUS,
-                    self.relative_address,
-                    RESPONSE_48 | COMMAND_CRC | COMMAND_INDEX,
-                    0,
-                );
-                wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
-                let status = read32(RESPONSE_0);
-                check_card_status(status)?;
-                let ready_for_data = status & CARD_READY_FOR_DATA != 0;
-                let transfer_state =
-                    (status >> CARD_STATE_SHIFT) & CARD_STATE_MASK == CARD_STATE_TRANSFER;
-                if ready_for_data && transfer_state {
-                    return Ok(());
-                }
-                if microseconds().wrapping_sub(started) >= IO_TIMEOUT_US {
-                    return Err(BlockError::Timeout);
-                }
-                wait_data_idle()?;
-            }
-        }
-    }
-}
-
 // SD physical-layer R1: address/block/erase/write-protect/lock/CRC/command
 // errors (31..19), CSD overwrite (16), WP erase skip (15), AKE sequence (3).
 // Reserved bits 18..17 and informational status bits are excluded.
@@ -343,10 +343,6 @@ fn check_card_status(status: u32) -> Result<(), BlockError> {
     }
 }
 
-unsafe fn microseconds() -> u32 {
-    core::ptr::read_volatile(SYSTEM_TIMER_LOW)
-}
-
 unsafe fn wait_data_idle() -> Result<(), BlockError> {
     let started = microseconds();
     while read32(PRESENT_STATE) & (COMMAND_INHIBIT | DATA_INHIBIT) != 0 {
@@ -356,6 +352,22 @@ unsafe fn wait_data_idle() -> Result<(), BlockError> {
         core::hint::spin_loop();
     }
     Ok(())
+}
+
+unsafe fn command(index: u16, argument: u32, flags: u16) -> Option<u32> {
+    let inhibit = if flags & COMMAND_DATA != 0 {
+        COMMAND_INHIBIT | DATA_INHIBIT
+    } else {
+        COMMAND_INHIBIT
+    };
+    wait_until(|| read32(PRESENT_STATE) & inhibit == 0)?;
+    start_command(index, argument, flags, 0);
+    wait_interrupt(INTERRUPT_COMMAND_COMPLETE)?;
+    Some(read32(RESPONSE_0))
+}
+
+unsafe fn wait_interrupt(mask: u32) -> Option<()> {
+    wait_interrupt_result(mask).ok()
 }
 
 /// Poll latched status despite the register's interrupt name. A written one
@@ -377,36 +389,6 @@ unsafe fn wait_interrupt_result(mask: u32) -> Result<(), BlockError> {
         }
         core::hint::spin_loop();
     }
-}
-
-unsafe fn command(index: u16, argument: u32, flags: u16) -> Option<u32> {
-    let inhibit = if flags & COMMAND_DATA != 0 {
-        COMMAND_INHIBIT | DATA_INHIBIT
-    } else {
-        COMMAND_INHIBIT
-    };
-    wait_until(|| read32(PRESENT_STATE) & inhibit == 0)?;
-    start_command(index, argument, flags, 0);
-    wait_interrupt(INTERRUPT_COMMAND_COMPLETE)?;
-    Some(read32(RESPONSE_0))
-}
-
-unsafe fn start_single_block(index: u16, argument: u32, transfer_mode: u16) {
-    write16(BLOCK_SIZE, SECTOR_BYTES as u16);
-    write16(BLOCK_COUNT, 1);
-    start_command(
-        index,
-        argument,
-        RESPONSE_48 | COMMAND_CRC | COMMAND_INDEX | COMMAND_DATA,
-        transfer_mode,
-    );
-}
-
-unsafe fn start_command(index: u16, argument: u32, flags: u16, transfer_mode: u16) {
-    write32(INTERRUPT_STATUS, u32::MAX);
-    write32(ARGUMENT, argument);
-    write16(TRANSFER_MODE, transfer_mode);
-    write16(COMMAND, (index << COMMAND_NUMBER_SHIFT) | flags);
 }
 
 unsafe fn set_clock(source_hz: u32, maximum_hz: u32) -> Option<()> {
@@ -431,10 +413,6 @@ unsafe fn set_clock(source_hz: u32, maximum_hz: u32) -> Option<()> {
     Some(())
 }
 
-unsafe fn wait_interrupt(mask: u32) -> Option<()> {
-    wait_interrupt_result(mask).ok()
-}
-
 /// Busy-poll a register condition until it succeeds or one second elapses.
 unsafe fn wait_until(mut condition: impl FnMut() -> bool) -> Option<()> {
     let started = microseconds();
@@ -445,6 +423,28 @@ unsafe fn wait_until(mut condition: impl FnMut() -> bool) -> Option<()> {
         core::hint::spin_loop();
     }
     Some(())
+}
+
+unsafe fn microseconds() -> u32 {
+    core::ptr::read_volatile(SYSTEM_TIMER_LOW)
+}
+
+unsafe fn start_single_block(index: u16, argument: u32, transfer_mode: u16) {
+    write16(BLOCK_SIZE, SECTOR_BYTES as u16);
+    write16(BLOCK_COUNT, 1);
+    start_command(
+        index,
+        argument,
+        RESPONSE_48 | COMMAND_CRC | COMMAND_INDEX | COMMAND_DATA,
+        transfer_mode,
+    );
+}
+
+unsafe fn start_command(index: u16, argument: u32, flags: u16, transfer_mode: u16) {
+    write32(INTERRUPT_STATUS, u32::MAX);
+    write32(ARGUMENT, argument);
+    write16(TRANSFER_MODE, transfer_mode);
+    write16(COMMAND, (index << COMMAND_NUMBER_SHIFT) | flags);
 }
 
 unsafe fn read8(offset: usize) -> u8 {

@@ -38,7 +38,7 @@ const PROBE_COUNT: u8 = 3;
 const ANNOUNCEMENT_COUNT: u8 = 2;
 const DNS_BUFFER_BYTES: usize = 512;
 
-pub struct Host {
+pub(crate) struct Host {
     address: [u8; 4],
     suffix: u16,
     probes: u8,
@@ -96,14 +96,6 @@ impl Host {
         } else {
             self.deadline = now + PROBE_INTERVAL_MS;
         }
-    }
-
-    fn begin_probing(&mut self, mac: [u8; 6]) {
-        self.probes = 0;
-        self.announcements = 0;
-        // Vary the initial 0–250 ms delay across devices and boots.
-        let seed = u16::from_be_bytes([mac[4], mac[5]]) as u64 ^ self.now;
-        self.deadline = self.now + seed % (PROBE_INTERVAL_MS + 1);
     }
 
     /// Return true only for a packet addressed to this mDNS endpoint.
@@ -187,41 +179,12 @@ impl Host {
         true
     }
 
-    fn name(&self, out: &mut [u8; 64]) -> usize {
-        let base = b"gabix-pi2";
-        out[1..1 + base.len()].copy_from_slice(base);
-        let mut end = 1 + base.len();
-        if self.suffix != 0 {
-            out[end] = b'-';
-            end += 1;
-            // A fixed-width hexadecimal suffix keeps name construction bounded.
-            for shift in [12, 8, 4, 0] {
-                out[end] = b"0123456789abcdef"[((self.suffix >> shift) & 15) as usize];
-                end += 1;
-            }
-        }
-        out[0] = (end - 1) as u8;
-        out[end..end + 7].copy_from_slice(b"\x05local\0");
-        end + 7
-    }
-
-    fn question(&self, out: &mut [u8], kind: u16) -> usize {
-        let mut name = [0; 64];
-        let length = self.name(&mut name);
-        out[..length].copy_from_slice(&name[..length]);
-        out[length..length + 2].copy_from_slice(&kind.to_be_bytes());
-        out[length + 2..length + 4].copy_from_slice(&CLASS_IN.to_be_bytes());
-        length + 4
-    }
-
-    fn record(&self, out: &mut [u8], flush: bool, ttl: u32) -> usize {
-        let end = self.question(out, TYPE_A);
-        let class = CLASS_IN | if flush { UNICAST_OR_CACHE_FLUSH } else { 0 };
-        out[end - 2..end].copy_from_slice(&class.to_be_bytes());
-        out[end..end + 4].copy_from_slice(&ttl.to_be_bytes());
-        out[end + 4..end + 6].copy_from_slice(&4u16.to_be_bytes());
-        out[end + 6..end + 10].copy_from_slice(&self.address);
-        end + 10
+    fn begin_probing(&mut self, mac: [u8; 6]) {
+        self.probes = 0;
+        self.announcements = 0;
+        // Vary the initial 0–250 ms delay across devices and boots.
+        let seed = u16::from_be_bytes([mac[4], mac[5]]) as u64 ^ self.now;
+        self.deadline = self.now + seed % (PROBE_INTERVAL_MS + 1);
     }
 
     fn probe(&self, out: &mut [u8; DNS_BUFFER_BYTES]) -> usize {
@@ -256,6 +219,43 @@ impl Host {
             },
         )
     }
+
+    fn record(&self, out: &mut [u8], flush: bool, ttl: u32) -> usize {
+        let end = self.question(out, TYPE_A);
+        let class = CLASS_IN | if flush { UNICAST_OR_CACHE_FLUSH } else { 0 };
+        out[end - 2..end].copy_from_slice(&class.to_be_bytes());
+        out[end..end + 4].copy_from_slice(&ttl.to_be_bytes());
+        out[end + 4..end + 6].copy_from_slice(&4u16.to_be_bytes());
+        out[end + 6..end + 10].copy_from_slice(&self.address);
+        end + 10
+    }
+
+    fn question(&self, out: &mut [u8], kind: u16) -> usize {
+        let mut name = [0; 64];
+        let length = self.name(&mut name);
+        out[..length].copy_from_slice(&name[..length]);
+        out[length..length + 2].copy_from_slice(&kind.to_be_bytes());
+        out[length + 2..length + 4].copy_from_slice(&CLASS_IN.to_be_bytes());
+        length + 4
+    }
+
+    fn name(&self, out: &mut [u8; 64]) -> usize {
+        let base = b"gabix-pi2";
+        out[1..1 + base.len()].copy_from_slice(base);
+        let mut end = 1 + base.len();
+        if self.suffix != 0 {
+            out[end] = b'-';
+            end += 1;
+            // A fixed-width hexadecimal suffix keeps name construction bounded.
+            for shift in [12, 8, 4, 0] {
+                out[end] = b"0123456789abcdef"[((self.suffix >> shift) & 15) as usize];
+                end += 1;
+            }
+        }
+        out[0] = (end - 1) as u8;
+        out[end..end + 7].copy_from_slice(b"\x05local\0");
+        end + 7
+    }
 }
 
 fn send(
@@ -289,42 +289,6 @@ struct Message {
     known_answer: bool,
     conflicting_answer: bool,
     losing_probe: bool,
-}
-
-fn word(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
-}
-
-/// Decode compressed names with a bounded walk. Pointers must go backwards,
-/// so cyclic pointers and forward references cannot keep the parser running.
-fn name_matches(bytes: &[u8], cursor: &mut usize, expected: &[u8]) -> Option<bool> {
-    let mut at = *cursor;
-    let mut consumed = None;
-    let mut name = [0; 255];
-    let mut end = 0;
-    for _ in 0..255 {
-        let length = *bytes.get(at)? as usize;
-        if length & 0xc0 == 0xc0 {
-            let target = (word(bytes, at)? & 0x3fff) as usize;
-            if target < DNS_HEADER_BYTES || target >= at {
-                return None;
-            }
-            consumed.get_or_insert(at + 2);
-            at = target;
-        } else {
-            if length > 63 || end + length + 1 > name.len() {
-                return None;
-            }
-            name[end..end + length + 1].copy_from_slice(bytes.get(at..at + length + 1)?);
-            end += length + 1;
-            at += length + 1;
-            if length == 0 {
-                *cursor = consumed.unwrap_or(at);
-                return Some(name[..end].eq_ignore_ascii_case(expected));
-            }
-        }
-    }
-    None
 }
 
 fn inspect(bytes: &[u8], name: &[u8], address: [u8; 4]) -> Option<Message> {
@@ -395,6 +359,42 @@ fn inspect(bytes: &[u8], name: &[u8], address: [u8; 4]) -> Option<Message> {
         }
     }
     Some(message)
+}
+
+/// Decode compressed names with a bounded walk. Pointers must go backwards,
+/// so cyclic pointers and forward references cannot keep the parser running.
+fn name_matches(bytes: &[u8], cursor: &mut usize, expected: &[u8]) -> Option<bool> {
+    let mut at = *cursor;
+    let mut consumed = None;
+    let mut name = [0; 255];
+    let mut end = 0;
+    for _ in 0..255 {
+        let length = *bytes.get(at)? as usize;
+        if length & 0xc0 == 0xc0 {
+            let target = (word(bytes, at)? & 0x3fff) as usize;
+            if target < DNS_HEADER_BYTES || target >= at {
+                return None;
+            }
+            consumed.get_or_insert(at + 2);
+            at = target;
+        } else {
+            if length > 63 || end + length + 1 > name.len() {
+                return None;
+            }
+            name[end..end + length + 1].copy_from_slice(bytes.get(at..at + length + 1)?);
+            end += length + 1;
+            at += length + 1;
+            if length == 0 {
+                *cursor = consumed.unwrap_or(at);
+                return Some(name[..end].eq_ignore_ascii_case(expected));
+            }
+        }
+    }
+    None
+}
+
+fn word(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
 }
 
 #[cfg(test)]

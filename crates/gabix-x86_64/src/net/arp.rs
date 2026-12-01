@@ -14,7 +14,7 @@ lazy_static! {
 
 /// Return the most recently stored mapping. Entries have no expiration,
 /// capacity bound or interface identifier in this cache.
-pub fn lookup(ip: [u8; 4]) -> Option<[u8; 6]> {
+pub(crate) fn lookup(ip: [u8; 4]) -> Option<[u8; 6]> {
     ARP_CACHE.lock().get(&ip).copied()
 }
 
@@ -22,7 +22,7 @@ pub fn lookup(ip: [u8; 4]) -> Option<[u8; 6]> {
 /// previous MAC, if any. None also represents a rejected packet. This helper
 /// neither authenticates the sender nor restricts learning to replies we asked
 /// for; packet parsing and dispatch occur before this call.
-pub fn merge(packet: &ArpPacket) -> Option<[u8; 6]> {
+pub(crate) fn merge(packet: &ArpPacket) -> Option<[u8; 6]> {
     if !packet.is_ipv4_over_ethernet() {
         return None;
     }

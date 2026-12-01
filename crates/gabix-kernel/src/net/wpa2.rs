@@ -422,13 +422,6 @@ impl Supplicant {
     }
 }
 
-fn hmac_sha1(key: &[u8], parts: &[&[u8]]) -> [u8; SHA1_DIGEST_BYTES] {
-    let mut mac = <Hmac<Sha1> as hmac::KeyInit>::new_from_slice(key).unwrap();
-    for part in parts {
-        mac.update(part);
-    }
-    mac.finalize().into_bytes().into()
-}
 fn derive_ptk(
     pmk: &[u8; 32],
     station: [u8; 6],
@@ -464,6 +457,13 @@ fn derive_ptk(
         chunk.copy_from_slice(&digest[..chunk.len()]);
     }
     ptk
+}
+fn hmac_sha1(key: &[u8], parts: &[&[u8]]) -> [u8; SHA1_DIGEST_BYTES] {
+    let mut mac = <Hmac<Sha1> as hmac::KeyInit>::new_from_slice(key).unwrap();
+    for part in parts {
+        mac.update(part);
+    }
+    mac.finalize().into_bytes().into()
 }
 fn verify_mic(key: &[u8], packet: &[u8]) -> Result<(), Error> {
     let mut mac = <Hmac<Sha1> as hmac::KeyInit>::new_from_slice(key).unwrap();

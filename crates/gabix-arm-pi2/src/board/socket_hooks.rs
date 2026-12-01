@@ -47,12 +47,6 @@ static mut SOCKETS: Sockets = Sockets {
     port: 0,
     peer: None,
 };
-// Each borrow ends before calling poll_ethernet_and_reply, which can re-enter
-// receive/flush. Only the foreground program can own descriptors 3 and 4.
-fn sockets<T>(operation: impl FnOnce(&mut Sockets) -> T) -> T {
-    unsafe { operation(&mut *core::ptr::addr_of_mut!(SOCKETS)) }
-}
-
 pub fn reset() {
     sockets(|sockets_state| *sockets_state = Sockets::default());
 }
@@ -118,47 +112,6 @@ pub fn receive(local_ip: [u8; 4], local_mac: [u8; 6], frame: &[u8]) {
     });
 }
 
-#[cfg(feature = "pi-frame-loss-test")]
-impl FrameLoss {
-    fn submit(
-        &mut self,
-        device: &mut impl FrameDevice,
-        port: u16,
-        frame: &[u8],
-        sequence: u32,
-        data: &[u8],
-        _attempt: u8,
-    ) -> Option<bool> {
-        if port == 18081 && _attempt > 0 && !data.is_empty() {
-            if _attempt == 1 {
-                if self.sent == crate::drivers::gpu::vc4_v3d::FRAME_BYTES && self.dropped.is_none()
-                {
-                    self.dropped = Some(sequence);
-                    crate::diagnostics::journal::event(format_args!(
-                        "frame drop {} {} {:08x}",
-                        sequence,
-                        data.len(),
-                        gabix_kernel::boot_record::crc32(data)
-                    ));
-                    return None;
-                }
-                self.sent += data.len();
-            }
-        }
-        let sent = device.transmit(frame);
-        if _attempt > 0 && sent && self.dropped == Some(sequence) && !self.retried {
-            self.retried = true;
-            crate::diagnostics::journal::event(format_args!(
-                "frame retry {} {} {:08x}",
-                sequence,
-                data.len(),
-                gabix_kernel::boot_record::crc32(data)
-            ));
-        }
-        Some(sent)
-    }
-}
-
 pub fn flush(device: &mut impl FrameDevice, local_ip: [u8; 4]) {
     sockets(|sockets_state| {
         if let Some(peer) = sockets_state.peer.as_mut() {
@@ -185,32 +138,6 @@ pub fn flush(device: &mut impl FrameDevice, local_ip: [u8; 4]) {
             }
         }
     });
-}
-
-pub(crate) enum PollReason {
-    Waiting,
-    WriteAccepted,
-}
-
-// No socket borrow or user-buffer reference crosses this call. SVC normally
-// masks IRQs; allow the existing timer handler to run while waiting for Wi-Fi.
-fn wait_for(
-    service: &mut impl FnMut(PollReason),
-    mut ready: impl FnMut(&mut Sockets) -> Option<u32>,
-) -> u32 {
-    unsafe {
-        core::arch::asm!("cpsie i", "isb");
-    }
-    loop {
-        if let Some(value) = sockets(&mut ready) {
-            return value;
-        }
-        service(PollReason::Waiting);
-        // Sleeps at most one 100 Hz timer period when the network is idle.
-        unsafe {
-            core::arch::asm!("wfi");
-        }
-    }
 }
 
 pub(crate) fn syscall(
@@ -346,4 +273,77 @@ pub(crate) fn syscall(
         service(PollReason::WriteAccepted);
     }
     Some(result)
+}
+
+// No socket borrow or user-buffer reference crosses this call. SVC normally
+// masks IRQs; allow the existing timer handler to run while waiting for Wi-Fi.
+fn wait_for(
+    service: &mut impl FnMut(PollReason),
+    mut ready: impl FnMut(&mut Sockets) -> Option<u32>,
+) -> u32 {
+    unsafe {
+        core::arch::asm!("cpsie i", "isb");
+    }
+    loop {
+        if let Some(value) = sockets(&mut ready) {
+            return value;
+        }
+        service(PollReason::Waiting);
+        // Sleeps at most one 100 Hz timer period when the network is idle.
+        unsafe {
+            core::arch::asm!("wfi");
+        }
+    }
+}
+
+pub(crate) enum PollReason {
+    Waiting,
+    WriteAccepted,
+}
+
+// Each borrow ends before calling poll_ethernet_and_reply, which can re-enter
+// receive/flush. Only the foreground program can own descriptors 3 and 4.
+fn sockets<T>(operation: impl FnOnce(&mut Sockets) -> T) -> T {
+    unsafe { operation(&mut *core::ptr::addr_of_mut!(SOCKETS)) }
+}
+
+#[cfg(feature = "pi-frame-loss-test")]
+impl FrameLoss {
+    fn submit(
+        &mut self,
+        device: &mut impl FrameDevice,
+        port: u16,
+        frame: &[u8],
+        sequence: u32,
+        data: &[u8],
+        _attempt: u8,
+    ) -> Option<bool> {
+        if port == 18081 && _attempt > 0 && !data.is_empty() {
+            if _attempt == 1 {
+                if self.sent == crate::drivers::gpu::vc4_v3d::FRAME_BYTES && self.dropped.is_none()
+                {
+                    self.dropped = Some(sequence);
+                    crate::diagnostics::journal::event(format_args!(
+                        "frame drop {} {} {:08x}",
+                        sequence,
+                        data.len(),
+                        gabix_kernel::boot_record::crc32(data)
+                    ));
+                    return None;
+                }
+                self.sent += data.len();
+            }
+        }
+        let sent = device.transmit(frame);
+        if _attempt > 0 && sent && self.dropped == Some(sequence) && !self.retried {
+            self.retried = true;
+            crate::diagnostics::journal::event(format_args!(
+                "frame retry {} {} {:08x}",
+                sequence,
+                data.len(),
+                gabix_kernel::boot_record::crc32(data)
+            ));
+        }
+        Some(sent)
+    }
 }

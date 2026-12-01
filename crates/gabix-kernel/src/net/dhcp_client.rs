@@ -100,48 +100,6 @@ impl DhcpSession {
         }
     }
 
-    pub fn restart(&mut self, reason: &'static str) {
-        self.discovery_reason = reason;
-        self.renew_at = 0;
-        self.rebind_at = 0;
-        self.expires_at = 0;
-        if self.is_configured() {
-            self.lease_losses = self.lease_losses.saturating_add(1);
-        }
-        self.interface.configure(UNSPECIFIED_IP);
-        self.client.restart();
-        self.offer = None;
-        self.lease = None;
-        self.state = LeaseState::Selecting;
-        self.next_retry = self.now;
-        self.retry_delay = INITIAL_RETRY_SECONDS;
-    }
-
-    pub fn address(&self) -> [u8; 4] {
-        self.interface.address()
-    }
-
-    /// Advance name probing and announcements independently of DHCP retries.
-    pub fn poll_discovery(&mut self, device: &mut impl FrameDevice, now_ms: u64) {
-        self.mdns.poll(&self.interface, device, now_ms);
-    }
-
-    pub fn status(&self) -> DhcpStatus {
-        DhcpStatus {
-            address: self.address(),
-            mac: self.interface.mac_address(),
-            lease: self.lease,
-            state: self.state,
-            lease_remaining_seconds: self.expires_at.saturating_sub(self.now),
-            attempts: self.attempts,
-            tx_failures: self.tx_failures,
-            received_frames: self.received_frames,
-            rejected_dhcp: self.rejected_dhcp,
-            lease_losses: self.lease_losses,
-            discovery_reason: self.discovery_reason,
-        }
-    }
-
     /// `now` is monotonic elapsed time in seconds.
     /// Advance lease deadlines even when the link is down. Retry discovery
     /// indefinitely; expiry removes the old address before another discovery.
@@ -212,10 +170,6 @@ impl DhcpSession {
         }
     }
 
-    pub fn send_discover(&self, device: &mut impl FrameDevice) -> bool {
-        self.send_dhcp(device, &self.client.discover())
-    }
-
     pub fn handle_frame(&mut self, device: &mut impl FrameDevice, bytes: &[u8]) -> NetworkEvent {
         self.received_frames = self.received_frames.saturating_add(1);
         if self.mdns.handle(&self.interface, device, bytes) {
@@ -261,12 +215,37 @@ impl DhcpSession {
         NetworkEvent::None
     }
 
-    fn server_matches(&self, server: [u8; 4]) -> bool {
-        let selected = self
-            .offer
-            .map(|offer| offer.server)
-            .or(self.lease.map(|lease| lease.server));
-        self.state == LeaseState::Rebinding || selected == Some(server)
+    pub fn restart(&mut self, reason: &'static str) {
+        self.discovery_reason = reason;
+        self.renew_at = 0;
+        self.rebind_at = 0;
+        self.expires_at = 0;
+        if self.is_configured() {
+            self.lease_losses = self.lease_losses.saturating_add(1);
+        }
+        self.interface.configure(UNSPECIFIED_IP);
+        self.client.restart();
+        self.offer = None;
+        self.lease = None;
+        self.state = LeaseState::Selecting;
+        self.next_retry = self.now;
+        self.retry_delay = INITIAL_RETRY_SECONDS;
+    }
+
+    pub fn status(&self) -> DhcpStatus {
+        DhcpStatus {
+            address: self.address(),
+            mac: self.interface.mac_address(),
+            lease: self.lease,
+            state: self.state,
+            lease_remaining_seconds: self.expires_at.saturating_sub(self.now),
+            attempts: self.attempts,
+            tx_failures: self.tx_failures,
+            received_frames: self.received_frames,
+            rejected_dhcp: self.rejected_dhcp,
+            lease_losses: self.lease_losses,
+            discovery_reason: self.discovery_reason,
+        }
     }
 
     fn accept_lease(&mut self, lease: DhcpLease, server_mac: [u8; 6]) -> NetworkEvent {
@@ -294,6 +273,27 @@ impl DhcpSession {
         self.offer = None;
         self.state = LeaseState::Bound;
         NetworkEvent::Configured
+    }
+
+    pub fn address(&self) -> [u8; 4] {
+        self.interface.address()
+    }
+
+    /// Advance name probing and announcements independently of DHCP retries.
+    pub fn poll_discovery(&mut self, device: &mut impl FrameDevice, now_ms: u64) {
+        self.mdns.poll(&self.interface, device, now_ms);
+    }
+
+    pub fn send_discover(&self, device: &mut impl FrameDevice) -> bool {
+        self.send_dhcp(device, &self.client.discover())
+    }
+
+    fn server_matches(&self, server: [u8; 4]) -> bool {
+        let selected = self
+            .offer
+            .map(|offer| offer.server)
+            .or(self.lease.map(|lease| lease.server));
+        self.state == LeaseState::Rebinding || selected == Some(server)
     }
 
     pub fn interface(&self) -> &NetworkInterface {

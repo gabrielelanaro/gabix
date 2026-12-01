@@ -41,7 +41,7 @@ mod disk_field {
 
 pub(crate) struct Header {
     pub length: u32,
-    pub verified: bool,
+    pub(crate) verified: bool,
     pub expected_crc: u32,
 }
 

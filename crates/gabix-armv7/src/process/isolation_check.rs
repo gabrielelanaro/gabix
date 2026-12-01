@@ -25,32 +25,6 @@ pub(super) const PROBE_STACK_SEPARATION: u32 = 0x100;
 const PROBE_EXECUTE_STACK_OFFSET: u32 = 0x200;
 const MINIMUM_PREEMPTIONS: u32 = 2;
 
-/// Load a small position-independent flat image into a stopped process.
-/// Tables and backing regions are fixed for this first implementation.
-/// Loading through the noncacheable user mapping avoids a cached physical alias.
-/// Caller must mask IRQs and stop both processes: this changes the current table,
-/// clears the whole allocation, then returns to the boot table.
-unsafe fn prepare(id: usize, image: &[u8], forbidden_address: u32, access_kind: u32) {
-    assert!(image.len() < PROBE_DATA_OFFSET as usize);
-    memory::prepare_process_table(id);
-    memory::activate_process(Some(id));
-    core::ptr::write_bytes(
-        memory::PROCESS_BASE as *mut u8,
-        0,
-        (memory::PROCESS_END - memory::PROCESS_BASE) as usize,
-    );
-    core::ptr::copy_nonoverlapping(image.as_ptr(), memory::PROCESS_BASE as *mut u8, image.len());
-    core::ptr::write_volatile(
-        (PROBE_DATA + PROBE_ADDRESS_OFFSET) as *mut u32,
-        forbidden_address,
-    );
-    core::ptr::write_volatile((PROBE_DATA + PROBE_ACCESS_OFFSET) as *mut u32, access_kind);
-    memory::synchronize_process_code();
-    memory::activate_process(None);
-    OUTCOMES[id] = Outcome::Running;
-    PREEMPTIONS[id] = 0;
-}
-
 /// Tests real user-mode execution. Both processes must retain their private
 /// sentinel at the same VA, survive multiple timer switches, and exit/fault.
 pub unsafe fn verify_isolation(
@@ -112,4 +86,30 @@ pub unsafe fn verify_isolation(
         }
     }
     true
+}
+
+/// Load a small position-independent flat image into a stopped process.
+/// Tables and backing regions are fixed for this first implementation.
+/// Loading through the noncacheable user mapping avoids a cached physical alias.
+/// Caller must mask IRQs and stop both processes: this changes the current table,
+/// clears the whole allocation, then returns to the boot table.
+unsafe fn prepare(id: usize, image: &[u8], forbidden_address: u32, access_kind: u32) {
+    assert!(image.len() < PROBE_DATA_OFFSET as usize);
+    memory::prepare_process_table(id);
+    memory::activate_process(Some(id));
+    core::ptr::write_bytes(
+        memory::PROCESS_BASE as *mut u8,
+        0,
+        (memory::PROCESS_END - memory::PROCESS_BASE) as usize,
+    );
+    core::ptr::copy_nonoverlapping(image.as_ptr(), memory::PROCESS_BASE as *mut u8, image.len());
+    core::ptr::write_volatile(
+        (PROBE_DATA + PROBE_ADDRESS_OFFSET) as *mut u32,
+        forbidden_address,
+    );
+    core::ptr::write_volatile((PROBE_DATA + PROBE_ACCESS_OFFSET) as *mut u32, access_kind);
+    memory::synchronize_process_code();
+    memory::activate_process(None);
+    OUTCOMES[id] = Outcome::Running;
+    PREEMPTIONS[id] = 0;
 }

@@ -33,15 +33,6 @@ pub(crate) enum WaitTarget {
     Specific(Pid),
 }
 
-impl WaitTarget {
-    fn matches(self, child_pid: Pid) -> bool {
-        match self {
-            WaitTarget::Any => true,
-            WaitTarget::Specific(target_pid) => child_pid == target_pid,
-        }
-    }
-}
-
 /// Reap one matching zombie child or prepare the parent to wait. Scheduler
 /// and process locks are acquired separately with interrupts disabled across
 /// the operation. Reaping removes the Process but retains the Dead Task and
@@ -67,6 +58,15 @@ pub(crate) fn wait_for_zombie_child(target: WaitTarget) -> WaitResult {
         scheduler::block_current();
         WaitResult::WouldBlock
     })
+}
+
+impl WaitTarget {
+    fn matches(self, child_pid: Pid) -> bool {
+        match self {
+            WaitTarget::Any => true,
+            WaitTarget::Specific(target_pid) => child_pid == target_pid,
+        }
+    }
 }
 
 /// Replace the current process's address space and return its PML4 frame.

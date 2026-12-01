@@ -2,12 +2,6 @@ use super::*;
 
 static mut TRACE: [u32; 6] = [0; 6];
 static mut TRACE_LEN: usize = 0;
-fn record(value: u32) {
-    unsafe {
-        TRACE[TRACE_LEN] = value;
-        TRACE_LEN += 1;
-    }
-}
 fn first_task() {
     let mut local = 10;
     for _ in 0..3 {
@@ -24,6 +18,12 @@ fn second_task() {
         yield_now();
     }
     record(local);
+}
+fn record(value: u32) {
+    unsafe {
+        TRACE[TRACE_LEN] = value;
+        TRACE_LEN += 1;
+    }
 }
 
 /// Boot-time behavioral check: independent local counters, round-robin yields,
@@ -47,6 +47,12 @@ pub unsafe fn task_resumes() -> bool {
 // With preemption broken, the first task waits forever and the test times out.
 const PREEMPTION_PROBE_ROUNDS: usize = 8;
 static PROGRESS: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+fn first_busy_task() {
+    wait_for_other_task(0);
+}
+fn second_busy_task() {
+    wait_for_other_task(1);
+}
 fn wait_for_other_task(id: usize) {
     for round in 1..=PREEMPTION_PROBE_ROUNDS {
         PROGRESS[id].store(round, Ordering::SeqCst);
@@ -54,12 +60,6 @@ fn wait_for_other_task(id: usize) {
             core::hint::spin_loop();
         }
     }
-}
-fn first_busy_task() {
-    wait_for_other_task(0);
-}
-fn second_busy_task() {
-    wait_for_other_task(1);
 }
 
 /// Requires an initialized timer and enabled IRQs. Call outside the scheduler.

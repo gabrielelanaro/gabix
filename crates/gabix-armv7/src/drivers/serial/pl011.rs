@@ -42,6 +42,15 @@ impl Pl011 {
         registers.add(CONTROL).write_volatile(ENABLE_TX_RX);
     }
 
+    pub fn read_blocking(&mut self) -> u8 {
+        loop {
+            if let Some(byte) = self.try_read_byte() {
+                return byte;
+            }
+            core::hint::spin_loop();
+        }
+    }
+
     /// Read at most one queued byte. Receive error bits are discarded.
     pub fn try_read_byte(&mut self) -> Option<u8> {
         unsafe {
@@ -50,15 +59,6 @@ impl Pl011 {
             } else {
                 Some(core::ptr::read_volatile(self.base) as u8)
             }
-        }
-    }
-
-    pub fn read_blocking(&mut self) -> u8 {
-        loop {
-            if let Some(byte) = self.try_read_byte() {
-                return byte;
-            }
-            core::hint::spin_loop();
         }
     }
 

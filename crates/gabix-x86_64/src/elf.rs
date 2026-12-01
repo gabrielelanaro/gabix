@@ -126,6 +126,19 @@ pub(crate) struct LoadSegment<'a> {
     memory_size: u64,
 }
 
+impl fmt::Display for LoadSegment<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let r = if self.flags & PF_R != 0 { 'r' } else { '-' };
+        let w = if self.is_writable() { 'w' } else { '-' };
+        let x = if self.flags & PF_X != 0 { 'x' } else { '-' };
+        write!(
+            f,
+            "vaddr=0x{:X} memsz={} filesz={} flags={}{}{}",
+            self.virtual_address, self.memory_size, self.file_size, r, w, x
+        )
+    }
+}
+
 impl<'a> LoadSegment<'a> {
     pub(crate) fn memory_range(&self) -> Range<u64> {
         self.virtual_address..self.virtual_address + self.memory_size
@@ -149,19 +162,6 @@ impl<'a> LoadSegment<'a> {
         let len = (copy_end - copy_start) as usize;
         let offset_in_range = (copy_start - range.start) as usize;
         Some((offset_in_range, &self.bytes[file_offset..file_offset + len]))
-    }
-}
-
-impl fmt::Display for LoadSegment<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let r = if self.flags & PF_R != 0 { 'r' } else { '-' };
-        let w = if self.is_writable() { 'w' } else { '-' };
-        let x = if self.flags & PF_X != 0 { 'x' } else { '-' };
-        write!(
-            f,
-            "vaddr=0x{:X} memsz={} filesz={} flags={}{}{}",
-            self.virtual_address, self.memory_size, self.file_size, r, w, x
-        )
     }
 }
 

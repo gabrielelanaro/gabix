@@ -38,7 +38,7 @@ const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handof
 
 /// Allow staging on the registered development layout, including before the
 /// kernel partition has been installed.
-pub fn validate_staging_card(card: &mut SharedCard) -> Option<()> {
+pub(crate) fn validate_staging_card(card: &mut SharedCard) -> Option<()> {
     let mbr = card.try_read_sector(0)?;
     // The factory image reserves the gap before its FAT16 boot partition for staging.
     let factory = mbr[450] == 0x0e
@@ -57,7 +57,7 @@ pub fn validate_staging_card(card: &mut SharedCard) -> Option<()> {
 }
 
 /// Return the journal's first sector if the fixed kernel partition is present.
-pub fn journal_start(mbr: &[u8; 512], card_sectors: u64) -> Option<u64> {
+pub(crate) fn journal_start(mbr: &[u8; 512], card_sectors: u64) -> Option<u64> {
     has_fixed_kernel_partition(mbr, card_sectors).then_some(KERNEL_START + JOURNAL_OFFSET_SECTORS)
 }
 
@@ -66,13 +66,13 @@ fn has_fixed_kernel_partition(mbr: &[u8; 512], card_sectors: u64) -> bool {
 }
 
 /// Read the boot record at the development layout's reserved sector.
-pub fn read_boot_record(card: &mut SharedCard) -> Option<BootRecord> {
+pub(crate) fn read_boot_record(card: &mut SharedCard) -> Option<BootRecord> {
     BootRecord::decode(&card.try_read_sector(KERNEL_START)?, KERNEL_SECTORS)
 }
 
 /// Installer inspection allowlist: MBR, fixed FAT partition and kernel region.
 /// This does not check card capacity; the subsequent device read can still fail.
-pub fn readable(lba: u64) -> bool {
+pub(crate) fn readable(lba: u64) -> bool {
     lba == 0
         || (FAT_START..FAT_START + FAT_SECTORS).contains(&lba)
         || (KERNEL_START..KERNEL_START + KERNEL_SECTORS).contains(&lba)
@@ -84,7 +84,7 @@ pub fn readable(lba: u64) -> bool {
 /// fixed staging area; this helper does not independently bound package_start.
 /// Failure may leave an applied prefix; sectors already equal to new are accepted
 /// on retry. This is not a transactional or power-loss-atomic operation.
-pub fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Option<u32> {
+pub(crate) fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Option<u32> {
     let header = card.try_read_sector(package_start)?;
     if &header[..package_field::MAGIC.len()] != package_field::MAGIC
         || word(&header, package_field::VERSION_OFFSET) != package_field::VERSION
@@ -228,6 +228,15 @@ mod mbr_field {
     pub(super) const SIGNATURE: core::ops::Range<usize> = 510..512;
 }
 
+fn known_mbr(mbr: &[u8; 512]) -> bool {
+    known_card(mbr)
+        && mbr[mbr_field::UNUSED_ENTRY] == [0; 16]
+        && (mbr[mbr_field::KERNEL_ENTRY] == [0; 16]
+            || (mbr[mbr_field::KERNEL_TYPE] == PARTITION_TYPE
+                && word(mbr, mbr_field::KERNEL_START.start) as u64 == KERNEL_START
+                && word(mbr, mbr_field::KERNEL_SIZE.start) as u64 == KERNEL_SECTORS))
+}
+
 // Exact identity/layout fingerprint of the development card, including CHS bytes.
 // Boot code and bytes outside these fields are not part of this identity check.
 fn known_card(mbr: &[u8; 512]) -> bool {
@@ -238,49 +247,6 @@ fn known_card(mbr: &[u8; 512]) -> bool {
     mbr[mbr_field::DISK_SIGNATURE] == [0x8d, 0x2d, 0x1b, 0x41]
         && mbr[mbr_field::EXISTING_PARTITIONS] == EXPECTED_FIRST_TWO_PARTITIONS
         && mbr[mbr_field::SIGNATURE] == [0x55, 0xaa]
-}
-
-fn known_mbr(mbr: &[u8; 512]) -> bool {
-    known_card(mbr)
-        && mbr[mbr_field::UNUSED_ENTRY] == [0; 16]
-        && (mbr[mbr_field::KERNEL_ENTRY] == [0; 16]
-            || (mbr[mbr_field::KERNEL_TYPE] == PARTITION_TYPE
-                && word(mbr, mbr_field::KERNEL_START.start) as u64 == KERNEL_START
-                && word(mbr, mbr_field::KERNEL_SIZE.start) as u64 == KERNEL_SECTORS))
-}
-fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
-// FAT32 fields used by this fixed-card installer (Microsoft FAT specification).
-mod fat_field {
-    pub(super) const BYTES_PER_SECTOR: core::ops::Range<usize> = 11..13;
-    pub(super) const SECTORS_PER_CLUSTER: usize = 13;
-    pub(super) const RESERVED_SECTORS: core::ops::Range<usize> = 14..16;
-    pub(super) const FAT_COUNT: usize = 16;
-    pub(super) const FAT_SECTORS: usize = 36;
-    pub(super) const ROOT_CLUSTER: usize = 44;
-    pub(super) const TYPE_LABEL: core::ops::Range<usize> = 82..90;
-    pub(super) const DIRECTORY_ENTRY_BYTES: usize = 32;
-    pub(super) const SHORT_NAME: core::ops::Range<usize> = 0..11;
-    pub(super) const ATTRIBUTES: usize = 11;
-    pub(super) const VOLUME_OR_DIRECTORY: u8 = 0x08 | 0x10;
-    pub(super) const CLUSTER_HIGH: core::ops::Range<usize> = 20..22;
-    pub(super) const CLUSTER_LOW: core::ops::Range<usize> = 26..28;
-    pub(super) const FILE_SIZE: usize = 28;
-    pub(super) const FIRST_DATA_CLUSTER: u32 = 2;
-    pub(super) const ENTRY_BYTES: u64 = 4;
-    pub(super) const CLUSTER_MASK: u32 = 0x0fffffff;
-    pub(super) const END_OF_CHAIN: u32 = 0x0ffffff8;
-}
-const MAX_ROOT_DIRECTORY_CLUSTERS: usize = 64;
-
-// The sector list describes existing allocation, including space beyond file size.
-struct BootFile {
-    directory_sector: u64,
-    entry_offset: usize,
-    sectors: [u64; MAX_LOADER_SECTORS],
-    count: usize,
 }
 impl BootFile {
     // Locate the fixed 8.3 name using the first FAT. This checks selected fields;
@@ -367,6 +333,7 @@ impl BootFile {
         Some(result)
     }
 }
+
 // Bounds the entry within the first FAT and returns its low 28 bits. Free,
 // reserved and bad-cluster values are passed back for the caller to encounter.
 fn next_cluster(card: &mut SharedCard, fat_start: u64, fat_size: u64, cluster: u32) -> Option<u32> {
@@ -380,4 +347,37 @@ fn next_cluster(card: &mut SharedCard, fat_start: u64, fat_size: u64, cluster: u
             (offset % SECTOR_BYTES) as usize,
         ) & fat_field::CLUSTER_MASK,
     )
+}
+const MAX_ROOT_DIRECTORY_CLUSTERS: usize = 64;
+
+// The sector list describes existing allocation, including space beyond file size.
+struct BootFile {
+    directory_sector: u64,
+    entry_offset: usize,
+    sectors: [u64; MAX_LOADER_SECTORS],
+    count: usize,
+}
+fn word(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+// FAT32 fields used by this fixed-card installer (Microsoft FAT specification).
+mod fat_field {
+    pub(super) const BYTES_PER_SECTOR: core::ops::Range<usize> = 11..13;
+    pub(super) const SECTORS_PER_CLUSTER: usize = 13;
+    pub(super) const RESERVED_SECTORS: core::ops::Range<usize> = 14..16;
+    pub(super) const FAT_COUNT: usize = 16;
+    pub(super) const FAT_SECTORS: usize = 36;
+    pub(super) const ROOT_CLUSTER: usize = 44;
+    pub(super) const TYPE_LABEL: core::ops::Range<usize> = 82..90;
+    pub(super) const DIRECTORY_ENTRY_BYTES: usize = 32;
+    pub(super) const SHORT_NAME: core::ops::Range<usize> = 0..11;
+    pub(super) const ATTRIBUTES: usize = 11;
+    pub(super) const VOLUME_OR_DIRECTORY: u8 = 0x08 | 0x10;
+    pub(super) const CLUSTER_HIGH: core::ops::Range<usize> = 20..22;
+    pub(super) const CLUSTER_LOW: core::ops::Range<usize> = 26..28;
+    pub(super) const FILE_SIZE: usize = 28;
+    pub(super) const FIRST_DATA_CLUSTER: u32 = 2;
+    pub(super) const ENTRY_BYTES: u64 = 4;
+    pub(super) const CLUSTER_MASK: u32 = 0x0fffffff;
+    pub(super) const END_OF_CHAIN: u32 = 0x0ffffff8;
 }

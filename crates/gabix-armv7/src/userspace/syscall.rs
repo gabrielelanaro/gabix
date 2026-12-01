@@ -20,30 +20,6 @@ pub struct UserFrame {
     return_address: u32,
 }
 
-impl UserFrame {
-    pub fn number(&self) -> u32 {
-        self.registers[SYSCALL_NUMBER_REGISTER]
-    }
-
-    pub fn argument(&self, index: usize) -> u32 {
-        self.registers[index]
-    }
-
-    /// The SVC epilogue resumes the kernel trampoline with IRQ/FIQ enabled.
-    /// Safety: address must identify executable code entered in Supervisor mode.
-    pub unsafe fn resume_in_supervisor(&mut self, address: u32) {
-        self.return_address = address;
-        const SUPERVISOR_RETURN_STATUS: u32 = 0x13;
-        asm!("msr spsr_cxsf, {status}", status = in(reg) SUPERVISOR_RETURN_STATUS);
-    }
-}
-
-pub struct SyscallHooks {
-    pub reset: fn() -> !,
-    pub exit: unsafe fn(&mut UserFrame) -> u32,
-    pub extension: Option<unsafe fn(&UserFrame) -> Option<u32>>,
-}
-
 /// Dispatch Gabix's shared ARM syscall ABI.
 /// Fixed scheduled processes can exit/getpid but cannot reboot the machine.
 /// Bootstrap user programs use the platform-specific exit/reboot path.
@@ -89,6 +65,30 @@ pub unsafe fn dispatch(
         _ => SYSCALL_ERROR,
     };
     frame.registers[RESULT_REGISTER] = result;
+}
+
+pub struct SyscallHooks {
+    pub reset: fn() -> !,
+    pub exit: unsafe fn(&mut UserFrame) -> u32,
+    pub extension: Option<unsafe fn(&UserFrame) -> Option<u32>>,
+}
+
+impl UserFrame {
+    pub fn number(&self) -> u32 {
+        self.registers[SYSCALL_NUMBER_REGISTER]
+    }
+
+    pub fn argument(&self, index: usize) -> u32 {
+        self.registers[index]
+    }
+
+    /// The SVC epilogue resumes the kernel trampoline with IRQ/FIQ enabled.
+    /// Safety: address must identify executable code entered in Supervisor mode.
+    pub unsafe fn resume_in_supervisor(&mut self, address: u32) {
+        self.return_address = address;
+        const SUPERVISOR_RETURN_STATUS: u32 = 0x13;
+        asm!("msr spsr_cxsf, {status}", status = in(reg) SUPERVISOR_RETURN_STATUS);
+    }
 }
 
 // fd 1 is synchronous UART output; other descriptors use the VFS cache.

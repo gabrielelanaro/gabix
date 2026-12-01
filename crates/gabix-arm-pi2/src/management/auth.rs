@@ -16,7 +16,7 @@ const RESPONSE_DOMAIN: &[u8] = b"response";
 const OVERHEAD: usize = PREFIX_BYTES + TAG_BYTES;
 const MAX_REPLY: usize = MAX_COMMAND_REPLY_BYTES + OVERHEAD;
 
-pub struct Authentication {
+pub(crate) struct Authentication {
     boot: u64,
     sequence: u64,
     rejected: u32,
@@ -24,7 +24,7 @@ pub struct Authentication {
     reply: [u8; MAX_REPLY],
     reply_len: usize,
 }
-pub enum Request<'a> {
+pub(crate) enum Request<'a> {
     Fresh(&'a [u8]),
     Retry,
     Rejected,
@@ -54,7 +54,7 @@ impl Authentication {
     /// next sequence immediately, before the caller executes their command.
     /// Only the most recent tag/reply is cached; all peers share this counter.
     /// If the caller never seals a reply, a same-sequence retry is rejected.
-    pub fn verify<'a>(&mut self, packet: &'a [u8]) -> Request<'a> {
+    pub(crate) fn verify<'a>(&mut self, packet: &'a [u8]) -> Request<'a> {
         let result = (|| {
             if packet.len() < OVERHEAD + MIN_COMMAND_BYTES || &packet[..MAGIC.len()] != MAGIC {
                 return None;

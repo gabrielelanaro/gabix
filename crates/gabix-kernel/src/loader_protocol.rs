@@ -62,6 +62,12 @@ enum State {
     },
 }
 
+impl Default for UploadReceiver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl UploadReceiver {
     pub const fn new() -> Self {
         Self::with_max_size(MAX_KERNEL_SIZE)
@@ -144,14 +150,6 @@ impl UploadReceiver {
         }
     }
 
-    pub fn is_upload_active(&self) -> bool {
-        !matches!(self.state, State::Marker { .. })
-    }
-
-    pub fn is_receiving_payload(&self) -> bool {
-        matches!(self.state, State::Payload { .. })
-    }
-
     /// Called by the transport when its own deadline expires. Partial markers
     /// are idle; only an accepted marker/header/payload starts an active upload.
     pub fn timeout(&mut self) -> UploadEvent {
@@ -165,14 +163,16 @@ impl UploadReceiver {
         }
     }
 
+    pub fn is_upload_active(&self) -> bool {
+        !matches!(self.state, State::Marker { .. })
+    }
+
+    pub fn is_receiving_payload(&self) -> bool {
+        matches!(self.state, State::Payload { .. })
+    }
+
     fn reset(&mut self) {
         self.state = State::Marker { matched: 0 };
-    }
-}
-
-impl Default for UploadReceiver {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

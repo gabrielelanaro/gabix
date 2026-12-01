@@ -5,14 +5,14 @@
 
 use core::arch::naked_asm;
 
-pub const SAVED_REGISTER_WORDS: usize = 9;
-pub const SAVED_RETURN_ADDRESS_WORD: usize = 8;
+pub(crate) const SAVED_REGISTER_WORDS: usize = 9;
+pub(crate) const SAVED_RETURN_ADDRESS_WORD: usize = 8;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct TaskContext {
     /// Kernel stack pointer after switch pushes r4..r11 and lr.
-    pub sp: u32,
+    pub(crate) sp: u32,
     /// User-mode stack pointer; ARM keeps it in a separate register bank.
     user_sp: u32,
     /// User-mode link register, saved alongside the user stack pointer.

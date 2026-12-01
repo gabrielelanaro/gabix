@@ -1,1 +1,1 @@
-pub mod uart16550;
+pub(crate) mod uart16550;

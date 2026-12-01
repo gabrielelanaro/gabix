@@ -38,6 +38,12 @@ pub(crate) struct VirtioBlk {
     msix: MsixCap,
 }
 
+impl crate::drivers::BlockDevice for VirtioBlk {
+    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
+        VirtioBlk::read_sector(self, sector)
+    }
+}
+
 impl VirtioBlk {
     /// Find the virtio-blk device and initialize it for sector reads.
     ///
@@ -179,73 +185,6 @@ impl VirtioBlk {
         block
     }
 
-    // ---------- Common config region MMIO access ----------
-
-    /// Read 8 bits from the common config region at `offset`.
-    fn read_common_u8(&self, offset: u8) -> u8 {
-        // SAFETY: the common config region was mapped via `map_mmio` and
-        // points at device registers. Volatile read is required so the
-        // compiler retains the register access. Queue ordering is handled separately.
-        unsafe { read_volatile((self.common_virt + offset as u64) as *const u8) }
-    }
-
-    /// Write 8 bits to the common config region at `offset`.
-    fn write_common_u8(&self, offset: u8, value: u8) {
-        // SAFETY: see `read_common_u8`. Writes to device registers have
-        // side effects; volatile prevents optimization.
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u8, value);
-        }
-    }
-
-    /// Read 32 bits from the common config region at `offset`.
-    fn read_common_u32(&self, offset: u8) -> u32 {
-        // SAFETY: as above. 4-byte aligned offset (we only use 0x00, 0x04,
-        // 0x08, 0x0C) so no alignment fault.
-        unsafe { read_volatile((self.common_virt + offset as u64) as *const u32) }
-    }
-
-    /// Write 32 bits to the common config region at `offset`.
-    fn write_common_u32(&self, offset: u8, value: u32) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u32, value);
-        }
-    }
-
-    /// Read 16 bits from the common config region at `offset`.
-    fn read_common_u16(&self, offset: u8) -> u16 {
-        unsafe { read_volatile((self.common_virt + offset as u64) as *const u16) }
-    }
-
-    /// Write 16 bits to the common config region at `offset`.
-    fn write_common_u16(&self, offset: u8, value: u16) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u16, value);
-        }
-    }
-
-    /// Write 64 bits to the common config region at `offset`. Used for
-    /// queue_desc / queue_avail / queue_used — the physical addresses of
-    /// the virtqueue regions.
-    fn write_common_u64(&self, offset: u8, value: u64) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u64, value);
-        }
-    }
-
-    // ---------- Handshake helpers ----------
-
-    /// Read the device_status byte from common config.
-    fn read_status(&self) -> u8 {
-        self.read_common_u8(COMMON_DEVICE_STATUS)
-    }
-
-    /// Write the device_status byte. Replaces the previous value entirely
-    /// (each handshake step writes a fresh value, not OR'd in).
-    fn write_status(&self, value: u8) {
-        self.write_common_u8(COMMON_DEVICE_STATUS, value);
-    }
-
     // ---------- Handshake phases (one method per Lesson 6 step) ----------
 
     /// Reset the device, acknowledge discovery, then identify driver support.
@@ -367,6 +306,52 @@ impl VirtioBlk {
         println!("[virtio] device is live — ready for virtqueue setup");
     }
 
+    // ---------- Handshake helpers ----------
+
+    /// Read the device_status byte from common config.
+    fn read_status(&self) -> u8 {
+        self.read_common_u8(COMMON_DEVICE_STATUS)
+    }
+
+    // ---------- Common config region MMIO access ----------
+
+    /// Read 8 bits from the common config region at `offset`.
+    fn read_common_u8(&self, offset: u8) -> u8 {
+        // SAFETY: the common config region was mapped via `map_mmio` and
+        // points at device registers. Volatile read is required so the
+        // compiler retains the register access. Queue ordering is handled separately.
+        unsafe { read_volatile((self.common_virt + offset as u64) as *const u8) }
+    }
+
+    /// Write the device_status byte. Replaces the previous value entirely
+    /// (each handshake step writes a fresh value, not OR'd in).
+    fn write_status(&self, value: u8) {
+        self.write_common_u8(COMMON_DEVICE_STATUS, value);
+    }
+
+    /// Write 8 bits to the common config region at `offset`.
+    fn write_common_u8(&self, offset: u8, value: u8) {
+        // SAFETY: see `read_common_u8`. Writes to device registers have
+        // side effects; volatile prevents optimization.
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u8, value);
+        }
+    }
+
+    /// Read 32 bits from the common config region at `offset`.
+    fn read_common_u32(&self, offset: u8) -> u32 {
+        // SAFETY: as above. 4-byte aligned offset (we only use 0x00, 0x04,
+        // 0x08, 0x0C) so no alignment fault.
+        unsafe { read_volatile((self.common_virt + offset as u64) as *const u32) }
+    }
+
+    /// Write 32 bits to the common config region at `offset`.
+    fn write_common_u32(&self, offset: u8, value: u32) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u32, value);
+        }
+    }
+
     /// Select a queue, set its size and three physical addresses, then enable it.
     /// The caller must keep that storage allocated while the queue is enabled.
     fn configure_queue_at(&self, queue_index: u16, queue: &VirtQueue, label: &str) {
@@ -431,11 +416,26 @@ impl VirtioBlk {
             write_volatile(notify_addr as *mut u16, REQUEST_QUEUE);
         }
     }
-}
 
-impl crate::drivers::BlockDevice for VirtioBlk {
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
-        VirtioBlk::read_sector(self, sector)
+    /// Read 16 bits from the common config region at `offset`.
+    fn read_common_u16(&self, offset: u8) -> u16 {
+        unsafe { read_volatile((self.common_virt + offset as u64) as *const u16) }
+    }
+
+    /// Write 16 bits to the common config region at `offset`.
+    fn write_common_u16(&self, offset: u8, value: u16) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u16, value);
+        }
+    }
+
+    /// Write 64 bits to the common config region at `offset`. Used for
+    /// queue_desc / queue_avail / queue_used — the physical addresses of
+    /// the virtqueue regions.
+    fn write_common_u64(&self, offset: u8, value: u64) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u64, value);
+        }
     }
 }
 

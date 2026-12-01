@@ -205,7 +205,7 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
 /// this function is synchronous and must never run from an IRQ or another task.
 /// Device polling and SD writes can delay the caller beyond its polling interval.
 #[cfg(feature = "pi-uart-user")]
-pub fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &mut u64) {
+pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &mut u64) {
     unsafe {
         let network = &mut *core::ptr::addr_of_mut!(PI_NETWORK);
         let session = &mut *core::ptr::addr_of_mut!(PI_DHCP);

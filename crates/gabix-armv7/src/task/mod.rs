@@ -48,31 +48,17 @@ static mut CURRENT_TASK: usize = NO_CURRENT_TASK;
 static mut TASK_IRQS_ENABLED: bool = false;
 static PREEMPTIONS: AtomicUsize = AtomicUsize::new(0);
 
-/// Disable IRQ delivery and return whether it was enabled before this call.
-unsafe fn mask_irqs() -> bool {
-    let status: u32;
-    asm!("mrs {status}, cpsr", "cpsid i", status = out(reg) status);
-    status & CPSR_IRQ_MASK == 0
-}
-
-// Caller must still have IRQs masked. A false argument leaves that state alone.
-unsafe fn restore_irqs(were_enabled: bool) {
-    if were_enabled {
-        asm!("cpsie i", "isb");
+/// Attach a prepared process identity to a new kernel task while IRQs are masked.
+/// Safety: id must identify a prepared process table, and the same process must
+/// not already have another task. Neither requirement is checked here.
+pub(crate) unsafe fn spawn_process(id: usize) -> Option<usize> {
+    let enabled = mask_irqs();
+    let result = spawn(crate::process::enter_current_process);
+    if let Some(slot) = result {
+        TASKS[slot].process = Some(id);
     }
-}
-
-/// Called after acknowledging the timer, with the IRQ frame on this task's
-/// SVC stack. yield_now saves the handler's call chain on that same stack.
-/// Returning here later lets the assembly wrapper restore the interrupted code.
-pub unsafe fn preempt_on_timer() {
-    if CURRENT_TASK < MAX_TASKS {
-        PREEMPTIONS.fetch_add(1, Ordering::Relaxed);
-        if let Some(id) = current_process() {
-            crate::process::record_preemption(id);
-        }
-        yield_now();
-    }
+    restore_irqs(enabled);
+    result
 }
 
 /// Register a task with a private stack. Finished slots are reused only by reset.
@@ -115,7 +101,7 @@ unsafe fn spawn(entry: fn()) -> Option<usize> {
 /// blocked/sleeping state. If one task never yields and IRQs are disabled, this
 /// call cannot regain control. New tasks inherit the caller's IRQ setting.
 /// Safety: single core, initialized mapping tables, no nested scheduler run.
-pub unsafe fn run_until_finished() {
+pub(crate) unsafe fn run_until_finished() {
     let were_enabled = mask_irqs();
     assert!(CURRENT_TASK == NO_CURRENT_TASK);
     TASK_IRQS_ENABLED = were_enabled;
@@ -146,6 +132,19 @@ pub unsafe fn run_until_finished() {
             restore_irqs(were_enabled);
             return;
         }
+    }
+}
+
+/// Called after acknowledging the timer, with the IRQ frame on this task's
+/// SVC stack. yield_now saves the handler's call chain on that same stack.
+/// Returning here later lets the assembly wrapper restore the interrupted code.
+pub unsafe fn preempt_on_timer() {
+    if CURRENT_TASK < MAX_TASKS {
+        PREEMPTIONS.fetch_add(1, Ordering::Relaxed);
+        if let Some(id) = current_process() {
+            crate::process::record_preemption(id);
+        }
+        yield_now();
     }
 }
 
@@ -187,19 +186,10 @@ extern "C" fn task_entry() -> ! {
     }
 }
 
-/// The current process identity comes from scheduler-owned state, never userspace.
-pub unsafe fn current_process() -> Option<usize> {
-    if CURRENT_TASK < MAX_TASKS {
-        TASKS[CURRENT_TASK].process
-    } else {
-        None
-    }
-}
-
 /// Reuse task slots only after every task is Empty or Finished.
 /// Stack bytes remain in static storage; future spawn() writes a fresh frame.
 /// Safety: single core, outside the dispatcher and all task execution.
-pub unsafe fn reset_finished_tasks() {
+pub(crate) unsafe fn reset_finished_tasks() {
     let enabled = mask_irqs();
     assert!(CURRENT_TASK == NO_CURRENT_TASK);
     let tasks = TASKS;
@@ -210,24 +200,11 @@ pub unsafe fn reset_finished_tasks() {
     restore_irqs(enabled);
 }
 
-/// Attach a prepared process identity to a new kernel task while IRQs are masked.
-/// Safety: id must identify a prepared process table, and the same process must
-/// not already have another task. Neither requirement is checked here.
-pub unsafe fn spawn_process(id: usize) -> Option<usize> {
-    let enabled = mask_irqs();
-    let result = spawn(crate::process::enter_current_process);
-    if let Some(slot) = result {
-        TASKS[slot].process = Some(id);
-    }
-    restore_irqs(enabled);
-    result
-}
-
 /// Exit/fault abandons the current kernel call chain by returning to DISPATCHER.
 /// Finished tasks are skipped. Their static stacks can be reused after reset;
 /// this does not run destructors for locals on the abandoned call chain.
 /// Safety: called from the current process on its SVC stack, on the single core.
-pub unsafe fn finish_current_process() -> ! {
+pub(crate) unsafe fn finish_current_process() -> ! {
     mask_irqs();
     assert!(current_process().is_some());
     let task = core::ptr::addr_of_mut!(TASKS)
@@ -239,4 +216,27 @@ pub unsafe fn finish_current_process() -> ! {
         core::ptr::addr_of!(DISPATCHER),
     );
     unreachable!("finished process resumed");
+}
+
+/// Disable IRQ delivery and return whether it was enabled before this call.
+unsafe fn mask_irqs() -> bool {
+    let status: u32;
+    asm!("mrs {status}, cpsr", "cpsid i", status = out(reg) status);
+    status & CPSR_IRQ_MASK == 0
+}
+
+// Caller must still have IRQs masked. A false argument leaves that state alone.
+unsafe fn restore_irqs(were_enabled: bool) {
+    if were_enabled {
+        asm!("cpsie i", "isb");
+    }
+}
+
+/// The current process identity comes from scheduler-owned state, never userspace.
+pub(crate) unsafe fn current_process() -> Option<usize> {
+    if CURRENT_TASK < MAX_TASKS {
+        TASKS[CURRENT_TASK].process
+    } else {
+        None
+    }
 }

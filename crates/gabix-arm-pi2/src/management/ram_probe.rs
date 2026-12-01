@@ -19,7 +19,7 @@ struct Aligned<const N: usize>([u8; N]);
 static mut IMAGE: Aligned<IMAGE_BYTES> = Aligned([0; IMAGE_BYTES]);
 static mut OUTPUT: Aligned<OUTPUT_BYTES> = Aligned([0; OUTPUT_BYTES]);
 
-pub struct Runner {
+pub(crate) struct Runner {
     session: u32,
     length: usize,
     received: usize,

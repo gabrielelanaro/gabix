@@ -78,6 +78,32 @@ pub(crate) struct WifiEthernet {
     sequence: u16,
     event: Option<Event>,
 }
+impl FrameDevice for WifiEthernet {
+    fn mac_address(&self) -> [u8; 6] {
+        self.radio.mac_address()
+    }
+    fn transmit(&mut self, ethernet: &[u8]) -> bool {
+        if !self.link_up() {
+            return false;
+        }
+        match self.send_encrypted(ethernet) {
+            Ok(()) => true,
+            Err(error) => {
+                self.hardware_failure(error);
+                false
+            }
+        }
+    }
+    fn receive(&mut self) -> Option<EthernetFrame> {
+        match self.poll_frame() {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.hardware_failure(error);
+                None
+            }
+        }
+    }
+}
 impl WifiEthernet {
     pub(super) unsafe fn configure(
         host: Dwc2,
@@ -114,176 +140,6 @@ impl WifiEthernet {
         self.event.take()
     }
 
-    /// Disconnect this station and start a fresh handshake with a fresh nonce.
-    /// Used for local recovery as well as the physical reconnect check.
-    pub(super) fn reconnect(&mut self) {
-        if let Some(ap) = self.access_point {
-            let mut frame = [0u8; wifi::MANAGEMENT_HEADER_BYTES + 2];
-            frame[0] = wifi::DEAUTHENTICATION;
-            frame[wifi::ADDRESS_1].copy_from_slice(&ap.address);
-            frame[wifi::ADDRESS_2].copy_from_slice(&self.radio.mac_address());
-            frame[wifi::ADDRESS_3].copy_from_slice(&ap.address);
-            frame[24..26].copy_from_slice(&wifi::REASON_STATION_LEAVING.to_le_bytes());
-            let _ = self.radio.transmit(&frame);
-        }
-        self.disconnect(wifi::REASON_STATION_LEAVING);
-    }
-    fn transition(&mut self, state: State) {
-        self.state = state;
-        self.entered = clock();
-        self.event = Some(Event::State(state));
-    }
-    fn disconnect(&mut self, reason: u16) {
-        self.link = None;
-        self.supplicant = None;
-        self.access_point = None;
-        self.transition(State::Backoff);
-        self.event = Some(Event::Disconnected(reason));
-    }
-    fn hardware_failure(&mut self, error: Error) {
-        self.disconnect(LOCAL_DISCONNECT_REASON);
-        self.event = Some(Event::Hardware(error));
-    }
-    fn send_join(&mut self) -> Result<(), Error> {
-        let ap = self.access_point.ok_or(Error::Configuration)?;
-        let mut frame = [0u8; 256];
-        let length = match self.state {
-            State::Authenticating => wifi::authentication_request(
-                &mut frame,
-                self.radio.mac_address(),
-                ap.address,
-                self.sequence,
-            ),
-            State::Associating => wifi::association_request(
-                &mut frame,
-                self.radio.mac_address(),
-                ap.address,
-                self.sequence,
-                self.ssid,
-                ap.capabilities,
-            ),
-            _ => return Err(Error::Configuration),
-        }
-        .ok_or(Error::Configuration)?;
-        self.sequence = self.sequence.wrapping_add(1);
-        self.radio.transmit(&frame[..length])?;
-        self.attempts += 1;
-        self.entered = clock();
-        Ok(())
-    }
-    fn advance_deadline(&mut self) -> Result<(), Error> {
-        let now = clock();
-        let elapsed = now.wrapping_sub(self.entered);
-        match self.state {
-            State::Scanning if elapsed >= SCAN_DWELL_US => {
-                self.channel = self.channel % LAST_SCAN_CHANNEL + FIRST_SCAN_CHANNEL;
-                self.radio.set_channel(self.channel)?;
-                self.entered = now;
-            }
-            State::Authenticating | State::Associating if elapsed >= JOIN_RETRY_US => {
-                if self.attempts >= JOIN_ATTEMPTS {
-                    self.disconnect(LOCAL_DISCONNECT_REASON);
-                } else {
-                    self.send_join()?;
-                }
-            }
-            State::Securing if elapsed >= SECURITY_TIMEOUT_US => {
-                self.disconnect(LOCAL_DISCONNECT_REASON)
-            }
-            State::Online if now.wrapping_sub(self.last_beacon) >= LINK_SILENCE_TIMEOUT_US => {
-                self.disconnect(LOCAL_DISCONNECT_REASON)
-            }
-            State::Backoff if elapsed >= RECONNECT_BACKOFF_US => {
-                self.radio.clear_keys()?;
-                self.channel = FIRST_SCAN_CHANNEL;
-                self.radio.set_channel(FIRST_SCAN_CHANNEL)?;
-                self.transition(State::Scanning);
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    fn handle_eapol(&mut self, packet: &[u8], encrypted: bool) -> Result<(), Error> {
-        let ap = self.access_point.ok_or(Error::Configuration)?.address;
-        // Full pairwise reauthentication starts with a new station nonce.
-        if self.state == State::Online
-            && packet.get(EAPOL_KEY_INFORMATION) == Some(&PAIRWISE_MESSAGE_1_FLAGS)
-        {
-            self.reconnect();
-            return Ok(());
-        }
-        let mut reply = [0u8; 1024];
-        let Some(client) = self.supplicant.as_mut() else {
-            return Ok(());
-        };
-        let response = match client.receive(packet, &mut reply) {
-            Ok(response) => response,
-            Err(error) => {
-                self.event = Some(Event::Rejected(error));
-                return Ok(());
-            }
-        };
-        if let Some(keys) = response.install {
-            if let Some(pairwise) = keys.pairwise {
-                self.radio.install_key(CcmpKey::Pairwise {
-                    peer: ap,
-                    key: &pairwise,
-                })?;
-                self.link = CcmpLink::new(
-                    self.radio.mac_address(),
-                    ap,
-                    keys.group_id,
-                    keys.group_receive_counter,
-                );
-            } else {
-                self.link
-                    .as_mut()
-                    .ok_or(Error::Configuration)?
-                    .install_group(keys.group_id, keys.group_receive_counter)
-                    .ok_or(Error::Configuration)?;
-                self.event = Some(Event::GroupKeyUpdated);
-            }
-            self.radio.install_key(CcmpKey::Group {
-                id: keys.group_id,
-                key: &keys.group,
-            })?;
-        }
-        let established = client.established();
-        if encrypted {
-            let mut ethernet = [0u8; 1100];
-            ethernet[..6].copy_from_slice(&ap);
-            ethernet[6..12].copy_from_slice(&self.radio.mac_address());
-            ethernet[12..14].copy_from_slice(&EAPOL_ETHERTYPE);
-            ethernet[14..14 + response.length].copy_from_slice(&reply[..response.length]);
-            self.send_encrypted(&ethernet[..14 + response.length])?;
-        } else {
-            let mut frame = [0u8; 1100];
-            let length = wifi::eapol_request(
-                &mut frame,
-                self.radio.mac_address(),
-                ap,
-                self.sequence,
-                &reply[..response.length],
-            )
-            .ok_or(Error::Configuration)?;
-            self.sequence = self.sequence.wrapping_add(1);
-            self.radio.transmit(&frame[..length])?;
-        }
-        if established && self.state != State::Online {
-            self.last_beacon = clock();
-            self.transition(State::Online);
-        }
-        Ok(())
-    }
-    fn send_encrypted(&mut self, ethernet: &[u8]) -> Result<(), Error> {
-        let mut frame = [0u8; 2048];
-        let length = self
-            .link
-            .as_mut()
-            .and_then(|link| link.transmit(ethernet, &mut frame))
-            .ok_or(Error::Configuration)?;
-        self.radio.transmit(&frame[..length])
-    }
     fn poll_frame(&mut self) -> Result<Option<EthernetFrame>, Error> {
         self.advance_deadline()?;
         #[repr(align(64))]
@@ -385,31 +241,175 @@ impl WifiEthernet {
         }
         Ok(Some(EthernetFrame::from_bytes(&ethernet[..length])))
     }
-}
-impl FrameDevice for WifiEthernet {
-    fn mac_address(&self) -> [u8; 6] {
-        self.radio.mac_address()
-    }
-    fn transmit(&mut self, ethernet: &[u8]) -> bool {
-        if !self.link_up() {
-            return false;
+    fn handle_eapol(&mut self, packet: &[u8], encrypted: bool) -> Result<(), Error> {
+        let ap = self.access_point.ok_or(Error::Configuration)?.address;
+        // Full pairwise reauthentication starts with a new station nonce.
+        if self.state == State::Online
+            && packet.get(EAPOL_KEY_INFORMATION) == Some(&PAIRWISE_MESSAGE_1_FLAGS)
+        {
+            self.reconnect();
+            return Ok(());
         }
-        match self.send_encrypted(ethernet) {
-            Ok(()) => true,
+        let mut reply = [0u8; 1024];
+        let Some(client) = self.supplicant.as_mut() else {
+            return Ok(());
+        };
+        let response = match client.receive(packet, &mut reply) {
+            Ok(response) => response,
             Err(error) => {
-                self.hardware_failure(error);
-                false
+                self.event = Some(Event::Rejected(error));
+                return Ok(());
             }
+        };
+        if let Some(keys) = response.install {
+            if let Some(pairwise) = keys.pairwise {
+                self.radio.install_key(CcmpKey::Pairwise {
+                    peer: ap,
+                    key: &pairwise,
+                })?;
+                self.link = CcmpLink::new(
+                    self.radio.mac_address(),
+                    ap,
+                    keys.group_id,
+                    keys.group_receive_counter,
+                );
+            } else {
+                self.link
+                    .as_mut()
+                    .ok_or(Error::Configuration)?
+                    .install_group(keys.group_id, keys.group_receive_counter)
+                    .ok_or(Error::Configuration)?;
+                self.event = Some(Event::GroupKeyUpdated);
+            }
+            self.radio.install_key(CcmpKey::Group {
+                id: keys.group_id,
+                key: &keys.group,
+            })?;
         }
+        let established = client.established();
+        if encrypted {
+            let mut ethernet = [0u8; 1100];
+            ethernet[..6].copy_from_slice(&ap);
+            ethernet[6..12].copy_from_slice(&self.radio.mac_address());
+            ethernet[12..14].copy_from_slice(&EAPOL_ETHERTYPE);
+            ethernet[14..14 + response.length].copy_from_slice(&reply[..response.length]);
+            self.send_encrypted(&ethernet[..14 + response.length])?;
+        } else {
+            let mut frame = [0u8; 1100];
+            let length = wifi::eapol_request(
+                &mut frame,
+                self.radio.mac_address(),
+                ap,
+                self.sequence,
+                &reply[..response.length],
+            )
+            .ok_or(Error::Configuration)?;
+            self.sequence = self.sequence.wrapping_add(1);
+            self.radio.transmit(&frame[..length])?;
+        }
+        if established && self.state != State::Online {
+            self.last_beacon = clock();
+            self.transition(State::Online);
+        }
+        Ok(())
     }
-    fn receive(&mut self) -> Option<EthernetFrame> {
-        match self.poll_frame() {
-            Ok(frame) => frame,
-            Err(error) => {
-                self.hardware_failure(error);
-                None
-            }
+    /// Disconnect this station and start a fresh handshake with a fresh nonce.
+    /// Used for local recovery as well as the physical reconnect check.
+    pub(super) fn reconnect(&mut self) {
+        if let Some(ap) = self.access_point {
+            let mut frame = [0u8; wifi::MANAGEMENT_HEADER_BYTES + 2];
+            frame[0] = wifi::DEAUTHENTICATION;
+            frame[wifi::ADDRESS_1].copy_from_slice(&ap.address);
+            frame[wifi::ADDRESS_2].copy_from_slice(&self.radio.mac_address());
+            frame[wifi::ADDRESS_3].copy_from_slice(&ap.address);
+            frame[24..26].copy_from_slice(&wifi::REASON_STATION_LEAVING.to_le_bytes());
+            let _ = self.radio.transmit(&frame);
         }
+        self.disconnect(wifi::REASON_STATION_LEAVING);
+    }
+    fn hardware_failure(&mut self, error: Error) {
+        self.disconnect(LOCAL_DISCONNECT_REASON);
+        self.event = Some(Event::Hardware(error));
+    }
+    fn advance_deadline(&mut self) -> Result<(), Error> {
+        let now = clock();
+        let elapsed = now.wrapping_sub(self.entered);
+        match self.state {
+            State::Scanning if elapsed >= SCAN_DWELL_US => {
+                self.channel = self.channel % LAST_SCAN_CHANNEL + FIRST_SCAN_CHANNEL;
+                self.radio.set_channel(self.channel)?;
+                self.entered = now;
+            }
+            State::Authenticating | State::Associating if elapsed >= JOIN_RETRY_US => {
+                if self.attempts >= JOIN_ATTEMPTS {
+                    self.disconnect(LOCAL_DISCONNECT_REASON);
+                } else {
+                    self.send_join()?;
+                }
+            }
+            State::Securing if elapsed >= SECURITY_TIMEOUT_US => {
+                self.disconnect(LOCAL_DISCONNECT_REASON)
+            }
+            State::Online if now.wrapping_sub(self.last_beacon) >= LINK_SILENCE_TIMEOUT_US => {
+                self.disconnect(LOCAL_DISCONNECT_REASON)
+            }
+            State::Backoff if elapsed >= RECONNECT_BACKOFF_US => {
+                self.radio.clear_keys()?;
+                self.channel = FIRST_SCAN_CHANNEL;
+                self.radio.set_channel(FIRST_SCAN_CHANNEL)?;
+                self.transition(State::Scanning);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn disconnect(&mut self, reason: u16) {
+        self.link = None;
+        self.supplicant = None;
+        self.access_point = None;
+        self.transition(State::Backoff);
+        self.event = Some(Event::Disconnected(reason));
+    }
+    fn transition(&mut self, state: State) {
+        self.state = state;
+        self.entered = clock();
+        self.event = Some(Event::State(state));
+    }
+    fn send_join(&mut self) -> Result<(), Error> {
+        let ap = self.access_point.ok_or(Error::Configuration)?;
+        let mut frame = [0u8; 256];
+        let length = match self.state {
+            State::Authenticating => wifi::authentication_request(
+                &mut frame,
+                self.radio.mac_address(),
+                ap.address,
+                self.sequence,
+            ),
+            State::Associating => wifi::association_request(
+                &mut frame,
+                self.radio.mac_address(),
+                ap.address,
+                self.sequence,
+                self.ssid,
+                ap.capabilities,
+            ),
+            _ => return Err(Error::Configuration),
+        }
+        .ok_or(Error::Configuration)?;
+        self.sequence = self.sequence.wrapping_add(1);
+        self.radio.transmit(&frame[..length])?;
+        self.attempts += 1;
+        self.entered = clock();
+        Ok(())
+    }
+    fn send_encrypted(&mut self, ethernet: &[u8]) -> Result<(), Error> {
+        let mut frame = [0u8; 2048];
+        let length = self
+            .link
+            .as_mut()
+            .and_then(|link| link.transmit(ethernet, &mut frame))
+            .ok_or(Error::Configuration)?;
+        self.radio.transmit(&frame[..length])
     }
 }
 fn clock() -> u32 {

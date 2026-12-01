@@ -10,7 +10,7 @@ use gabix_kernel::device::{EthernetFrame, FrameDevice};
 const RTL8188CU_USB_ID: (u16, u16) = (0x0bda, 0x8176);
 const QEMU_RNDIS_USB_ID: (u16, u16) = (0x0525, 0xa4a2);
 
-pub enum UsbEthernet {
+pub(crate) enum UsbEthernet {
     Lan9512(Lan9512Ethernet),
     Rndis(RndisEthernet),
     #[cfg(feature = "pi-sd-transfer")]
@@ -50,7 +50,7 @@ impl UsbEthernet {
         }
     }
 
-    pub fn is_wifi(&self) -> bool {
+    pub(crate) fn is_wifi(&self) -> bool {
         match self {
             #[cfg(feature = "pi-sd-transfer")]
             Self::Wifi(_) => true,
@@ -59,7 +59,7 @@ impl UsbEthernet {
     }
 
     #[cfg(feature = "pi-sd-transfer")]
-    pub fn take_wifi_event(&mut self) -> Option<super::wifi_station::Event> {
+    pub(crate) fn take_wifi_event(&mut self) -> Option<super::wifi_station::Event> {
         match self {
             Self::Wifi(device) => device.take_event(),
             _ => None,

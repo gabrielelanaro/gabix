@@ -25,7 +25,7 @@ static mut USER_ELF: UserElfBuffer = UserElfBuffer([0; MAX_USER_ELF_SIZE as usiz
 /// the poll interval schedules opportunities, not a maximum response latency.
 /// Successful user entry abandons this call chain; the exit trampoline later
 /// restarts kernel service on its configured stack.
-pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
+pub(crate) fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
     let mut uart_upload_receiver = UploadReceiver::with_max_size(MAX_USER_ELF_SIZE);
     let mut last_uart_byte_tick = crate::drivers::timer::ticks();
     let mut next_ethernet_poll_tick = last_uart_byte_tick;

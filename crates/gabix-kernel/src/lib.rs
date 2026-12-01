@@ -41,6 +41,14 @@ pub enum Platform {
     RaspberryPi2B,
 }
 
+/// First architecture-neutral kernel operation.
+#[cfg(feature = "kernel")]
+pub fn announce_boot(console: &mut impl BootConsole, platform: Platform) {
+    for &byte in platform.boot_message() {
+        console.write_byte(byte);
+    }
+}
+
 #[cfg(feature = "kernel")]
 impl Platform {
     const fn boot_message(self) -> &'static [u8] {
@@ -49,13 +57,5 @@ impl Platform {
             Platform::ArmVirt => b"gabix arm virt booted\n",
             Platform::RaspberryPi2B => b"gabix raspi2b booted\n",
         }
-    }
-}
-
-/// First architecture-neutral kernel operation.
-#[cfg(feature = "kernel")]
-pub fn announce_boot(console: &mut impl BootConsole, platform: Platform) {
-    for &byte in platform.boot_message() {
-        console.write_byte(byte);
     }
 }

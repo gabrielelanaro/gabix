@@ -391,13 +391,13 @@ unsafe fn read32(address: usize) -> u32 {
     core::ptr::read_volatile(address as *const u32)
 }
 
-unsafe fn write32(address: usize, value: u32) {
-    core::ptr::write_volatile(address as *mut u32, value);
-}
-
 unsafe fn write_address(low_register: usize, address: u64) {
     write32(low_register, address as u32);
     write32(low_register + 4, (address >> 32) as u32);
+}
+
+unsafe fn write32(address: usize, value: u32) {
+    core::ptr::write_volatile(address as *mut u32, value);
 }
 
 fn order_device_memory() {

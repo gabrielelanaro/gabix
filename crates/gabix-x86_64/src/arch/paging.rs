@@ -77,19 +77,6 @@ pub fn init(boot_info: &'static BootInfo) {
     init_heap();
 }
 
-/// Translate a virtual address to a physical one, returning `None` if the
-/// address is unmapped at any level of the page-table walk.
-fn translate(virt: VirtAddr) -> Option<PhysAddr> {
-    with_mapper(|m| m.translate_addr(virt))
-}
-
-/// Return the kernel's physical-memory offset (set at boot from
-/// `boot_info.physical_memory_offset`). The direct map covers all of
-/// physical RAM at `phys + offset`.
-pub fn phys_offset() -> u64 {
-    PHYS_OFFSET.load(Ordering::SeqCst)
-}
-
 /// Map an MMIO (Memory-Mapped I/O) physical region into the kernel's
 /// virtual address space at `phys_offset() + phys_start`. Idempotent —
 /// already-mapped pages are skipped.
@@ -111,7 +98,7 @@ pub fn phys_offset() -> u64 {
 /// A zero-size request still examines its containing page. Address arithmetic,
 /// mapping ownership and concurrent mutation are not validated here.
 /// Returns the virtual address of the start of the region.
-pub fn map_mmio(phys_start: u64, size: u64) -> u64 {
+pub(crate) fn map_mmio(phys_start: u64, size: u64) -> u64 {
     let offset = phys_offset();
     let virt_start = phys_start + offset;
 
@@ -145,28 +132,56 @@ pub fn map_mmio(phys_start: u64, size: u64) -> u64 {
     virt_start
 }
 
-/// Map a virtual page to a specific physical frame with given flags.
-///
-/// Allocates any missing intermediate page tables (PML4/PDPT/PD/PT entries)
-/// along the walk, drawing the frames from our bitmap allocator.
-///
-/// SAFETY: the physical frame and flags must permit the accesses callers
-/// will make through this mapping. Any aliases must respect Rust's reference
-/// rules. An already-mapped page returns a mapping error.
-pub unsafe fn map_to(
-    virt: VirtAddr,
-    phys: PhysAddr,
-    flags: PageTableFlags,
-) -> Result<PhysFrame, MapToError> {
-    let page = Page::containing_address(virt);
-    let frame = PhysFrame::containing_address(phys);
-    let mut allocator = BitmapFrameAllocator;
-    // SAFETY: forwarded from caller; same contract.
-    with_mapper_mut(|m| {
-        // SAFETY: see function-level safety comment.
-        m.map_to(page, frame, flags, &mut allocator)?.flush();
-        Ok(frame)
-    })
+/// Translate a virtual address to a physical one, returning `None` if the
+/// address is unmapped at any level of the page-table walk.
+fn translate(virt: VirtAddr) -> Option<PhysAddr> {
+    with_mapper(|m| m.translate_addr(virt))
+}
+
+/// Return the kernel's physical-memory offset (set at boot from
+/// `boot_info.physical_memory_offset`). The direct map covers all of
+/// physical RAM at `phys + offset`.
+pub(crate) fn phys_offset() -> u64 {
+    PHYS_OFFSET.load(Ordering::SeqCst)
+}
+
+/// Map the heap region (`HEAP_START` to `HEAP_START + HEAP_SIZE`) to fresh
+/// physical frames, then tell our heap allocator about it.
+fn init_heap() {
+    let heap_start = VirtAddr::new(HEAP_START);
+    let heap_end = heap_end();
+    let start_page: Page<Size4KiB> = Page::containing_address(heap_start);
+    let end_page: Page<Size4KiB> = Page::containing_address(heap_end - 1u64);
+
+    println!(
+        "[mem] mapping heap: {:?} - {:?} ({} pages)",
+        heap_start,
+        heap_end,
+        Page::range_inclusive(start_page, end_page).count(),
+    );
+
+    for page in Page::range_inclusive(start_page, end_page) {
+        let frame = BitmapFrameAllocator
+            .allocate_frame()
+            .expect("out of frames while mapping heap");
+        // SAFETY: the page is currently unmapped (we just picked this range
+        // out of thin air) and the frame is freshly allocated (not in use).
+        unsafe {
+            map_to(
+                page.start_address(),
+                frame.start_address(),
+                PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
+            )
+            .expect("map_to failed during heap setup");
+        }
+    }
+
+    // SAFETY: the heap range is now mapped and writable, and we're not
+    // using it for anything else.
+    unsafe {
+        crate::allocator::init(heap_start.as_u64() as *mut u8, HEAP_SIZE as usize);
+    }
+    println!("[mem] heap initialized: {} bytes", HEAP_SIZE);
 }
 
 /// Mapping errors include an existing mapping, an intermediate huge-page
@@ -187,9 +202,33 @@ type UnmapError = x86_64::structures::paging::mapper::UnmapError;
 /// frame. Methods do not lock tables or mask interrupts; the caller must serialize
 /// access, including shared subtrees and aliases through the global mapper.
 /// Several safe methods rely on these unchecked low-level requirements.
-pub struct AddressSpace {
+pub(crate) struct AddressSpace {
     /// The physical frame holding this address space's PML4.
     pml4_frame: PhysFrame,
+}
+
+/// Map a virtual page to a specific physical frame with given flags.
+///
+/// Allocates any missing intermediate page tables (PML4/PDPT/PD/PT entries)
+/// along the walk, drawing the frames from our bitmap allocator.
+///
+/// SAFETY: the physical frame and flags must permit the accesses callers
+/// will make through this mapping. Any aliases must respect Rust's reference
+/// rules. An already-mapped page returns a mapping error.
+pub(crate) unsafe fn map_to(
+    virt: VirtAddr,
+    phys: PhysAddr,
+    flags: PageTableFlags,
+) -> Result<PhysFrame, MapToError> {
+    let page = Page::containing_address(virt);
+    let frame = PhysFrame::containing_address(phys);
+    let mut allocator = BitmapFrameAllocator;
+    // SAFETY: forwarded from caller; same contract.
+    with_mapper_mut(|m| {
+        // SAFETY: see function-level safety comment.
+        m.map_to(page, frame, flags, &mut allocator)?.flush();
+        Ok(frame)
+    })
 }
 
 impl AddressSpace {
@@ -275,24 +314,6 @@ impl AddressSpace {
         }
     }
 
-    /// Construct a temporary `OffsetPageTable` wrapping this address space's
-    /// PML4, then run `f` on it. The mapper only lives for the duration of
-    /// the closure — we don't keep it around between calls.
-    ///
-    /// The physical-memory offset gives access to the PML4 bytes. Constructing
-    /// a mutable reference additionally requires exclusive access to that table.
-    /// A handle's &self does not establish exclusivity; aliased handles and the
-    /// global mapper can refer to the same underlying memory.
-    fn with_mapper<R>(&self, f: impl FnOnce(&mut OffsetPageTable) -> R) -> R {
-        let pml4_virt = phys_to_virt(self.pml4_frame.start_address());
-        let phys_offset = VirtAddr::new(PHYS_OFFSET.load(Ordering::SeqCst));
-        // SAFETY: this handle refers to an initialized page-table frame. Callers must serialize operations on this
-        // table and its shared subtrees; `&self` supplies no synchronization.
-        let pml4: &mut PageTable = unsafe { &mut *(pml4_virt.as_mut_ptr()) };
-        let mut mapper = unsafe { OffsetPageTable::new(pml4, phys_offset) };
-        f(&mut mapper)
-    }
-
     /// Map a virtual page to a physical frame in THIS address space, with
     /// the given flags. Allocates any missing intermediate page tables
     /// (PDPT/PD/PT entries) during the walk.
@@ -300,7 +321,7 @@ impl AddressSpace {
     /// SAFETY: the frame and flags must permit access through this mapping;
     /// aliases must respect Rust's reference rules. Callers must serialize
     /// mutations of this table and any shared intermediate tables.
-    pub unsafe fn map_to(
+    pub(crate) unsafe fn map_to(
         &self,
         virt: VirtAddr,
         phys: PhysAddr,
@@ -320,7 +341,7 @@ impl AddressSpace {
     /// address. (Caller responsible for freeing the frame if appropriate.)
     /// Caller must prevent concurrent table access and live references through
     /// the removed mapping; the safe signature does not enforce this.
-    pub fn unmap(&self, virt: VirtAddr) -> Result<(), UnmapError> {
+    pub(crate) fn unmap(&self, virt: VirtAddr) -> Result<(), UnmapError> {
         let page: Page<Size4KiB> = Page::containing_address(virt);
         self.with_mapper(|m| {
             m.unmap(page)?.1.flush();
@@ -328,9 +349,27 @@ impl AddressSpace {
         })
     }
 
+    /// Construct a temporary `OffsetPageTable` wrapping this address space's
+    /// PML4, then run `f` on it. The mapper only lives for the duration of
+    /// the closure — we don't keep it around between calls.
+    ///
+    /// The physical-memory offset gives access to the PML4 bytes. Constructing
+    /// a mutable reference additionally requires exclusive access to that table.
+    /// A handle's &self does not establish exclusivity; aliased handles and the
+    /// global mapper can refer to the same underlying memory.
+    fn with_mapper<R>(&self, f: impl FnOnce(&mut OffsetPageTable) -> R) -> R {
+        let pml4_virt = phys_to_virt(self.pml4_frame.start_address());
+        let phys_offset = VirtAddr::new(PHYS_OFFSET.load(Ordering::SeqCst));
+        // SAFETY: this handle refers to an initialized page-table frame. Callers must serialize operations on this
+        // table and its shared subtrees; `&self` supplies no synchronization.
+        let pml4: &mut PageTable = unsafe { &mut *(pml4_virt.as_mut_ptr()) };
+        let mut mapper = unsafe { OffsetPageTable::new(pml4, phys_offset) };
+        f(&mut mapper)
+    }
+
     /// The physical frame backing this address space's PML4. Used by the
     /// scheduler to compare address spaces without switching.
-    pub fn pml4_frame(&self) -> PhysFrame {
+    pub(crate) fn pml4_frame(&self) -> PhysFrame {
         self.pml4_frame
     }
 
@@ -346,7 +385,7 @@ impl AddressSpace {
     /// Also used for kernel threads (worker tasks, idle task): they all
     /// share the kernel AS rather than having their own, and `from_current`
     /// is the way to say "use whatever AS is active right now".
-    pub fn from_current() -> Self {
+    pub(crate) fn from_current() -> Self {
         let (frame, _) = Cr3::read();
         AddressSpace { pml4_frame: frame }
     }
@@ -389,7 +428,7 @@ impl AddressSpace {
     /// the sharing described above.
     /// Caller must keep the source stable, exclusively own the destination and
     /// prevent task switches during the clone. The method does not mask IRQs.
-    pub fn deep_clone_from_current(&mut self) {
+    pub(crate) fn deep_clone_from_current(&mut self) {
         // The direct map supplies addressability. The caller must also provide
         // exclusion from preemption/other table users and a distinct destination.
         // Single-core execution alone does not guarantee those conditions.
@@ -509,6 +548,42 @@ impl AddressSpace {
     }
 }
 
+/// Zero an entire 4 KB frame via the direct map. Used by the ELF loader
+/// (Lesson 16) to ensure freshly-allocated user pages have no stale
+/// bytes before the segment's file bytes are written in. Caller must own writable
+/// RAM at this address and exclude live references to the bytes being cleared.
+pub(crate) fn zero_frame(dst_phys: PhysAddr) {
+    let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
+    // The caller supplies mapped, exclusively writable RAM; this is unchecked.
+    unsafe {
+        core::ptr::write_bytes(dst, 0, FRAME_BYTES);
+    }
+}
+
+/// Write `bytes.len()` bytes into a physical frame starting at `offset`
+/// (0..4096). Does NOT zero the frame first — pair with `zero_frame` if
+/// needed. Used by the ELF loader to write the slice of file bytes that
+/// lands inside a particular page when the segment's `p_vaddr` isn't
+/// page-aligned (or when `p_filesz` doesn't fill the page).
+///
+/// Bounds are checked. Caller must additionally supply writable owned RAM and
+/// a source slice disjoint from the destination range.
+pub(crate) fn write_to_frame_at(dst_phys: PhysAddr, offset: usize, bytes: &[u8]) {
+    assert!(
+        offset
+            .checked_add(bytes.len())
+            .map_or(false, |n| n <= FRAME_BYTES),
+        "write_to_frame_at: write out of bounds (offset={}, len={})",
+        offset,
+        bytes.len()
+    );
+    let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
+    // SAFETY: frame is mapped via the direct map; bounds checked above.
+    unsafe {
+        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.add(offset), bytes.len());
+    }
+}
+
 /// Convert a physical address to a virtual one by adding the global
 /// physical-memory offset (set at boot). Works for any physical address
 /// in RAM — the bootloader's mapping covers all of it.
@@ -555,81 +630,6 @@ fn write_to_frame(dst_phys: PhysAddr, bytes: &[u8]) {
         core::ptr::write_bytes(dst, 0, FRAME_BYTES);
         core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
     }
-}
-
-/// Zero an entire 4 KB frame via the direct map. Used by the ELF loader
-/// (Lesson 16) to ensure freshly-allocated user pages have no stale
-/// bytes before the segment's file bytes are written in. Caller must own writable
-/// RAM at this address and exclude live references to the bytes being cleared.
-pub fn zero_frame(dst_phys: PhysAddr) {
-    let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
-    // The caller supplies mapped, exclusively writable RAM; this is unchecked.
-    unsafe {
-        core::ptr::write_bytes(dst, 0, FRAME_BYTES);
-    }
-}
-
-/// Write `bytes.len()` bytes into a physical frame starting at `offset`
-/// (0..4096). Does NOT zero the frame first — pair with `zero_frame` if
-/// needed. Used by the ELF loader to write the slice of file bytes that
-/// lands inside a particular page when the segment's `p_vaddr` isn't
-/// page-aligned (or when `p_filesz` doesn't fill the page).
-///
-/// Bounds are checked. Caller must additionally supply writable owned RAM and
-/// a source slice disjoint from the destination range.
-pub fn write_to_frame_at(dst_phys: PhysAddr, offset: usize, bytes: &[u8]) {
-    assert!(
-        offset
-            .checked_add(bytes.len())
-            .map_or(false, |n| n <= FRAME_BYTES),
-        "write_to_frame_at: write out of bounds (offset={}, len={})",
-        offset,
-        bytes.len()
-    );
-    let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
-    // SAFETY: frame is mapped via the direct map; bounds checked above.
-    unsafe {
-        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.add(offset), bytes.len());
-    }
-}
-
-/// Map the heap region (`HEAP_START` to `HEAP_START + HEAP_SIZE`) to fresh
-/// physical frames, then tell our heap allocator about it.
-fn init_heap() {
-    let heap_start = VirtAddr::new(HEAP_START);
-    let heap_end = heap_end();
-    let start_page: Page<Size4KiB> = Page::containing_address(heap_start);
-    let end_page: Page<Size4KiB> = Page::containing_address(heap_end - 1u64);
-
-    println!(
-        "[mem] mapping heap: {:?} - {:?} ({} pages)",
-        heap_start,
-        heap_end,
-        Page::range_inclusive(start_page, end_page).count(),
-    );
-
-    for page in Page::range_inclusive(start_page, end_page) {
-        let frame = BitmapFrameAllocator
-            .allocate_frame()
-            .expect("out of frames while mapping heap");
-        // SAFETY: the page is currently unmapped (we just picked this range
-        // out of thin air) and the frame is freshly allocated (not in use).
-        unsafe {
-            map_to(
-                page.start_address(),
-                frame.start_address(),
-                PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
-            )
-            .expect("map_to failed during heap setup");
-        }
-    }
-
-    // SAFETY: the heap range is now mapped and writable, and we're not
-    // using it for anything else.
-    unsafe {
-        crate::allocator::init(heap_start.as_u64() as *mut u8, HEAP_SIZE as usize);
-    }
-    println!("[mem] heap initialized: {} bytes", HEAP_SIZE);
 }
 
 /// Compute the virtual address one past the end of the heap.

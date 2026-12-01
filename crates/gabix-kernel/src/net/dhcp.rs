@@ -7,8 +7,8 @@
 //! Options follow as code/length/value records; PAD and END have no length.
 //! Multi-byte numbers use network order (most significant byte first).
 
-pub const CLIENT_PORT: u16 = 68;
-pub const SERVER_PORT: u16 = 67;
+pub(crate) const CLIENT_PORT: u16 = 68;
+pub(crate) const SERVER_PORT: u16 = 67;
 const DISCOVER: u8 = 1;
 const OFFER: u8 = 2;
 const REQUEST: u8 = 3;
@@ -45,7 +45,7 @@ const BOOTP_FIXED_LEN: usize = 236;
 const OPTIONS_START: usize = 240;
 const MAGIC_COOKIE: [u8; 4] = [99, 130, 83, 99];
 
-pub enum DhcpReply {
+pub(crate) enum DhcpReply {
     Offer(DhcpOffer),
     Ack(DhcpLease),
     Nak { server: [u8; 4] },
@@ -81,7 +81,7 @@ impl DhcpLease {
     }
 
     /// Return the renewal and rebinding delays in seconds from the ACK.
-    pub fn renewal_delays(&self) -> (u64, u64) {
+    pub(crate) fn renewal_delays(&self) -> (u64, u64) {
         if 0 < self.renewal_seconds
             && self.renewal_seconds < self.rebinding_seconds
             && self.rebinding_seconds < self.lease_seconds
@@ -96,7 +96,7 @@ impl DhcpLease {
     }
 }
 
-pub struct DhcpClient {
+pub(crate) struct DhcpClient {
     mac: [u8; 6],
     transaction_id: u32,
 }
@@ -118,7 +118,7 @@ impl DhcpClient {
     }
 
     /// Renewal uses ciaddr and omits requested-address and server options.
-    pub fn renewal(&self, address: [u8; 4]) -> [u8; MESSAGE_BYTES] {
+    pub(crate) fn renewal(&self, address: [u8; 4]) -> [u8; MESSAGE_BYTES] {
         self.message(REQUEST, None, Some(address))
     }
 
@@ -126,7 +126,7 @@ impl DhcpClient {
         self.transaction_id = self.transaction_id.wrapping_add(1);
     }
 
-    pub fn parse_reply(&self, bytes: &[u8]) -> Option<DhcpReply> {
+    pub(crate) fn parse_reply(&self, bytes: &[u8]) -> Option<DhcpReply> {
         if bytes.len() <= OPTIONS_START
             || bytes[0] != BOOTP_REPLY
             || bytes[1] != HARDWARE_ETHERNET

@@ -34,6 +34,54 @@ static mut QUEUE: Queue = Queue {
     dropped: 0,
 };
 
+/// Format into fixed RAM storage, then queue the completed prefix. Formatting
+/// overflow is ignored, so truncated events have no separate truncation counter.
+pub fn event(arguments: core::fmt::Arguments<'_>) {
+    use core::fmt::Write;
+    struct Text {
+        bytes: [u8; EVENT_TEXT_BYTES],
+        used: usize,
+    }
+    impl Write for Text {
+        fn write_str(&mut self, text: &str) -> core::fmt::Result {
+            if self.used + text.len() > self.bytes.len() {
+                return Err(core::fmt::Error);
+            }
+            self.bytes[self.used..self.used + text.len()].copy_from_slice(text.as_bytes());
+            self.used += text.len();
+            Ok(())
+        }
+    }
+    let mut text = Text {
+        bytes: [0; EVENT_TEXT_BYTES],
+        used: 0,
+    };
+    let _ = text.write_fmt(arguments);
+    line(&text.bytes[..text.used]);
+}
+
+pub(crate) struct JournalStatus {
+    pub(crate) boot_number: u64,
+    pub(crate) newest_sequence: u64,
+    pub(crate) oldest_sequence: u64,
+    pub(crate) write_errors: u32,
+    pub(crate) dropped_lines: u32,
+    pub(crate) corrupt_records: u32,
+    pub(crate) capacity_sectors: u32,
+}
+
+pub(crate) struct Journal {
+    boot: u64,
+    sequence: u64,
+    write_errors: u32,
+    dropped_lines: u32,
+    corrupt_records: u32,
+    first_sector: u64,
+    buffer: [u8; PAYLOAD],
+    used: usize,
+    last_flush: u64,
+}
+
 /// Queue a whole line plus newline, or count it as dropped when RAM is full.
 /// Caller must serialize foreground access: this static queue has no lock.
 pub fn line(text: &[u8]) {
@@ -49,29 +97,6 @@ pub fn line(text: &[u8]) {
         queue.used += 1;
     }
 }
-
-pub(crate) struct JournalStatus {
-    pub(crate) boot_number: u64,
-    pub(crate) newest_sequence: u64,
-    pub(crate) oldest_sequence: u64,
-    pub(crate) write_errors: u32,
-    pub(crate) dropped_lines: u32,
-    pub(crate) corrupt_records: u32,
-    pub(crate) capacity_sectors: u32,
-}
-
-pub struct Journal {
-    boot: u64,
-    sequence: u64,
-    write_errors: u32,
-    dropped_lines: u32,
-    corrupt_records: u32,
-    first_sector: u64,
-    buffer: [u8; PAYLOAD],
-    used: usize,
-    last_flush: u64,
-}
-
 impl Journal {
     /// Scan all log sectors, recover the highest valid sequence, and persist a
     /// new boot number. Unreadable sectors abort opening; invalid nonzero records
@@ -147,22 +172,6 @@ impl Journal {
         }
     }
 
-    // Split the byte stream across records, even in the middle of a line/UTF-8
-    // character. A failed full-buffer flush drops the remaining input batch and
-    // increments dropped_lines once; that counter is not an exact lost-line total.
-    fn append(&mut self, card: &mut SharedCard, now: u64, mut text: &[u8]) {
-        while !text.is_empty() {
-            if self.used == PAYLOAD && !self.flush(card, now) {
-                self.dropped_lines = self.dropped_lines.saturating_add(1);
-                return;
-            }
-            let count = text.len().min(PAYLOAD - self.used);
-            self.buffer[self.used..self.used + count].copy_from_slice(&text[..count]);
-            self.used += count;
-            text = &text[count..];
-        }
-    }
-
     /// Move queued bytes into the journal buffer, then flush when critical or due.
     /// Caller must serialize queue access. This returns no success status; inspect
     /// counters or call flush explicitly when confirmation is required.
@@ -176,6 +185,22 @@ impl Journal {
         }
         if critical || now.saturating_sub(self.last_flush) >= ROUTINE_FLUSH_INTERVAL_MS {
             self.flush(card, now);
+        }
+    }
+
+    // Split the byte stream across records, even in the middle of a line/UTF-8
+    // character. A failed full-buffer flush drops the remaining input batch and
+    // increments dropped_lines once; that counter is not an exact lost-line total.
+    fn append(&mut self, card: &mut SharedCard, now: u64, mut text: &[u8]) {
+        while !text.is_empty() {
+            if self.used == PAYLOAD && !self.flush(card, now) {
+                self.dropped_lines = self.dropped_lines.saturating_add(1);
+                return;
+            }
+            let count = text.len().min(PAYLOAD - self.used);
+            self.buffer[self.used..self.used + count].copy_from_slice(&text[..count]);
+            self.used += count;
+            text = &text[count..];
         }
     }
 
@@ -229,9 +254,6 @@ impl Journal {
             .then_some(bytes)
     }
 }
-fn number(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
-}
 fn valid_record(bytes: &[u8; 512]) -> bool {
     &bytes[..8] == MAGIC
         && number(bytes, record_field::SEQUENCE) > 0
@@ -241,28 +263,6 @@ fn valid_record(bytes: &[u8; 512]) -> bool {
             == u32::from_le_bytes(bytes[record_field::CRC..].try_into().unwrap())
 }
 
-/// Format into fixed RAM storage, then queue the completed prefix. Formatting
-/// overflow is ignored, so truncated events have no separate truncation counter.
-pub fn event(arguments: core::fmt::Arguments<'_>) {
-    use core::fmt::Write;
-    struct Text {
-        bytes: [u8; EVENT_TEXT_BYTES],
-        used: usize,
-    }
-    impl Write for Text {
-        fn write_str(&mut self, text: &str) -> core::fmt::Result {
-            if self.used + text.len() > self.bytes.len() {
-                return Err(core::fmt::Error);
-            }
-            self.bytes[self.used..self.used + text.len()].copy_from_slice(text.as_bytes());
-            self.used += text.len();
-            Ok(())
-        }
-    }
-    let mut text = Text {
-        bytes: [0; EVENT_TEXT_BYTES],
-        used: 0,
-    };
-    let _ = text.write_fmt(arguments);
-    line(&text.bytes[..text.used]);
+fn number(bytes: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
 }

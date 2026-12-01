@@ -107,14 +107,14 @@ impl BootHandoff {
         })
     }
 
-    pub fn image_length(&self) -> usize {
-        self.image_bytes as usize
-    }
-
     /// Return the record sector and copy index if the running image matches.
     pub fn match_image(self, image: &[u8]) -> Option<(u64, u32)> {
         (image.len() == self.image_length() && crc32(image) == self.image_crc)
             .then_some((self.record_sector, self.copy_index))
+    }
+
+    pub fn image_length(&self) -> usize {
+        self.image_bytes as usize
     }
 }
 
@@ -317,6 +317,9 @@ pub fn find_partition(mbr: &[u8; SECTOR_BYTES], card_sectors: u64) -> Option<(u6
     Some((start, count))
 }
 
+pub fn crc32(bytes: &[u8]) -> u32 {
+    !update_crc(!0, bytes)
+}
 /// Extend the running CRC state. Start with u32::MAX and complement once after
 /// the last chunk; crc32 supplies those steps for a complete byte slice.
 pub fn update_crc(mut crc: u32, bytes: &[u8]) -> u32 {
@@ -327,12 +330,6 @@ pub fn update_crc(mut crc: u32, bytes: &[u8]) -> u32 {
         }
     }
     crc
-}
-pub fn crc32(bytes: &[u8]) -> u32 {
-    !update_crc(!0, bytes)
-}
-fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
 fn copy_at(bytes: &[u8], offset: usize) -> KernelCopy {
     KernelCopy {
@@ -349,6 +346,9 @@ fn copy_at(bytes: &[u8], offset: usize) -> KernelCopy {
         image_bytes: u32_at(bytes, offset + copy_field::IMAGE_BYTES),
         image_crc32: u32_at(bytes, offset + copy_field::IMAGE_CRC),
     }
+}
+fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }
 
 #[cfg(test)]

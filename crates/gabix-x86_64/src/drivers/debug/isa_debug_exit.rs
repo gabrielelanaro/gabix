@@ -23,11 +23,11 @@ const EXIT_PORT: u16 = 0xf4;
 
 /// Success byte. Caller convention: write this after a clean init exit.
 /// QEMU translates this to process exit code `(0x10 << 1) | 1 = 33`.
-pub const EXIT_SUCCESS: u8 = 0x10;
+pub(crate) const EXIT_SUCCESS: u8 = 0x10;
 
 /// Failure byte. Caller convention: write this when something failed.
 /// QEMU translates this to process exit code `(0x11 << 1) | 1 = 35`.
-pub const EXIT_FAILURE: u8 = 0x11;
+pub(crate) const EXIT_FAILURE: u8 = 0x11;
 
 /// Terminate the QEMU process with the given exit byte.
 ///

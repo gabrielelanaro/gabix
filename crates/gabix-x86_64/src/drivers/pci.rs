@@ -45,24 +45,6 @@ const BAR_MEMORY_32_BIT: u32 = 0b00;
 const BAR_MEMORY_64_BIT: u32 = 0b10;
 const BAR_PREFETCHABLE: u32 = 1 << 3;
 
-/// Build the 32-bit PCI config address word.
-///
-/// Bit layout:
-///   bit 31    : enable (must be 1 or the access is ignored)
-///   bits 30-24: reserved (must be 0)
-///   bits 23-16: bus number (0-255)
-///   bits 15-11: device number (0-31)
-///   bits 10-8 : function number (0-7)
-///   bits 7-2  : register offset (4-byte aligned — low 2 bits are masked off)
-///   bits 1-0  : always 0 (32-bit access)
-fn make_address(bus: u8, device: u8, func: u8, offset: u8) -> u32 {
-    (1u32 << 31)
-        | ((bus as u32) << 16)
-        | ((device as u32) << 11)
-        | ((func as u32) << 8)
-        | ((offset as u32) & 0xFC)
-}
-
 /// Read the base physical address encoded in BAR number `bar_index`.
 ///
 /// For 32-bit memory BARs, returns the address in the low 32 bits with the
@@ -98,6 +80,54 @@ pub(super) fn bar_base(bus: u8, device: u8, func: u8, bar_index: u8) -> u64 {
     }
 }
 
+/// Search bus 0 for the virtio-blk device.
+///
+/// Returns `Some((bus, device, func))` if found, `None` if no virtio-blk
+/// device is attached. Accepts both transitional (0x1001) and non-transitional
+/// (0x1042) device IDs — QEMU exposes transitional by default.
+pub(super) fn find_virtio_blk() -> Option<(u8, u8, u8)> {
+    if let Some(dev) = find_virtio_device(VIRTIO_BLK_NON_TRANSITIONAL) {
+        return Some((dev.bus, dev.device, dev.func));
+    }
+
+    for device in 0..DEVICES_PER_BUS {
+        for func in 0..FUNCTIONS_PER_DEVICE {
+            let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
+            let vendor_id = (vendor_word & 0xFFFF) as u16;
+            if vendor_id != VIRTIO_VENDOR_ID {
+                continue;
+            }
+            let device_id = (vendor_word >> 16) as u16;
+            if device_id == VIRTIO_BLK_TRANSITIONAL {
+                return Some((ROOT_BUS, device, func));
+            }
+        }
+    }
+    None
+}
+
+/// Search bus 0 for one modern virtio device ID.
+pub(super) fn find_virtio_device(device_id: u16) -> Option<PciDevice> {
+    for device in 0..DEVICES_PER_BUS {
+        for func in 0..FUNCTIONS_PER_DEVICE {
+            let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
+            let vendor_id = (vendor_word & 0xFFFF) as u16;
+            if vendor_id != VIRTIO_VENDOR_ID {
+                continue;
+            }
+            let found_device_id = (vendor_word >> 16) as u16;
+            if found_device_id == device_id {
+                return Some(PciDevice {
+                    bus: ROOT_BUS,
+                    device,
+                    func,
+                });
+            }
+        }
+    }
+    None
+}
+
 /// Read 32 bits from PCI config space at the given bus/device/function/offset.
 ///
 /// Offset must be 4-byte aligned (the low 2 bits are masked off automatically).
@@ -125,6 +155,36 @@ pub(super) fn config_write(bus: u8, device: u8, func: u8, offset: u8, value: u32
         data_port.write(value);
     }
 }
+
+/// Build the 32-bit PCI config address word.
+///
+/// Bit layout:
+///   bit 31    : enable (must be 1 or the access is ignored)
+///   bits 30-24: reserved (must be 0)
+///   bits 23-16: bus number (0-255)
+///   bits 15-11: device number (0-31)
+///   bits 10-8 : function number (0-7)
+///   bits 7-2  : register offset (4-byte aligned — low 2 bits are masked off)
+///   bits 1-0  : always 0 (32-bit access)
+fn make_address(bus: u8, device: u8, func: u8, offset: u8) -> u32 {
+    (1u32 << 31)
+        | ((bus as u32) << 16)
+        | ((device as u32) << 11)
+        | ((func as u32) << 8)
+        | ((offset as u32) & 0xFC)
+}
+
+/// PCI vendor ID for Red Hat / virtio devices.
+const VIRTIO_VENDOR_ID: u16 = 0x1AF4;
+
+/// Transitional virtio-blk device ID — supports both legacy and modern transports.
+const VIRTIO_BLK_TRANSITIONAL: u16 = 0x1001;
+
+/// Non-transitional (modern-only) virtio-blk device ID.
+const VIRTIO_BLK_NON_TRANSITIONAL: u16 = 0x1042;
+
+/// Non-transitional (modern-only) virtio-net device ID.
+pub(super) const VIRTIO_NET_NON_TRANSITIONAL: u16 = 0x1041;
 
 /// Look up the human-readable name for a base class code.
 ///
@@ -189,66 +249,6 @@ pub(crate) fn enumerate() {
             );
         }
     }
-}
-
-/// PCI vendor ID for Red Hat / virtio devices.
-const VIRTIO_VENDOR_ID: u16 = 0x1AF4;
-
-/// Transitional virtio-blk device ID — supports both legacy and modern transports.
-const VIRTIO_BLK_TRANSITIONAL: u16 = 0x1001;
-
-/// Non-transitional (modern-only) virtio-blk device ID.
-const VIRTIO_BLK_NON_TRANSITIONAL: u16 = 0x1042;
-
-/// Non-transitional (modern-only) virtio-net device ID.
-pub(super) const VIRTIO_NET_NON_TRANSITIONAL: u16 = 0x1041;
-
-/// Search bus 0 for one modern virtio device ID.
-pub(super) fn find_virtio_device(device_id: u16) -> Option<PciDevice> {
-    for device in 0..DEVICES_PER_BUS {
-        for func in 0..FUNCTIONS_PER_DEVICE {
-            let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
-            let vendor_id = (vendor_word & 0xFFFF) as u16;
-            if vendor_id != VIRTIO_VENDOR_ID {
-                continue;
-            }
-            let found_device_id = (vendor_word >> 16) as u16;
-            if found_device_id == device_id {
-                return Some(PciDevice {
-                    bus: ROOT_BUS,
-                    device,
-                    func,
-                });
-            }
-        }
-    }
-    None
-}
-
-/// Search bus 0 for the virtio-blk device.
-///
-/// Returns `Some((bus, device, func))` if found, `None` if no virtio-blk
-/// device is attached. Accepts both transitional (0x1001) and non-transitional
-/// (0x1042) device IDs — QEMU exposes transitional by default.
-pub(super) fn find_virtio_blk() -> Option<(u8, u8, u8)> {
-    if let Some(dev) = find_virtio_device(VIRTIO_BLK_NON_TRANSITIONAL) {
-        return Some((dev.bus, dev.device, dev.func));
-    }
-
-    for device in 0..DEVICES_PER_BUS {
-        for func in 0..FUNCTIONS_PER_DEVICE {
-            let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
-            let vendor_id = (vendor_word & 0xFFFF) as u16;
-            if vendor_id != VIRTIO_VENDOR_ID {
-                continue;
-            }
-            let device_id = (vendor_word >> 16) as u16;
-            if device_id == VIRTIO_BLK_TRANSITIONAL {
-                return Some((ROOT_BUS, device, func));
-            }
-        }
-    }
-    None
 }
 
 /// Read all six BAR slots of a normal endpoint (PCI header type 0).

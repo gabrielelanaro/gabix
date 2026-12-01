@@ -40,7 +40,7 @@ struct PropertyMessage([u32; 8]);
 static mut MESSAGE: PropertyMessage = PropertyMessage([0; 8]);
 
 /// Caller must serialize mailbox requests: both operations share MESSAGE.
-pub unsafe fn power_on_usb() -> Option<()> {
+pub(crate) unsafe fn power_on_usb() -> Option<()> {
     let returned_state = exchange_id_value(
         SET_POWER_STATE,
         USB_HCD_DEVICE,
@@ -51,7 +51,7 @@ pub unsafe fn power_on_usb() -> Option<()> {
 
 /// Firmware owns the EMMC source clock. Query it before calculating SD dividers.
 /// Caller must serialize requests with power_on_usb: both share MESSAGE.
-pub unsafe fn emmc_clock_rate() -> Option<u32> {
+pub(crate) unsafe fn emmc_clock_rate() -> Option<u32> {
     const GET_CLOCK_RATE: u32 = 0x0003_0002;
     const EMMC_CLOCK: u32 = 1;
     // This query supplies only the clock ID; its output value starts empty.

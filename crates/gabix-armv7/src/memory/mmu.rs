@@ -31,40 +31,6 @@ const NORMAL_WRITE_BACK_SHARED: u32 =
 const NORMAL_NON_CACHEABLE: u32 = 0b001 << SECTION_TEX_SHIFT;
 static mut BOOT_LAYOUT: Option<MemoryLayout> = None;
 
-fn layout() -> MemoryLayout {
-    unsafe { core::ptr::addr_of!(BOOT_LAYOUT).read() }.expect("board memory layout installed at boot")
-}
-
-#[repr(C, align(16384))]
-struct TranslationTable([u32; SECTION_COUNT]);
-
-static mut BOOT_TABLE: TranslationTable = TranslationTable([0; SECTION_COUNT]);
-static mut MMU_PROBE: u32 = 0;
-
-/// Enable Cortex-A7 coherent requests before using the MMU or exclusive
-/// accesses. Returns whether ACTLR.SMP bit 6 remained set after the write.
-pub unsafe fn enable_smp() -> bool {
-    let mut auxiliary_control: u32;
-    asm!(
-        "mrc p15, 0, {value}, c1, c0, 1",
-        value = out(reg) auxiliary_control,
-        options(nostack)
-    );
-    auxiliary_control |= ACTLR_SMP;
-    asm!(
-        "mcr p15, 0, {value}, c1, c0, 1",
-        "isb",
-        value = in(reg) auxiliary_control,
-        options(nostack)
-    );
-    asm!(
-        "mrc p15, 0, {value}, c1, c0, 1",
-        value = out(reg) auxiliary_control,
-        options(nostack)
-    );
-    auxiliary_control & ACTLR_SMP != 0
-}
-
 /// Install a bootstrap address space in which every virtual section maps to
 /// the physical section with the same address.
 ///
@@ -110,76 +76,11 @@ pub unsafe fn enable_identity_mapping(board: MemoryLayout) -> bool {
     core::ptr::read_volatile(core::ptr::addr_of!(MMU_PROBE)) == MMU_PROBE_PATTERN
 }
 
-// Hard-coded platform ranges, independent of detected physical RAM capacity.
-// With TEX remapping disabled, the zero encoding outside RAM is Strongly-ordered.
-fn section_memory_attributes(address: u32) -> u32 {
-    let (start, end) = layout().cacheable_ram;
-    if (start..end).contains(&address) {
-        return NORMAL_WRITE_BACK_SHARED;
-    }
+#[repr(C, align(16384))]
+struct TranslationTable([u32; SECTION_COUNT]);
 
-    0
-}
-
-/// Replace the containing boot-table section with a user-writable mapping.
-/// Safety: serialize access to BOOT_TABLE and keep executing kernel code mapped.
-/// On Pi, address must belong to the intended fixed user alias range; this
-/// helper computes its physical address without validating that range.
-/// Cache maintenance below cleans the descriptor only. Changing the mapped
-/// memory's cacheability requires the caller to avoid dirty/conflicting aliases.
-pub unsafe fn allow_user_section(address: u32) {
-    let index = (address / SECTION_SIZE) as usize;
-    let table = &mut *core::ptr::addr_of_mut!(BOOT_TABLE);
-    let physical = match layout().bootstrap_user_physical_base {
-        Some(base) => base + (address & SECTION_ADDRESS_MASK) - PROCESS_BASE,
-        None => table.0[index] & SECTION_ADDRESS_MASK,
-    };
-    let descriptor = &mut table.0[index];
-    *descriptor = physical | NORMAL_NON_CACHEABLE | USER_READ_WRITE | SECTION_DESCRIPTOR;
-
-    let descriptor_address = descriptor as *mut u32 as u32;
-    let zero = 0u32;
-    asm!(
-        "mcr p15, 0, {address}, c7, c10, 1",
-        address = in(reg) descriptor_address
-    );
-    asm!("dsb");
-    asm!("mcr p15, 0, {value}, c8, c7, 0", value = in(reg) zero);
-    asm!("dsb");
-    asm!("isb");
-}
-
-/// Grant access to every section touched by this byte range. Overflow returns
-/// without changes. An unaligned zero-length range still selects its section.
-/// Safety: same exclusive table access and valid alias requirements as allow_user_section().
-pub unsafe fn allow_user_range(start: u32, len: u32) {
-    let Some(end) = start.checked_add(len) else {
-        return;
-    };
-    let mut section = start / SECTION_SIZE * SECTION_SIZE;
-    while section < end {
-        allow_user_section(section);
-        section = section.saturating_add(SECTION_SIZE);
-    }
-}
-
-// First process implementation: two fixed 2 MiB allocations. These physical
-// ranges are reserved here, separate from the kernel heap, loader and stacks.
-// Both processes see their allocation at the same virtual addresses.
-pub const PROCESS_BASE: u32 = 0x4100_0000;
-pub const PROCESS_END: u32 = 0x4120_0000;
-const PROCESS_STACK_TOP_PADDING: u32 = 16;
-pub const PROCESS_STACK_TOP: u32 = PROCESS_END - PROCESS_STACK_TOP_PADDING;
-const PROCESS_SECTION_COUNT: usize = 2;
-const PROCESS_STACK_SECTION: usize = 1;
-pub const PROCESS_COUNT: usize = 2;
-static mut PROCESS_TABLES: [TranslationTable; PROCESS_COUNT] =
-    [const { TranslationTable([0; SECTION_COUNT]) }; PROCESS_COUNT];
-
-pub fn process_physical_base(id: usize) -> u32 {
-    assert!(id < PROCESS_COUNT);
-    layout().process_physical_base + id as u32 * PROCESS_SECTION_COUNT as u32 * SECTION_SIZE
-}
+static mut BOOT_TABLE: TranslationTable = TranslationTable([0; SECTION_COUNT]);
+static mut MMU_PROBE: u32 = 0;
 
 /// Build a private address space. Kernel/device mappings stay privileged.
 /// Only the two process sections grant user access; its stack is execute-never.
@@ -187,7 +88,7 @@ pub fn process_physical_base(id: usize) -> u32 {
 /// Privileged identity aliases to process RAM remain cacheable. Callers must
 /// avoid accessing that RAM through conflicting cached/noncacheable aliases;
 /// constructing these tables does not clean the process payload's cache lines.
-pub unsafe fn prepare_process_table(id: usize) {
+pub(crate) unsafe fn prepare_process_table(id: usize) {
     assert!(id < PROCESS_COUNT);
     let table = core::ptr::addr_of_mut!(PROCESS_TABLES)
         .cast::<TranslationTable>()
@@ -220,12 +121,111 @@ pub unsafe fn prepare_process_table(id: usize) {
     asm!("dsb sy");
 }
 
+// Hard-coded platform ranges, independent of detected physical RAM capacity.
+// With TEX remapping disabled, the zero encoding outside RAM is Strongly-ordered.
+fn section_memory_attributes(address: u32) -> u32 {
+    let (start, end) = layout().cacheable_ram;
+    if (start..end).contains(&address) {
+        return NORMAL_WRITE_BACK_SHARED;
+    }
+
+    0
+}
+
+/// Grant access to every section touched by this byte range. Overflow returns
+/// without changes. An unaligned zero-length range still selects its section.
+/// Safety: same exclusive table access and valid alias requirements as allow_user_section().
+pub(crate) unsafe fn allow_user_range(start: u32, len: u32) {
+    let Some(end) = start.checked_add(len) else {
+        return;
+    };
+    let mut section = start / SECTION_SIZE * SECTION_SIZE;
+    while section < end {
+        allow_user_section(section);
+        section = section.saturating_add(SECTION_SIZE);
+    }
+}
+
+/// Replace the containing boot-table section with a user-writable mapping.
+/// Safety: serialize access to BOOT_TABLE and keep executing kernel code mapped.
+/// On Pi, address must belong to the intended fixed user alias range; this
+/// helper computes its physical address without validating that range.
+/// Cache maintenance below cleans the descriptor only. Changing the mapped
+/// memory's cacheability requires the caller to avoid dirty/conflicting aliases.
+pub unsafe fn allow_user_section(address: u32) {
+    let index = (address / SECTION_SIZE) as usize;
+    let table = &mut *core::ptr::addr_of_mut!(BOOT_TABLE);
+    let physical = match layout().bootstrap_user_physical_base {
+        Some(base) => base + (address & SECTION_ADDRESS_MASK) - PROCESS_BASE,
+        None => table.0[index] & SECTION_ADDRESS_MASK,
+    };
+    let descriptor = &mut table.0[index];
+    *descriptor = physical | NORMAL_NON_CACHEABLE | USER_READ_WRITE | SECTION_DESCRIPTOR;
+
+    let descriptor_address = descriptor as *mut u32 as u32;
+    let zero = 0u32;
+    asm!(
+        "mcr p15, 0, {address}, c7, c10, 1",
+        address = in(reg) descriptor_address
+    );
+    asm!("dsb");
+    asm!("mcr p15, 0, {value}, c8, c7, 0", value = in(reg) zero);
+    asm!("dsb");
+    asm!("isb");
+}
+
+pub fn process_physical_base(id: usize) -> u32 {
+    assert!(id < PROCESS_COUNT);
+    layout().process_physical_base + id as u32 * PROCESS_SECTION_COUNT as u32 * SECTION_SIZE
+}
+
+// First process implementation: two fixed 2 MiB allocations. These physical
+// ranges are reserved here, separate from the kernel heap, loader and stacks.
+// Both processes see their allocation at the same virtual addresses.
+pub const PROCESS_BASE: u32 = 0x4100_0000;
+pub const PROCESS_END: u32 = 0x4120_0000;
+const PROCESS_STACK_TOP_PADDING: u32 = 16;
+pub(crate) const PROCESS_STACK_TOP: u32 = PROCESS_END - PROCESS_STACK_TOP_PADDING;
+const PROCESS_SECTION_COUNT: usize = 2;
+const PROCESS_STACK_SECTION: usize = 1;
+pub(crate) const PROCESS_COUNT: usize = 2;
+static mut PROCESS_TABLES: [TranslationTable; PROCESS_COUNT] =
+    [const { TranslationTable([0; SECTION_COUNT]) }; PROCESS_COUNT];
+
+fn layout() -> MemoryLayout {
+    unsafe { core::ptr::addr_of!(BOOT_LAYOUT).read() }.expect("board memory layout installed at boot")
+}
+
+/// Enable Cortex-A7 coherent requests before using the MMU or exclusive
+/// accesses. Returns whether ACTLR.SMP bit 6 remained set after the write.
+pub unsafe fn enable_smp() -> bool {
+    let mut auxiliary_control: u32;
+    asm!(
+        "mrc p15, 0, {value}, c1, c0, 1",
+        value = out(reg) auxiliary_control,
+        options(nostack)
+    );
+    auxiliary_control |= ACTLR_SMP;
+    asm!(
+        "mcr p15, 0, {value}, c1, c0, 1",
+        "isb",
+        value = in(reg) auxiliary_control,
+        options(nostack)
+    );
+    asm!(
+        "mrc p15, 0, {value}, c1, c0, 1",
+        value = out(reg) auxiliary_control,
+        options(nostack)
+    );
+    auxiliary_control & ACTLR_SMP != 0
+}
+
 /// Select a process's mappings, or the boot mappings for the dispatcher.
 /// Single core, IRQs masked. All tables map kernel code/stacks identically.
 /// Every change invalidates local translations; process ASIDs are not assigned.
 /// The selected table must already be initialized and cleaned. This performs no
 /// remote-core invalidation and does not normalize other CPU control settings.
-pub unsafe fn activate_process(id: Option<usize>) {
+pub(crate) unsafe fn activate_process(id: Option<usize>) {
     let table = match id {
         Some(id) => {
             assert!(id < PROCESS_COUNT);
@@ -248,7 +248,7 @@ pub unsafe fn activate_process(id: Option<usize>) {
 
 /// Check only the fixed virtual interval and addition overflow. This does not
 /// inspect mappings or permissions. A zero-length range at PROCESS_END is valid.
-pub fn process_range_is_valid(address: u32, length: u32) -> bool {
+pub(crate) fn process_range_is_valid(address: u32, length: u32) -> bool {
     address >= PROCESS_BASE
         && address
             .checked_add(length)
@@ -259,7 +259,7 @@ pub fn process_range_is_valid(address: u32, length: u32) -> bool {
 /// instruction-cache entries before executing it (including reused VA entries).
 /// Safety: caller must finish writing code and exclude concurrent execution.
 /// This does not clean a dirty data-cache alias of the code.
-pub unsafe fn synchronize_process_code() {
+pub(crate) unsafe fn synchronize_process_code() {
     asm!("dsb sy", "mcr p15, 0, {zero}, c7, c5, 0", "dsb sy", "isb", zero = in(reg) 0u32);
 }
 

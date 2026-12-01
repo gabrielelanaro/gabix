@@ -91,13 +91,43 @@ enum UploadTarget {
     Kernel(KernelTarget),
 }
 
-impl UploadTarget {
-    fn data_sector(&self) -> u64 {
-        match self {
-            Self::Staging => DATA_SECTOR,
-            Self::Kernel(target) => target.image_sector(),
+/// Handle an update datagram before ordinary network traffic.
+pub fn handle_frame(
+    session: &gabix_kernel::net::dhcp_client::DhcpSession,
+    device: &mut impl gabix_kernel::device::FrameDevice,
+    bytes: &[u8],
+    receiver: &mut Receiver,
+) -> bool {
+    use gabix_kernel::net::stack::MAX_FRAME_LEN;
+    let interface = session.interface();
+    let Some(datagram) = interface.receive_udp(bytes) else {
+        return false;
+    };
+    if !session.is_configured()
+        || datagram.destination_ip != interface.address()
+        || datagram.destination_port != PORT
+    {
+        return false;
+    }
+    let mut payload = [0; 584];
+    if let Some(length) = receiver.handle(
+        (datagram.source_ip, datagram.source_port),
+        datagram.payload,
+        &mut payload,
+    ) {
+        let mut frame = [0; MAX_FRAME_LEN];
+        if let Some(frame_length) = interface.write_udp(
+            datagram.source_mac,
+            datagram.source_ip,
+            PORT,
+            datagram.source_port,
+            &payload[..length],
+            &mut frame,
+        ) {
+            receiver.transmitted(device.transmit(&frame[..frame_length]));
         }
     }
+    true
 }
 
 pub struct Receiver {
@@ -506,7 +536,7 @@ impl Receiver {
         OK
     }
 
-    pub fn maintenance(&mut self, critical: bool) {
+    pub(crate) fn maintenance(&mut self, critical: bool) {
         let now = crate::drivers::timer::uptime_millis();
         self.journal.drain(&mut self.card, now, critical);
         if self.reboot_at.map(|at| now >= at).unwrap_or(false) {
@@ -515,7 +545,7 @@ impl Receiver {
         }
     }
 
-    pub fn transmitted(&mut self, success: bool) {
+    pub(crate) fn transmitted(&mut self, success: bool) {
         if !success {
             self.tx_failures = self.tx_failures.saturating_add(1);
         }
@@ -615,7 +645,7 @@ impl Receiver {
         }
     }
 
-    pub fn confirm_boot(&mut self) -> bool {
+    pub(crate) fn confirm_boot(&mut self) -> bool {
         crate::boot::trial::confirm(&mut self.card)
     }
 
@@ -632,45 +662,15 @@ impl Receiver {
     }
 }
 
-fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-}
-
-/// Handle an update datagram before ordinary network traffic.
-pub fn handle_frame(
-    session: &gabix_kernel::net::dhcp_client::DhcpSession,
-    device: &mut impl gabix_kernel::device::FrameDevice,
-    bytes: &[u8],
-    receiver: &mut Receiver,
-) -> bool {
-    use gabix_kernel::net::stack::MAX_FRAME_LEN;
-    let interface = session.interface();
-    let Some(datagram) = interface.receive_udp(bytes) else {
-        return false;
-    };
-    if !session.is_configured()
-        || datagram.destination_ip != interface.address()
-        || datagram.destination_port != PORT
-    {
-        return false;
-    }
-    let mut payload = [0; 584];
-    if let Some(length) = receiver.handle(
-        (datagram.source_ip, datagram.source_port),
-        datagram.payload,
-        &mut payload,
-    ) {
-        let mut frame = [0; MAX_FRAME_LEN];
-        if let Some(frame_length) = interface.write_udp(
-            datagram.source_mac,
-            datagram.source_ip,
-            PORT,
-            datagram.source_port,
-            &payload[..length],
-            &mut frame,
-        ) {
-            receiver.transmitted(device.transmit(&frame[..frame_length]));
+impl UploadTarget {
+    fn data_sector(&self) -> u64 {
+        match self {
+            Self::Staging => DATA_SECTOR,
+            Self::Kernel(target) => target.image_sector(),
         }
     }
-    true
+}
+
+fn word(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
 }

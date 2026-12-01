@@ -158,7 +158,7 @@ impl NetworkInterface {
         )
     }
 
-    pub fn write_udp_from(
+    pub(crate) fn write_udp_from(
         &self,
         source_ip: [u8; 4],
         destination_mac: [u8; 6],

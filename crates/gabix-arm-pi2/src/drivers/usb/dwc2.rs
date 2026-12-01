@@ -147,7 +147,7 @@ pub struct Dwc2(());
 
 impl Dwc2 {
     /// Snapshot the most recent channel result for a failed device operation.
-    pub fn channel_status(&self) -> [u32; 4] {
+    pub(crate) fn channel_status(&self) -> [u32; 4] {
         unsafe {
             [
                 read32(CHANNEL_BASE + HCINT),
@@ -196,7 +196,7 @@ impl Dwc2 {
         self.enumerate_device(ROOT_DEVICE_ADDRESS)
     }
 
-    pub unsafe fn enumerate_hub_child(&mut self, hub: UsbDevice) -> Option<UsbDevice> {
+    pub(crate) unsafe fn enumerate_hub_child(&mut self, hub: UsbDevice) -> Option<UsbDevice> {
         self.enumerate_hub_child_diagnostic(hub).ok()
     }
 
@@ -395,55 +395,6 @@ impl Dwc2 {
         })
     }
 
-    pub unsafe fn control_read(
-        &mut self,
-        device: UsbDevice,
-        request_type: u8,
-        request: u8,
-        value: u16,
-        index: u16,
-        out: &mut [u8],
-    ) -> Option<usize> {
-        self.control_in(
-            device.address,
-            device.max_packet_size,
-            SetupPacket::new(request_type, request, value, index, out.len() as u16),
-            out,
-        )
-    }
-
-    unsafe fn control_write_no_data(
-        &mut self,
-        device: UsbDevice,
-        request_type: u8,
-        request: u8,
-        value: u16,
-        index: u16,
-    ) -> Option<()> {
-        self.control_no_data(
-            device.address,
-            device.max_packet_size,
-            SetupPacket::new(request_type, request, value, index, 0),
-        )
-    }
-
-    pub unsafe fn control_write(
-        &mut self,
-        device: UsbDevice,
-        request_type: u8,
-        request: u8,
-        value: u16,
-        index: u16,
-        bytes: &[u8],
-    ) -> Option<()> {
-        self.control_out(
-            device.address,
-            device.max_packet_size,
-            SetupPacket::new(request_type, request, value, index, bytes.len() as u16),
-            bytes,
-        )
-    }
-
     pub(crate) unsafe fn configure_bulk_device(
         &mut self,
         device: UsbDevice,
@@ -491,6 +442,55 @@ impl Dwc2 {
             address: device.address,
             endpoints,
         })
+    }
+
+    pub(crate) unsafe fn control_read(
+        &mut self,
+        device: UsbDevice,
+        request_type: u8,
+        request: u8,
+        value: u16,
+        index: u16,
+        out: &mut [u8],
+    ) -> Option<usize> {
+        self.control_in(
+            device.address,
+            device.max_packet_size,
+            SetupPacket::new(request_type, request, value, index, out.len() as u16),
+            out,
+        )
+    }
+
+    unsafe fn control_write_no_data(
+        &mut self,
+        device: UsbDevice,
+        request_type: u8,
+        request: u8,
+        value: u16,
+        index: u16,
+    ) -> Option<()> {
+        self.control_no_data(
+            device.address,
+            device.max_packet_size,
+            SetupPacket::new(request_type, request, value, index, 0),
+        )
+    }
+
+    pub(crate) unsafe fn control_write(
+        &mut self,
+        device: UsbDevice,
+        request_type: u8,
+        request: u8,
+        value: u16,
+        index: u16,
+        bytes: &[u8],
+    ) -> Option<()> {
+        self.control_out(
+            device.address,
+            device.max_packet_size,
+            SetupPacket::new(request_type, request, value, index, bytes.len() as u16),
+            bytes,
+        )
     }
 
     pub(crate) unsafe fn bulk_out(
@@ -827,6 +827,18 @@ unsafe fn transfer(
     None
 }
 
+/// A timed-out transfer may still own the caller's memory. Returning while
+/// DMA remains active would let hardware overwrite a reused stack buffer.
+unsafe fn stop_channel_before_returning() {
+    if channel_is_enabled() {
+        request_channel_halt();
+        if wait_until(|| !channel_is_enabled()).is_none() {
+            // Keep the transfer's stack frame alive until watchdog recovery.
+            panic!("USB channel did not halt; DMA buffer cannot be released");
+        }
+    }
+}
+
 unsafe fn channel_is_enabled() -> bool {
     read32(CHANNEL_BASE + HCCHAR) & CHANNEL_ENABLE != 0
 }
@@ -840,18 +852,6 @@ unsafe fn request_channel_halt() {
         CHANNEL_BASE + HCCHAR,
         configuration | CHANNEL_DISABLE | CHANNEL_ENABLE,
     );
-}
-
-/// A timed-out transfer may still own the caller's memory. Returning while
-/// DMA remains active would let hardware overwrite a reused stack buffer.
-unsafe fn stop_channel_before_returning() {
-    if channel_is_enabled() {
-        request_channel_halt();
-        if wait_until(|| !channel_is_enabled()).is_none() {
-            // Keep the transfer's stack frame alive until watchdog recovery.
-            panic!("USB channel did not halt; DMA buffer cannot be released");
-        }
-    }
 }
 
 // OUT: write dirty CPU cache lines back before the controller reads RAM.
@@ -925,13 +925,6 @@ unsafe fn port_value() -> u32 {
     read32(HPRT) & !PORT_WRITE_TO_CLEAR
 }
 
-unsafe fn delay_us(microseconds: u32) {
-    let start = core::ptr::read_volatile(SYSTEM_TIMER_LOW);
-    while core::ptr::read_volatile(SYSTEM_TIMER_LOW).wrapping_sub(start) < microseconds {
-        core::hint::spin_loop();
-    }
-}
-
 #[cfg(feature = "pi-hardware")]
 unsafe fn initialize_hardware() -> Option<()> {
     use hardware_setup::*;
@@ -987,6 +980,13 @@ unsafe fn initialize_hardware() -> Option<()> {
     wait_until(|| read32(GRSTCTL) & RESET_RX_FIFO == 0)?;
     delay_us(FIFO_FLUSH_SETTLE_US);
     Some(())
+}
+
+unsafe fn delay_us(microseconds: u32) {
+    let start = core::ptr::read_volatile(SYSTEM_TIMER_LOW);
+    while core::ptr::read_volatile(SYSTEM_TIMER_LOW).wrapping_sub(start) < microseconds {
+        core::hint::spin_loop();
+    }
 }
 
 #[cfg(feature = "pi-hardware")]

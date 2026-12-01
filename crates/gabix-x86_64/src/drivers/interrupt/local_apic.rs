@@ -40,7 +40,7 @@ pub fn init() {
 }
 
 /// Acknowledge the current Local-APIC-delivered interrupt.
-pub fn end_of_interrupt() {
+pub(crate) fn end_of_interrupt() {
     let base = APIC_VIRT_BASE.load(Ordering::Acquire);
     assert_ne!(base, 0, "Local APIC EOI before apic::init");
     unsafe { write_volatile((base + EOI_OFFSET) as *mut u32, EOI_ACKNOWLEDGE) };
@@ -49,4 +49,4 @@ pub fn end_of_interrupt() {
 /// Physical-destination MSI address for APIC ID 0 (our single-CPU setup).
 /// Destination and routing bits are zero; each device supplies its vector
 /// separately in the MSI message data field.
-pub const MSI_ADDRESS: u32 = MSI_ADDRESS_PREFIX;
+pub(crate) const MSI_ADDRESS: u32 = MSI_ADDRESS_PREFIX;

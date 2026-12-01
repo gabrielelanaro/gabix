@@ -23,6 +23,29 @@ pub fn mbr_partition_start(device: &mut impl BlockDevice, partition_type: u8) ->
     primary_partition(device, partition_type).map(|(start, _)| start)
 }
 
+impl<D: BlockDevice> OffsetBlockDevice<D> {
+    /// Select a partition whose entire extent lies on the device.
+    pub fn from_primary(mut device: D, partition_type: u8, capacity: u64) -> Option<Self> {
+        let (start_sector, sectors) = primary_partition(&mut device, partition_type)?;
+        if sectors == 0 || start_sector.checked_add(sectors)? > capacity {
+            return None;
+        }
+        Some(Self {
+            device,
+            start_sector,
+            sectors,
+        })
+    }
+}
+
+/// Translate filesystem sector numbers to whole-device sector numbers.
+/// A view created from an MBR entry confines reads to that partition.
+pub struct OffsetBlockDevice<D> {
+    device: D,
+    start_sector: u64,
+    sectors: u64,
+}
+
 fn primary_partition(device: &mut impl BlockDevice, partition_type: u8) -> Option<(u64, u64)> {
     let mbr = device.read_sector(MBR_SECTOR);
     if mbr[MBR_SIGNATURE_OFFSET..MBR_SIGNATURE_OFFSET + MBR_SIGNATURE.len()] != MBR_SIGNATURE {
@@ -52,14 +75,6 @@ fn primary_partition(device: &mut impl BlockDevice, partition_type: u8) -> Optio
     None
 }
 
-/// Translate filesystem sector numbers to whole-device sector numbers.
-/// A view created from an MBR entry confines reads to that partition.
-pub struct OffsetBlockDevice<D> {
-    device: D,
-    start_sector: u64,
-    sectors: u64,
-}
-
 impl<D> OffsetBlockDevice<D> {
     pub fn new(device: D, start_sector: u64) -> Self {
         Self {
@@ -67,21 +82,6 @@ impl<D> OffsetBlockDevice<D> {
             start_sector,
             sectors: u64::MAX,
         }
-    }
-}
-
-impl<D: BlockDevice> OffsetBlockDevice<D> {
-    /// Select a partition whose entire extent lies on the device.
-    pub fn from_primary(mut device: D, partition_type: u8, capacity: u64) -> Option<Self> {
-        let (start_sector, sectors) = primary_partition(&mut device, partition_type)?;
-        if sectors == 0 || start_sector.checked_add(sectors)? > capacity {
-            return None;
-        }
-        Some(Self {
-            device,
-            start_sector,
-            sectors,
-        })
     }
 }
 

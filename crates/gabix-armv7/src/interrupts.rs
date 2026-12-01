@@ -10,6 +10,12 @@ pub struct IrqGuard {
     irq_was_enabled: bool,
 }
 
+impl gabix_kernel::sync::InterruptGuard for IrqGuard {
+    fn enter() -> Self {
+        Self::enter()
+    }
+}
+
 impl IrqGuard {
     pub fn enter() -> Self {
         let status: u32;
@@ -20,12 +26,6 @@ impl IrqGuard {
         Self {
             irq_was_enabled: status & (1 << 7) == 0,
         }
-    }
-}
-
-impl gabix_kernel::sync::InterruptGuard for IrqGuard {
-    fn enter() -> Self {
-        Self::enter()
     }
 }
 

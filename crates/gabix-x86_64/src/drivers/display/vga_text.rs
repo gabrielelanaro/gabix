@@ -77,7 +77,27 @@ pub(crate) struct Writer {
     buffer: &'static mut Buffer,
 }
 
+/// Implementing `core::fmt::Write` lets us use `core::write!(writer, ...)`
+/// and therefore `format_args!` from the print!/println! macros.
+impl fmt::Write for Writer {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.write_string(s);
+        Ok(())
+    }
+}
+
 impl Writer {
+    /// Write printable ASCII and newlines. Each other input byte becomes glyph
+    /// 0xfe; a multi-byte UTF-8 character therefore produces multiple replacements.
+    fn write_string(&mut self, s: &str) {
+        for byte in s.bytes() {
+            match byte {
+                0x20..=0x7e | b'\n' => self.write_byte(byte),
+                _ => self.write_byte(REPLACEMENT_GLYPH),
+            }
+        }
+    }
+
     /// Write a single ASCII byte. Handles `\n` (newline) and column wrap.
     fn write_byte(&mut self, byte: u8) {
         match byte {
@@ -107,17 +127,6 @@ impl Writer {
         }
     }
 
-    /// Write printable ASCII and newlines. Each other input byte becomes glyph
-    /// 0xfe; a multi-byte UTF-8 character therefore produces multiple replacements.
-    fn write_string(&mut self, s: &str) {
-        for byte in s.bytes() {
-            match byte {
-                0x20..=0x7e | b'\n' => self.write_byte(byte),
-                _ => self.write_byte(REPLACEMENT_GLYPH),
-            }
-        }
-    }
-
     /// Scroll the whole buffer up by one row and reset to column 0.
     fn new_line(&mut self) {
         for row in 1..BUFFER_HEIGHT {
@@ -143,15 +152,6 @@ impl Writer {
                 ptr::write_volatile(&mut self.buffer.chars[row][col], blank);
             }
         }
-    }
-}
-
-/// Implementing `core::fmt::Write` lets us use `core::write!(writer, ...)`
-/// and therefore `format_args!` from the print!/println! macros.
-impl fmt::Write for Writer {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.write_string(s);
-        Ok(())
     }
 }
 

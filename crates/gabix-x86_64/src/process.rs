@@ -30,26 +30,30 @@ const PROCESS_NAME_MAX: usize = 32;
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Pid(u64);
 
-impl Pid {
-    /// The kernel's first process — the one booting the system.
-    pub(crate) const ZERO: Pid = Pid(0);
-
-    /// Decode an existing PID from an ABI register or atomic storage.
-    pub(crate) const fn from_raw(value: u64) -> Self {
-        Pid(value)
-    }
-
-    /// The raw `u64` form. Used where the syscall ABI hands a pid back
-    /// to user code as a plain integer (`sys_getpid`, `sys_fork`).
-    pub(crate) const fn as_u64(self) -> u64 {
-        self.0
-    }
+/// Register the kernel's first process as PID 0 during task initialization.
+/// The boot process owns the bootloader's address space, obtained through
+/// `AddressSpace::from_current`.
+/// It has no parent and starts with an empty descriptor table.
+/// The matching Task registered by task::init_main refers to this PID.
+pub(crate) fn init() {
+    crate::arch::interrupts::without_interrupts(|| {
+        let mut table = PROCESS_TABLE.lock();
+        let boot = Process::new("main", None, AddressSpace::from_current(), FdTable::new());
+        let pid = table.allocate(boot);
+        // The boot process is, by construction, the first allocation.
+        assert_eq!(pid, Pid::ZERO, "boot process must be PID 0");
+        println!("[process] boot process registered as PID 0");
+    });
 }
 
-impl core::fmt::Display for Pid {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        core::fmt::Display::fmt(&self.0, f)
-    }
+pub(crate) fn allocate_kernel_task(name: &str, parent: Pid) -> Pid {
+    let mut table = PROCESS_TABLE.lock();
+    table.allocate(Process::new(
+        name,
+        Some(parent),
+        AddressSpace::from_current(),
+        FdTable::new(),
+    ))
 }
 
 // ============================================================
@@ -65,44 +69,34 @@ struct ProcessName {
     len: usize,
 }
 
-impl ProcessName {
-    const fn empty() -> Self {
-        ProcessName {
-            bytes: [0; PROCESS_NAME_MAX],
-            len: 0,
-        }
-    }
-
-    fn new(name: &str) -> Self {
-        let mut process_name = ProcessName::empty();
-        process_name.set(name);
-        process_name
-    }
-
-    /// Keep at most PROCESS_NAME_MAX bytes. Truncation currently uses a byte
-    /// boundary, which can split a UTF-8 character; see as_str's limitation.
-    fn set(&mut self, name: &str) {
-        let bytes = name.as_bytes();
-        let len = bytes.len().min(PROCESS_NAME_MAX);
-        self.bytes[..len].copy_from_slice(&bytes[..len]);
-        if len < PROCESS_NAME_MAX {
-            self.bytes[len..].fill(0);
-        }
-        self.len = len;
-    }
-
-    fn as_str(&self) -> &str {
-        // TODO: set() can truncate inside a UTF-8 character, so this unchecked
-        // conversion is only valid when the retained prefix ends on a character
-        // boundary. Existing ASCII names satisfy it; arbitrary names may not.
-        unsafe { core::str::from_utf8_unchecked(&self.bytes[..self.len]) }
-    }
+/// Reserve a PID so fork can derive stack locations before cloning memory.
+pub(crate) fn allocate_fork_child(parent: Pid) -> Pid {
+    let mut table = PROCESS_TABLE.lock();
+    let fd_table = table
+        .get(parent)
+        .expect("allocate_fork_child: parent process missing")
+        .fd_table
+        .clone_shallow();
+    table.allocate(Process::new(
+        "fork-child",
+        Some(parent),
+        AddressSpace::from_current(),
+        fd_table,
+    ))
 }
 
-impl core::fmt::Display for ProcessName {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.as_str())
-    }
+/// Store the forked address space after the caller maps and clones both stacks.
+pub(crate) fn finish_fork(parent: Pid, child: Pid, address_space: AddressSpace) {
+    let mut table = PROCESS_TABLE.lock();
+    table
+        .get_mut(child)
+        .expect("finish_fork: child process missing")
+        .address_space = address_space;
+    table
+        .get_mut(parent)
+        .expect("finish_fork: parent process missing")
+        .children
+        .push(child);
 }
 
 /// Process resources stored in ProcessTable and selected by a Task's PID.
@@ -128,22 +122,16 @@ struct Process {
     fd_table: FdTable,
 }
 
-impl Process {
-    fn new(
-        name: &str,
-        parent: Option<Pid>,
-        address_space: AddressSpace,
-        fd_table: FdTable,
-    ) -> Self {
-        Process {
-            parent,
-            children: Vec::new(),
-            exit_status: None,
-            name: ProcessName::new(name),
-            address_space,
-            fd_table,
-        }
-    }
+pub(crate) fn record_exit(pid: Pid, exit_status: i64) -> Option<Pid> {
+    let (parent, old_fd_table) = {
+        let mut table = PROCESS_TABLE.lock();
+        let process = table.get_mut(pid).expect("record_exit: process missing");
+        process.exit_status = Some(exit_status);
+        let old_fd_table = core::mem::replace(&mut process.fd_table, FdTable::new());
+        (process.parent, old_fd_table)
+    };
+    drop(old_fd_table);
+    parent
 }
 
 // ============================================================
@@ -157,6 +145,74 @@ struct ProcessTable {
     /// Slots indexed by pid. `None` once the process that lived here
     /// has been reaped.
     processes: Vec<Option<Process>>,
+}
+
+/// Reap the first matching child in the scheduler's zombie order.
+pub(crate) fn reap_zombie_child(
+    parent: Pid,
+    zombies: impl IntoIterator<Item = Pid>,
+    matches: impl Fn(Pid) -> bool,
+) -> Option<(Pid, i64)> {
+    let mut table = PROCESS_TABLE.lock();
+    let pid = zombies.into_iter().find(|&pid| {
+        table
+            .get(pid)
+            .is_some_and(|process| process.parent == Some(parent) && matches(pid))
+    })?;
+    let child = table
+        .remove(pid)
+        .expect("reap_zombie_child: child disappeared");
+    table
+        .get_mut(parent)
+        .expect("reap_zombie_child: parent process missing")
+        .children
+        .retain(|&child| child != pid);
+    Some((pid, child.exit_status.unwrap_or(0)))
+}
+
+lazy_static! {
+    /// The kernel's one process table. Mirrors the `SCHEDULER` pattern:
+    /// an `IrqMutex` behind `lazy_static!`. The guard disables interrupts
+    /// before acquiring the spinlock and restores the previous IF state
+    /// after unlocking, so timer preemption cannot strand the lock owner.
+    static ref PROCESS_TABLE: IrqMutex<ProcessTable> = IrqMutex::new(ProcessTable::new());
+}
+
+pub(crate) fn has_child(parent: Pid, matches: impl Fn(Pid) -> bool) -> bool {
+    PROCESS_TABLE
+        .lock()
+        .get(parent)
+        .expect("has_child: parent process missing")
+        .children
+        .iter()
+        .copied()
+        .any(matches)
+}
+
+pub(crate) fn with_fd_table<R>(pid: Pid, f: impl FnOnce(&mut FdTable) -> R) -> R {
+    let mut table = PROCESS_TABLE.lock();
+    let process = table.get_mut(pid).expect("with_fd_table: process missing");
+    f(&mut process.fd_table)
+}
+
+pub(crate) fn pml4_frame(pid: Pid) -> PhysFrame {
+    PROCESS_TABLE
+        .lock()
+        .get(pid)
+        .expect("pml4_frame: process missing")
+        .address_space
+        .pml4_frame()
+}
+
+pub(crate) fn replace_address_space(pid: Pid, new_as: AddressSpace, new_name: &str) -> PhysFrame {
+    let mut table = PROCESS_TABLE.lock();
+    let process = table
+        .get_mut(pid)
+        .expect("replace_address_space: process missing");
+    process.address_space = new_as;
+    process.name.set(new_name);
+    println!("[process] pid={} exec: now \"{}\"", pid, process.name);
+    process.address_space.pml4_frame()
 }
 
 impl ProcessTable {
@@ -198,138 +254,82 @@ impl ProcessTable {
     }
 }
 
-lazy_static! {
-    /// The kernel's one process table. Mirrors the `SCHEDULER` pattern:
-    /// an `IrqMutex` behind `lazy_static!`. The guard disables interrupts
-    /// before acquiring the spinlock and restores the previous IF state
-    /// after unlocking, so timer preemption cannot strand the lock owner.
-    static ref PROCESS_TABLE: IrqMutex<ProcessTable> = IrqMutex::new(ProcessTable::new());
+impl Pid {
+    /// The kernel's first process — the one booting the system.
+    pub(crate) const ZERO: Pid = Pid(0);
+
+    /// Decode an existing PID from an ABI register or atomic storage.
+    pub(crate) const fn from_raw(value: u64) -> Self {
+        Pid(value)
+    }
+
+    /// The raw `u64` form. Used where the syscall ABI hands a pid back
+    /// to user code as a plain integer (`sys_getpid`, `sys_fork`).
+    pub(crate) const fn as_u64(self) -> u64 {
+        self.0
+    }
 }
 
-/// Register the kernel's first process as PID 0 during task initialization.
-/// The boot process owns the bootloader's address space, obtained through
-/// `AddressSpace::from_current`.
-/// It has no parent and starts with an empty descriptor table.
-/// The matching Task registered by task::init_main refers to this PID.
-pub(crate) fn init() {
-    crate::arch::interrupts::without_interrupts(|| {
-        let mut table = PROCESS_TABLE.lock();
-        let boot = Process::new("main", None, AddressSpace::from_current(), FdTable::new());
-        let pid = table.allocate(boot);
-        // The boot process is, by construction, the first allocation.
-        assert_eq!(pid, Pid::ZERO, "boot process must be PID 0");
-        println!("[process] boot process registered as PID 0");
-    });
+impl core::fmt::Display for Pid {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Display::fmt(&self.0, f)
+    }
 }
 
-pub(crate) fn allocate_kernel_task(name: &str, parent: Pid) -> Pid {
-    let mut table = PROCESS_TABLE.lock();
-    table.allocate(Process::new(
-        name,
-        Some(parent),
-        AddressSpace::from_current(),
-        FdTable::new(),
-    ))
+impl core::fmt::Display for ProcessName {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
-/// Reserve a PID so fork can derive stack locations before cloning memory.
-pub(crate) fn allocate_fork_child(parent: Pid) -> Pid {
-    let mut table = PROCESS_TABLE.lock();
-    let fd_table = table
-        .get(parent)
-        .expect("allocate_fork_child: parent process missing")
-        .fd_table
-        .clone_shallow();
-    table.allocate(Process::new(
-        "fork-child",
-        Some(parent),
-        AddressSpace::from_current(),
-        fd_table,
-    ))
+impl Process {
+    fn new(
+        name: &str,
+        parent: Option<Pid>,
+        address_space: AddressSpace,
+        fd_table: FdTable,
+    ) -> Self {
+        Process {
+            parent,
+            children: Vec::new(),
+            exit_status: None,
+            name: ProcessName::new(name),
+            address_space,
+            fd_table,
+        }
+    }
 }
 
-/// Store the forked address space after the caller maps and clones both stacks.
-pub(crate) fn finish_fork(parent: Pid, child: Pid, address_space: AddressSpace) {
-    let mut table = PROCESS_TABLE.lock();
-    table
-        .get_mut(child)
-        .expect("finish_fork: child process missing")
-        .address_space = address_space;
-    table
-        .get_mut(parent)
-        .expect("finish_fork: parent process missing")
-        .children
-        .push(child);
-}
+impl ProcessName {
+    fn new(name: &str) -> Self {
+        let mut process_name = ProcessName::empty();
+        process_name.set(name);
+        process_name
+    }
 
-pub(crate) fn record_exit(pid: Pid, exit_status: i64) -> Option<Pid> {
-    let (parent, old_fd_table) = {
-        let mut table = PROCESS_TABLE.lock();
-        let process = table.get_mut(pid).expect("record_exit: process missing");
-        process.exit_status = Some(exit_status);
-        let old_fd_table = core::mem::replace(&mut process.fd_table, FdTable::new());
-        (process.parent, old_fd_table)
-    };
-    drop(old_fd_table);
-    parent
-}
+    const fn empty() -> Self {
+        ProcessName {
+            bytes: [0; PROCESS_NAME_MAX],
+            len: 0,
+        }
+    }
 
-/// Reap the first matching child in the scheduler's zombie order.
-pub(crate) fn reap_zombie_child(
-    parent: Pid,
-    zombies: impl IntoIterator<Item = Pid>,
-    matches: impl Fn(Pid) -> bool,
-) -> Option<(Pid, i64)> {
-    let mut table = PROCESS_TABLE.lock();
-    let pid = zombies.into_iter().find(|&pid| {
-        table
-            .get(pid)
-            .is_some_and(|process| process.parent == Some(parent) && matches(pid))
-    })?;
-    let child = table
-        .remove(pid)
-        .expect("reap_zombie_child: child disappeared");
-    table
-        .get_mut(parent)
-        .expect("reap_zombie_child: parent process missing")
-        .children
-        .retain(|&child| child != pid);
-    Some((pid, child.exit_status.unwrap_or(0)))
-}
+    /// Keep at most PROCESS_NAME_MAX bytes. Truncation currently uses a byte
+    /// boundary, which can split a UTF-8 character; see as_str's limitation.
+    fn set(&mut self, name: &str) {
+        let bytes = name.as_bytes();
+        let len = bytes.len().min(PROCESS_NAME_MAX);
+        self.bytes[..len].copy_from_slice(&bytes[..len]);
+        if len < PROCESS_NAME_MAX {
+            self.bytes[len..].fill(0);
+        }
+        self.len = len;
+    }
 
-pub(crate) fn has_child(parent: Pid, matches: impl Fn(Pid) -> bool) -> bool {
-    PROCESS_TABLE
-        .lock()
-        .get(parent)
-        .expect("has_child: parent process missing")
-        .children
-        .iter()
-        .copied()
-        .any(matches)
-}
-
-pub(crate) fn with_fd_table<R>(pid: Pid, f: impl FnOnce(&mut FdTable) -> R) -> R {
-    let mut table = PROCESS_TABLE.lock();
-    let process = table.get_mut(pid).expect("with_fd_table: process missing");
-    f(&mut process.fd_table)
-}
-
-pub(crate) fn pml4_frame(pid: Pid) -> PhysFrame {
-    PROCESS_TABLE
-        .lock()
-        .get(pid)
-        .expect("pml4_frame: process missing")
-        .address_space
-        .pml4_frame()
-}
-
-pub(crate) fn replace_address_space(pid: Pid, new_as: AddressSpace, new_name: &str) -> PhysFrame {
-    let mut table = PROCESS_TABLE.lock();
-    let process = table
-        .get_mut(pid)
-        .expect("replace_address_space: process missing");
-    process.address_space = new_as;
-    process.name.set(new_name);
-    println!("[process] pid={} exec: now \"{}\"", pid, process.name);
-    process.address_space.pml4_frame()
+    fn as_str(&self) -> &str {
+        // TODO: set() can truncate inside a UTF-8 character, so this unchecked
+        // conversion is only valid when the retained prefix ends on a character
+        // boundary. Existing ASCII names satisfy it; arbitrary names may not.
+        unsafe { core::str::from_utf8_unchecked(&self.bytes[..self.len]) }
+    }
 }

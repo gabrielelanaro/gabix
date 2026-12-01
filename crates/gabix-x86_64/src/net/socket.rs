@@ -12,7 +12,7 @@ use crate::arch::interrupts::IrqMutex;
 use crate::process::Pid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Endpoint {
+pub(crate) struct Endpoint {
     pub ip: [u8; 4],
     pub port: u16,
 }
@@ -34,7 +34,7 @@ struct State {
 
 /// Shared UDP state. Forked descriptors refer to the same queue and binding.
 /// This object tracks a port only; IP/interface filtering occurs elsewhere.
-pub struct UdpSocket {
+pub(crate) struct UdpSocket {
     state: IrqMutex<State>,
 }
 
@@ -61,7 +61,7 @@ impl UdpSocket {
 
     /// Reserve a nonzero port if no live socket owns it. A socket can bind
     /// only once. Port zero is rejected; no ephemeral-port allocation exists.
-    pub fn bind(self: &Arc<Self>, port: u16) -> Result<(), ()> {
+    pub(crate) fn bind(self: &Arc<Self>, port: u16) -> Result<(), ()> {
         if port == 0 {
             return Err(());
         }
@@ -82,11 +82,11 @@ impl UdpSocket {
         self.state.lock().port
     }
 
-    pub fn is_nonblocking(&self) -> bool {
+    pub(crate) fn is_nonblocking(&self) -> bool {
         self.state.lock().nonblocking
     }
 
-    pub fn is_readable(&self) -> bool {
+    pub(crate) fn is_readable(&self) -> bool {
         !self.state.lock().queue.is_empty()
     }
 
@@ -99,7 +99,7 @@ impl UdpSocket {
     /// If the queue is empty, record the receiving task and return true.
     /// This does not mark the task Blocked. The syscall caller must coordinate
     /// registration with its scheduler-state change to avoid a missed wakeup.
-    pub fn register_waiter_if_empty(&self, pid: Pid) -> bool {
+    pub(crate) fn register_waiter_if_empty(&self, pid: Pid) -> bool {
         let mut state = self.state.lock();
         if !state.queue.is_empty() {
             return false;
@@ -110,7 +110,7 @@ impl UdpSocket {
 
     /// Register a unique poll waiter only while empty. A false result means
     /// data is already available. The caller manages blocking and rechecking.
-    pub fn register_poll_waiter_if_empty(&self, pid: Pid) -> bool {
+    pub(crate) fn register_poll_waiter_if_empty(&self, pid: Pid) -> bool {
         let mut state = self.state.lock();
         if !state.queue.is_empty() {
             return false;
@@ -121,7 +121,7 @@ impl UdpSocket {
         true
     }
 
-    pub fn remove_poll_waiter(&self, pid: Pid) {
+    pub(crate) fn remove_poll_waiter(&self, pid: Pid) {
         self.state
             .lock()
             .poll_waiters
@@ -134,7 +134,7 @@ impl UdpSocket {
 /// not consumed by a reader. False means no live binding. There is no queue
 /// capacity/backpressure check; allocation failure follows the kernel's allocator
 /// failure path. A wakeup makes a task Ready without selecting when it runs.
-pub fn deliver(port: u16, sender: Endpoint, payload: &[u8]) -> bool {
+pub(crate) fn deliver(port: u16, sender: Endpoint, payload: &[u8]) -> bool {
     let socket = PORTS.lock().get(&port).and_then(Weak::upgrade);
     let Some(socket) = socket else {
         return false;

@@ -39,59 +39,6 @@ struct NetTxBuffers {
     frame_phys: u64,
 }
 
-impl NetTxBuffers {
-    fn new(eth_frame: &[u8]) -> Self {
-        assert!(
-            eth_frame.len() <= FRAME_SIZE as usize,
-            "single-frame TX buffer cannot hold {} bytes",
-            eth_frame.len()
-        );
-
-        let header_frame =
-            crate::frame_allocator::allocate().expect("out of frames for virtio-net TX header");
-        let frame_frame =
-            crate::frame_allocator::allocate().expect("out of frames for virtio-net TX frame");
-        let offset = crate::memory::phys_offset();
-        let header_phys = header_frame * FRAME_SIZE;
-        let frame_phys = frame_frame * FRAME_SIZE;
-        let header_virt = header_phys + offset;
-        let frame_virt = frame_phys + offset;
-
-        // Zero header requests no checksum or segmentation work from the device.
-        // Zero frame bytes also supply the padding after the caller's packet.
-        unsafe {
-            core::ptr::write_bytes(header_virt as *mut u8, 0, FRAME_SIZE as usize);
-            core::ptr::write_bytes(frame_virt as *mut u8, 0, FRAME_SIZE as usize);
-            core::ptr::copy_nonoverlapping(
-                eth_frame.as_ptr(),
-                frame_virt as *mut u8,
-                eth_frame.len(),
-            );
-        }
-
-        Self {
-            header_phys,
-            frame_phys,
-        }
-    }
-}
-
-/// Driver state for the virtio-net device after PCI probing.
-pub(crate) struct VirtioNet {
-    bus: u8,
-    device: u8,
-    func: u8,
-    common_virt: u64,
-    notify_virt: u64,
-    notify_off_multiplier: u32,
-    device_config_virt: u64,
-    mac: [u8; 6],
-    rx_queue: Option<VirtQueue>,
-    tx_queue: Option<VirtQueue>,
-    rx_buffers: alloc::vec::Vec<RxBuffer>,
-    msix: MsixCap,
-}
-
 impl FrameDevice for VirtioNet {
     fn mac_address(&self) -> [u8; 6] {
         self.mac
@@ -193,6 +140,59 @@ impl FrameDevice for VirtioNet {
     }
 }
 
+/// Driver state for the virtio-net device after PCI probing.
+pub(crate) struct VirtioNet {
+    bus: u8,
+    device: u8,
+    func: u8,
+    common_virt: u64,
+    notify_virt: u64,
+    notify_off_multiplier: u32,
+    device_config_virt: u64,
+    mac: [u8; 6],
+    rx_queue: Option<VirtQueue>,
+    tx_queue: Option<VirtQueue>,
+    rx_buffers: alloc::vec::Vec<RxBuffer>,
+    msix: MsixCap,
+}
+
+impl NetTxBuffers {
+    fn new(eth_frame: &[u8]) -> Self {
+        assert!(
+            eth_frame.len() <= FRAME_SIZE as usize,
+            "single-frame TX buffer cannot hold {} bytes",
+            eth_frame.len()
+        );
+
+        let header_frame =
+            crate::frame_allocator::allocate().expect("out of frames for virtio-net TX header");
+        let frame_frame =
+            crate::frame_allocator::allocate().expect("out of frames for virtio-net TX frame");
+        let offset = crate::memory::phys_offset();
+        let header_phys = header_frame * FRAME_SIZE;
+        let frame_phys = frame_frame * FRAME_SIZE;
+        let header_virt = header_phys + offset;
+        let frame_virt = frame_phys + offset;
+
+        // Zero header requests no checksum or segmentation work from the device.
+        // Zero frame bytes also supply the padding after the caller's packet.
+        unsafe {
+            core::ptr::write_bytes(header_virt as *mut u8, 0, FRAME_SIZE as usize);
+            core::ptr::write_bytes(frame_virt as *mut u8, 0, FRAME_SIZE as usize);
+            core::ptr::copy_nonoverlapping(
+                eth_frame.as_ptr(),
+                frame_virt as *mut u8,
+                eth_frame.len(),
+            );
+        }
+
+        Self {
+            header_phys,
+            frame_phys,
+        }
+    }
+}
+
 impl VirtioNet {
     /// Find and initialize the modern virtio-net PCI device. Requires MSI-X.
     pub(crate) fn probe(queue_size: u16) -> Option<Self> {
@@ -256,50 +256,6 @@ impl VirtioNet {
         driver.post_initial_rx_buffers();
         driver.set_driver_ok();
         Some(driver)
-    }
-
-    fn read_common_u8(&self, offset: u8) -> u8 {
-        unsafe { read_volatile((self.common_virt + offset as u64) as *const u8) }
-    }
-
-    fn write_common_u8(&self, offset: u8, value: u8) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u8, value);
-        }
-    }
-
-    fn read_common_u16(&self, offset: u8) -> u16 {
-        unsafe { read_volatile((self.common_virt + offset as u64) as *const u16) }
-    }
-
-    fn write_common_u16(&self, offset: u8, value: u16) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u16, value);
-        }
-    }
-
-    fn read_common_u32(&self, offset: u8) -> u32 {
-        unsafe { read_volatile((self.common_virt + offset as u64) as *const u32) }
-    }
-
-    fn write_common_u32(&self, offset: u8, value: u32) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u32, value);
-        }
-    }
-
-    fn write_common_u64(&self, offset: u8, value: u64) {
-        unsafe {
-            write_volatile((self.common_virt + offset as u64) as *mut u64, value);
-        }
-    }
-
-    fn read_status(&self) -> u8 {
-        self.read_common_u8(COMMON_DEVICE_STATUS)
-    }
-
-    fn write_status(&self, value: u8) {
-        self.write_common_u8(COMMON_DEVICE_STATUS, value);
     }
 
     fn reset_and_acknowledge(&self) {
@@ -389,17 +345,50 @@ impl VirtioNet {
         );
     }
 
-    /// Read and store the MAC address from device config offset 0.
-    fn read_mac(&mut self) {
-        let mut mac = [0u8; 6];
-        for (i, byte) in mac.iter_mut().enumerate() {
-            *byte = unsafe { read_volatile((self.device_config_virt + i as u64) as *const u8) };
-        }
-        self.mac = mac;
-        println!(
-            "[virtio-net] MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+    fn set_driver_ok(&self) {
+        self.write_status(
+            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK,
         );
+        let status = self.read_status();
+        println!(
+            "[virtio-net] device_status after DRIVER_OK: 0x{:02X}",
+            status
+        );
+        assert!(
+            status & STATUS_FAILED == 0,
+            "virtio-net entered FAILED state"
+        );
+        assert!(
+            status & STATUS_DEVICE_NEEDS_RESET == 0,
+            "virtio-net requested reset"
+        );
+        assert!(
+            status & STATUS_DRIVER_OK != 0,
+            "virtio-net DRIVER_OK did not stick"
+        );
+        println!(
+            "[virtio-net] device is live with RX stocked and TX idle (notify=0x{:X}, multiplier={})",
+            self.notify_virt,
+            self.notify_off_multiplier
+        );
+    }
+
+    fn read_status(&self) -> u8 {
+        self.read_common_u8(COMMON_DEVICE_STATUS)
+    }
+
+    fn read_common_u8(&self, offset: u8) -> u8 {
+        unsafe { read_volatile((self.common_virt + offset as u64) as *const u8) }
+    }
+
+    fn write_status(&self, value: u8) {
+        self.write_common_u8(COMMON_DEVICE_STATUS, value);
+    }
+
+    fn write_common_u8(&self, offset: u8, value: u8) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u8, value);
+        }
     }
 
     fn setup_queues(&mut self, queue_size: u16) {
@@ -512,6 +501,84 @@ impl VirtioNet {
         println!("[virtio-net] queue {} ({}) active", queue_index, label);
     }
 
+    fn recycle_rx_buffer(&mut self, desc_idx: u16) {
+        let buffer = self
+            .rx_buffers
+            .iter()
+            .find(|buffer| buffer.chain.head() == desc_idx)
+            .expect("cannot recycle unknown RX descriptor");
+
+        unsafe {
+            core::ptr::write_bytes(buffer.virt as *mut u8, 0, buffer.len as usize);
+        }
+
+        {
+            let rx_queue = self
+                .rx_queue
+                .as_mut()
+                .expect("virtio-net RX queue not configured");
+            rx_queue.repost(&buffer.chain);
+            let (avail_idx, used_idx, last_used_idx) = rx_queue.debug_state();
+            println!(
+                "[net] RX buffer desc={} recycled (avail_idx={}, used_idx={}, last_used_idx={})",
+                desc_idx, avail_idx, used_idx, last_used_idx
+            );
+        }
+
+        self.kick_queue(RX_QUEUE);
+    }
+
+    // Each queue has its own device-provided notification offset.
+    fn kick_queue(&self, queue_index: u16) {
+        self.write_common_u16(COMMON_QUEUE_SELECT, queue_index);
+        let queue_notify_off = self.read_common_u16(COMMON_QUEUE_NOTIFY_OFF) as u64;
+        let off = queue_notify_off * (self.notify_off_multiplier as u64);
+        let notify_addr = self.notify_virt + off;
+
+        unsafe {
+            write_volatile(notify_addr as *mut u16, queue_index);
+        }
+    }
+
+    fn read_common_u16(&self, offset: u8) -> u16 {
+        unsafe { read_volatile((self.common_virt + offset as u64) as *const u16) }
+    }
+
+    fn write_common_u16(&self, offset: u8, value: u16) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u16, value);
+        }
+    }
+
+    fn read_common_u32(&self, offset: u8) -> u32 {
+        unsafe { read_volatile((self.common_virt + offset as u64) as *const u32) }
+    }
+
+    fn write_common_u32(&self, offset: u8, value: u32) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u32, value);
+        }
+    }
+
+    fn write_common_u64(&self, offset: u8, value: u64) {
+        unsafe {
+            write_volatile((self.common_virt + offset as u64) as *mut u64, value);
+        }
+    }
+
+    /// Read and store the MAC address from device config offset 0.
+    fn read_mac(&mut self) {
+        let mut mac = [0u8; 6];
+        for (i, byte) in mac.iter_mut().enumerate() {
+            *byte = unsafe { read_volatile((self.device_config_virt + i as u64) as *const u8) };
+        }
+        self.mac = mac;
+        println!(
+            "[virtio-net] MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]
+        );
+    }
+
     /// Allocate reusable receive buffers, each in its own frame.
     /// Publishing gives the device permission to write; notification happens later.
     fn post_initial_rx_buffers(&mut self) {
@@ -563,72 +630,5 @@ impl VirtioNet {
             used_idx,
             last_used_idx
         );
-    }
-
-    fn set_driver_ok(&self) {
-        self.write_status(
-            STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK,
-        );
-        let status = self.read_status();
-        println!(
-            "[virtio-net] device_status after DRIVER_OK: 0x{:02X}",
-            status
-        );
-        assert!(
-            status & STATUS_FAILED == 0,
-            "virtio-net entered FAILED state"
-        );
-        assert!(
-            status & STATUS_DEVICE_NEEDS_RESET == 0,
-            "virtio-net requested reset"
-        );
-        assert!(
-            status & STATUS_DRIVER_OK != 0,
-            "virtio-net DRIVER_OK did not stick"
-        );
-        println!(
-            "[virtio-net] device is live with RX stocked and TX idle (notify=0x{:X}, multiplier={})",
-            self.notify_virt,
-            self.notify_off_multiplier
-        );
-    }
-
-    fn recycle_rx_buffer(&mut self, desc_idx: u16) {
-        let buffer = self
-            .rx_buffers
-            .iter()
-            .find(|buffer| buffer.chain.head() == desc_idx)
-            .expect("cannot recycle unknown RX descriptor");
-
-        unsafe {
-            core::ptr::write_bytes(buffer.virt as *mut u8, 0, buffer.len as usize);
-        }
-
-        {
-            let rx_queue = self
-                .rx_queue
-                .as_mut()
-                .expect("virtio-net RX queue not configured");
-            rx_queue.repost(&buffer.chain);
-            let (avail_idx, used_idx, last_used_idx) = rx_queue.debug_state();
-            println!(
-                "[net] RX buffer desc={} recycled (avail_idx={}, used_idx={}, last_used_idx={})",
-                desc_idx, avail_idx, used_idx, last_used_idx
-            );
-        }
-
-        self.kick_queue(RX_QUEUE);
-    }
-
-    // Each queue has its own device-provided notification offset.
-    fn kick_queue(&self, queue_index: u16) {
-        self.write_common_u16(COMMON_QUEUE_SELECT, queue_index);
-        let queue_notify_off = self.read_common_u16(COMMON_QUEUE_NOTIFY_OFF) as u64;
-        let off = queue_notify_off * (self.notify_off_multiplier as u64);
-        let notify_addr = self.notify_virt + off;
-
-        unsafe {
-            write_volatile(notify_addr as *mut u16, queue_index);
-        }
     }
 }

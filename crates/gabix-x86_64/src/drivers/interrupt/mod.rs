@@ -1,2 +1,2 @@
-pub mod pic8259;
-pub mod local_apic;
+pub(crate) mod pic8259;
+pub(crate) mod local_apic;

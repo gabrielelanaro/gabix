@@ -8,7 +8,7 @@ use crate::arch::interrupts::IrqMutex;
 use pic8259::ChainedPics;
 
 /// Offset for the master PIC. IRQs 0-7 → CPU vectors 0x20-0x27 (32-39).
-pub const PIC_1_OFFSET: u8 = 0x20;
+pub(crate) const PIC_1_OFFSET: u8 = 0x20;
 
 /// Offset for the slave PIC. IRQs 8-15 → CPU vectors 0x28-0x2F (40-47).
 const PIC_2_OFFSET: u8 = 0x28;
@@ -20,7 +20,7 @@ const TIMER_IRQ_BIT: u8 = 1 << 0;
 ///
 /// Locked because we mutate it from multiple places: init, mask/unmask,
 /// and sending EOI from interrupt handlers.
-pub static PICS: IrqMutex<ChainedPics> =
+pub(crate) static PICS: IrqMutex<ChainedPics> =
     IrqMutex::new(unsafe { ChainedPics::new(PIC_1_OFFSET, PIC_2_OFFSET) });
 
 /// Initialize the PICs with our remapped offsets and unmask the timer.

@@ -20,11 +20,11 @@ static mut OUTCOMES: [Outcome; memory::PROCESS_COUNT] = [Outcome::Running; memor
 static mut PREEMPTIONS: [u32; memory::PROCESS_COUNT] = [0; memory::PROCESS_COUNT];
 const CPSR_MODE_MASK: u32 = 0x1f;
 const CPSR_USER_MODE: u32 = 0x10;
-pub unsafe fn record_preemption(id: usize) {
+pub(crate) unsafe fn record_preemption(id: usize) {
     PREEMPTIONS[id] += 1;
 }
 
-pub fn enter_current_process() {
+pub(crate) fn enter_current_process() {
     unsafe {
         let id = scheduler::current_process().expect("process task has identity");
         // Different initial stack positions make missing SP_usr restoration
@@ -36,7 +36,7 @@ pub fn enter_current_process() {
     }
 }
 
-pub unsafe fn exit_current(status: u32) -> ! {
+pub(crate) unsafe fn exit_current(status: u32) -> ! {
     let id = scheduler::current_process().expect("process exit has identity");
     crate::fs::release_process(id);
     OUTCOMES[id] = Outcome::Exited(status);

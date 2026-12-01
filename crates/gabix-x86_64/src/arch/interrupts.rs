@@ -37,7 +37,7 @@ pub(crate) type IrqMutex<T> = gabix_kernel::sync::IrqMutex<T, IrqGuard>;
 /// every tick. Public so other modules (e.g. main's monitoring loop)
 /// can read it for periodic actions.
 pub static TICKS: AtomicUsize = AtomicUsize::new(0);
-pub static VIRTIO_BLK_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static VIRTIO_BLK_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 static VIRTIO_NET_RX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 static VIRTIO_NET_TX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 
@@ -46,9 +46,9 @@ static VIRTIO_NET_TX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 const TIMER_VECTOR: u8 = crate::drivers::interrupt::pic8259::PIC_1_OFFSET;
 // MSI-X vectors programmed by the block and network drivers. PIC IRQ 1
 // shares vector 0x21 but remains masked in pic::init().
-pub const VIRTIO_BLK_VECTOR: u8 = 0x21;
-pub const VIRTIO_NET_RX_VECTOR: u8 = 0x30;
-pub const VIRTIO_NET_TX_VECTOR: u8 = 0x31;
+pub(crate) const VIRTIO_BLK_VECTOR: u8 = 0x21;
+pub(crate) const VIRTIO_NET_RX_VECTOR: u8 = 0x30;
+pub(crate) const VIRTIO_NET_TX_VECTOR: u8 = 0x31;
 
 // Intel SDM Vol. 3A, section 6.14.2 (64-Bit Mode Stack Frame):
 // interrupt stack slots are eight bytes in 64-bit mode. The CPU aligns

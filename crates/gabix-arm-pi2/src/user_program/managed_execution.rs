@@ -7,7 +7,7 @@ use gabix_kernel::{boot_record::crc32, elf::Elf32};
 const BEGIN: u32 = 24;
 const WRITE: u32 = 25;
 const START: u32 = 26;
-pub const RESULT: u32 = 27;
+pub(crate) const RESULT: u32 = 27;
 const INVALID: u32 = 1;
 const ORDER: u32 = 2;
 const CHECKSUM: u32 = 4;
@@ -113,7 +113,7 @@ fn load(bytes: &[u8]) -> Option<u32> {
     unsafe { user::load_elf_image(elf) }
 }
 
-pub fn run_pending() {
+pub(crate) fn run_pending() {
     let upload = unsafe { &mut *addr_of_mut!(UPLOAD) };
     if let State::Ready(entry) = upload.state {
         upload.state = State::Running;
@@ -133,7 +133,7 @@ pub fn running() -> bool {
     unsafe { matches!((*core::ptr::addr_of!(UPLOAD)).state, State::Running) }
 }
 
-pub fn exited(code: u32) {
+pub(crate) fn exited(code: u32) {
     crate::board::socket_hooks::reset();
     let upload = unsafe { &mut *addr_of_mut!(UPLOAD) };
     if matches!(upload.state, State::Running) {

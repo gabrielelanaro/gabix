@@ -165,46 +165,6 @@ pub fn association_request(
     Some(length)
 }
 
-fn management_header(
-    frame: &mut [u8],
-    subtype: u8,
-    station: [u8; 6],
-    access_point: [u8; 6],
-    sequence: u16,
-) {
-    frame.fill(0);
-    frame[0] = subtype;
-    frame[ADDRESS_1].copy_from_slice(&access_point);
-    frame[ADDRESS_2].copy_from_slice(&station);
-    frame[ADDRESS_3].copy_from_slice(&access_point);
-    frame[SEQUENCE_CONTROL].copy_from_slice(&(sequence << SEQUENCE_SHIFT).to_le_bytes());
-}
-
-/// Validate that a management reply belongs to this station and access point.
-/// The caller supplies AUTHENTICATION or ASSOCIATION_RESPONSE.
-pub fn management_reply_status(
-    frame: &[u8],
-    subtype: u8,
-    station: [u8; 6],
-    access_point: [u8; 6],
-) -> Option<u16> {
-    if frame.len() < AUTHENTICATION_FRAME_BYTES
-        || frame[0] != subtype
-        || frame[1] & DISTRIBUTION_DIRECTION_MASK != 0
-        || frame[ADDRESS_1] != station
-        || frame[ADDRESS_2] != access_point
-        || frame[ADDRESS_3] != access_point
-    {
-        return None;
-    }
-    let offset = match subtype {
-        AUTHENTICATION if frame[24..28] == OPEN_SYSTEM_REPLY_PREFIX => 28,
-        ASSOCIATION_RESPONSE => 26,
-        _ => return None,
-    };
-    Some(u16::from_le_bytes([frame[offset], frame[offset + 1]]))
-}
-
 /// Encapsulate EAPOL in a station-to-access-point data frame.
 pub fn eapol_request(
     out: &mut [u8],
@@ -222,59 +182,6 @@ pub fn eapol_request(
     Some(length)
 }
 
-/// Extract an unencrypted EAPOL frame sent by the selected access point.
-pub fn eapol_reply<'a>(frame: &'a [u8], station: [u8; 6], ap: [u8; 6]) -> Option<&'a [u8]> {
-    if frame.len() < EAPOL_PAYLOAD_OFFSET
-        || frame[0] != DATA
-        || frame[1] & (PROTECTED_FRAME | DISTRIBUTION_DIRECTION_MASK) != FROM_DISTRIBUTION_SYSTEM
-        || frame[ADDRESS_1] != station
-        || frame[ADDRESS_2] != ap
-    {
-        return None;
-    }
-    if frame[MANAGEMENT_HEADER_BYTES..EAPOL_PAYLOAD_OFFSET] != EAPOL_LLC_SNAP {
-        return None;
-    }
-    Some(&frame[EAPOL_PAYLOAD_OFFSET..])
-}
-
-const CCMP_HEADER_BYTES: usize = 8;
-const CCMP_MIC_BYTES: usize = 8;
-const PACKET_NUMBER_BYTES: usize = 6;
-const MAX_PACKET_NUMBER: u64 = 0xffff_ffff_ffff;
-const GROUP_KEY_COUNT: usize = 4;
-const TRAFFIC_ID_COUNT: usize = 16;
-const MAX_GROUP_KEY_ID: u8 = 3;
-const PAIRWISE_KEY_ID: usize = 0;
-const CCMP_EXTENDED_IV: u8 = 1 << 5;
-const CCMP_RESERVED_AND_EXTENDED_MASK: u8 = 0x3f;
-const KEY_ID_SHIFT: u32 = 6;
-const QOS_DATA: u8 = 0x88;
-const QOS_CONTROL_BYTES: usize = 2;
-const QOS_AGGREGATED_MSDU: u8 = 1 << 7;
-const TRAFFIC_ID_MASK: u8 = 0x0f;
-const MORE_FRAGMENTS: u8 = 1 << 2;
-const ORDER_FLAG: u8 = 1 << 7;
-const FRAGMENT_NUMBER_MASK: u8 = 0x0f;
-const SEQUENCE_NUMBER_MASK: u16 = 0x0fff;
-const ETHERNET_HEADER_BYTES: usize = 14;
-const LLC_SNAP_PREFIX: [u8; 6] = [0xaa, 0xaa, 3, 0, 0, 0];
-const LLC_SNAP_HEADER_BYTES: usize = LLC_SNAP_PREFIX.len() + 2; // EtherType.
-const CCMP_PAYLOAD_OFFSET: usize = MANAGEMENT_HEADER_BYTES + CCMP_HEADER_BYTES;
-const DATA_PAYLOAD_OFFSET: usize = CCMP_PAYLOAD_OFFSET + LLC_SNAP_HEADER_BYTES;
-const MIN_CCMP_FRAME_BYTES: usize = DATA_PAYLOAD_OFFSET + CCMP_MIC_BYTES;
-
-/// Ethernet encapsulation for an associated CCMP station. The adapter performs
-/// AES encryption/decryption; this object owns packet numbers and rejects replay.
-pub struct CcmpLink {
-    station: [u8; 6],
-    ap: [u8; 6],
-    sequence: u16,
-    transmit_number: u64,
-    pairwise_receive: [u64; TRAFFIC_ID_COUNT],
-    group_receive: [[u64; TRAFFIC_ID_COUNT]; GROUP_KEY_COUNT],
-    group_installed: [bool; GROUP_KEY_COUNT],
-}
 impl CcmpLink {
     pub fn new(
         station: [u8; 6],
@@ -423,4 +330,97 @@ impl CcmpLink {
         *last_accepted_number = packet_number;
         Some(length)
     }
+}
+
+fn management_header(
+    frame: &mut [u8],
+    subtype: u8,
+    station: [u8; 6],
+    access_point: [u8; 6],
+    sequence: u16,
+) {
+    frame.fill(0);
+    frame[0] = subtype;
+    frame[ADDRESS_1].copy_from_slice(&access_point);
+    frame[ADDRESS_2].copy_from_slice(&station);
+    frame[ADDRESS_3].copy_from_slice(&access_point);
+    frame[SEQUENCE_CONTROL].copy_from_slice(&(sequence << SEQUENCE_SHIFT).to_le_bytes());
+}
+
+/// Validate that a management reply belongs to this station and access point.
+/// The caller supplies AUTHENTICATION or ASSOCIATION_RESPONSE.
+pub fn management_reply_status(
+    frame: &[u8],
+    subtype: u8,
+    station: [u8; 6],
+    access_point: [u8; 6],
+) -> Option<u16> {
+    if frame.len() < AUTHENTICATION_FRAME_BYTES
+        || frame[0] != subtype
+        || frame[1] & DISTRIBUTION_DIRECTION_MASK != 0
+        || frame[ADDRESS_1] != station
+        || frame[ADDRESS_2] != access_point
+        || frame[ADDRESS_3] != access_point
+    {
+        return None;
+    }
+    let offset = match subtype {
+        AUTHENTICATION if frame[24..28] == OPEN_SYSTEM_REPLY_PREFIX => 28,
+        ASSOCIATION_RESPONSE => 26,
+        _ => return None,
+    };
+    Some(u16::from_le_bytes([frame[offset], frame[offset + 1]]))
+}
+
+const CCMP_HEADER_BYTES: usize = 8;
+const CCMP_MIC_BYTES: usize = 8;
+const PACKET_NUMBER_BYTES: usize = 6;
+const MAX_PACKET_NUMBER: u64 = 0xffff_ffff_ffff;
+const GROUP_KEY_COUNT: usize = 4;
+const TRAFFIC_ID_COUNT: usize = 16;
+const MAX_GROUP_KEY_ID: u8 = 3;
+const PAIRWISE_KEY_ID: usize = 0;
+const CCMP_EXTENDED_IV: u8 = 1 << 5;
+const CCMP_RESERVED_AND_EXTENDED_MASK: u8 = 0x3f;
+const KEY_ID_SHIFT: u32 = 6;
+const QOS_DATA: u8 = 0x88;
+const QOS_CONTROL_BYTES: usize = 2;
+const QOS_AGGREGATED_MSDU: u8 = 1 << 7;
+const TRAFFIC_ID_MASK: u8 = 0x0f;
+const MORE_FRAGMENTS: u8 = 1 << 2;
+const ORDER_FLAG: u8 = 1 << 7;
+const FRAGMENT_NUMBER_MASK: u8 = 0x0f;
+const SEQUENCE_NUMBER_MASK: u16 = 0x0fff;
+const ETHERNET_HEADER_BYTES: usize = 14;
+const LLC_SNAP_PREFIX: [u8; 6] = [0xaa, 0xaa, 3, 0, 0, 0];
+const LLC_SNAP_HEADER_BYTES: usize = LLC_SNAP_PREFIX.len() + 2; // EtherType.
+const CCMP_PAYLOAD_OFFSET: usize = MANAGEMENT_HEADER_BYTES + CCMP_HEADER_BYTES;
+const DATA_PAYLOAD_OFFSET: usize = CCMP_PAYLOAD_OFFSET + LLC_SNAP_HEADER_BYTES;
+const MIN_CCMP_FRAME_BYTES: usize = DATA_PAYLOAD_OFFSET + CCMP_MIC_BYTES;
+
+/// Ethernet encapsulation for an associated CCMP station. The adapter performs
+/// AES encryption/decryption; this object owns packet numbers and rejects replay.
+pub struct CcmpLink {
+    station: [u8; 6],
+    ap: [u8; 6],
+    sequence: u16,
+    transmit_number: u64,
+    pairwise_receive: [u64; TRAFFIC_ID_COUNT],
+    group_receive: [[u64; TRAFFIC_ID_COUNT]; GROUP_KEY_COUNT],
+    group_installed: [bool; GROUP_KEY_COUNT],
+}
+/// Extract an unencrypted EAPOL frame sent by the selected access point.
+pub fn eapol_reply<'a>(frame: &'a [u8], station: [u8; 6], ap: [u8; 6]) -> Option<&'a [u8]> {
+    if frame.len() < EAPOL_PAYLOAD_OFFSET
+        || frame[0] != DATA
+        || frame[1] & (PROTECTED_FRAME | DISTRIBUTION_DIRECTION_MASK) != FROM_DISTRIBUTION_SYSTEM
+        || frame[ADDRESS_1] != station
+        || frame[ADDRESS_2] != ap
+    {
+        return None;
+    }
+    if frame[MANAGEMENT_HEADER_BYTES..EAPOL_PAYLOAD_OFFSET] != EAPOL_LLC_SNAP {
+        return None;
+    }
+    Some(&frame[EAPOL_PAYLOAD_OFFSET..])
 }

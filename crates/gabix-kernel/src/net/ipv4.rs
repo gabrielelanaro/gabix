@@ -28,7 +28,7 @@ pub struct Ipv4Header {
     pub total_len: u16,
     identification: u16,
     flags_fragment: u16,
-    pub ttl: u8,
+    pub(crate) ttl: u8,
     pub protocol: u8,
     checksum: u16,
     pub src_ip: [u8; 4],

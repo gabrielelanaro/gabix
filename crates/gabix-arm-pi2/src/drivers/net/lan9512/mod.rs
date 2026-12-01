@@ -56,13 +56,31 @@ const EEPROM_MAC_OFFSET: u32 = 1;
 const REGISTER_POLL_LIMIT: usize = 1000;
 const FCS_LEN: usize = 4;
 
-pub struct Lan9512Ethernet {
+pub(crate) struct Lan9512Ethernet {
     host: Dwc2,
     device: UsbDevice,
     bulk: BulkDevice,
     mac: [u8; 6],
     tx_pid: u32,
     rx_pid: u32,
+}
+
+impl FrameDevice for Lan9512Ethernet {
+    fn mac_address(&self) -> [u8; 6] {
+        self.mac
+    }
+
+    fn transmit(&mut self, frame: &[u8]) -> bool {
+        unsafe { self.transmit_frame(frame) }
+    }
+
+    fn receive(&mut self) -> Option<EthernetFrame> {
+        let mut bytes = [0u8; RX_HEADER_LEN + MAX_ETHERNET_FRAME_LEN + FCS_LEN];
+        let length = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut bytes)? };
+        Self::update_pid(&mut self.rx_pid, length, self.bulk.packet_size());
+        let frame = read_rx_frame(&bytes[..length])?;
+        Some(EthernetFrame::from_bytes(frame))
+    }
 }
 
 impl Lan9512Ethernet {
@@ -121,15 +139,6 @@ impl Lan9512Ethernet {
         })
     }
 
-    fn update_pid(pid: &mut u32, length: usize, packet_size: usize) {
-        // USB DATA0/DATA1 alternates per packet. An odd packet count changes
-        // the starting PID for the next transfer; a zero-length packet counts.
-        let packets = length.max(1).div_ceil(packet_size);
-        if packets & 1 != 0 {
-            *pid = if *pid == DATA0 { DATA1 } else { DATA0 };
-        }
-    }
-
     pub(super) unsafe fn transmit_frame(&mut self, frame: &[u8]) -> bool {
         let mut bytes = [0u8; TX_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
         let Some(length) = write_tx_frame(frame, &mut bytes) else {
@@ -151,6 +160,15 @@ impl Lan9512Ethernet {
         true
     }
 
+    fn update_pid(pid: &mut u32, length: usize, packet_size: usize) {
+        // USB DATA0/DATA1 alternates per packet. An odd packet count changes
+        // the starting PID for the next transfer; a zero-length packet counts.
+        let packets = length.max(1).div_ceil(packet_size);
+        if packets & 1 != 0 {
+            *pid = if *pid == DATA0 { DATA1 } else { DATA0 };
+        }
+    }
+
     pub unsafe fn link_up(&mut self) -> Option<bool> {
         // BMSR link status is latch-low, so Linux reads it twice as well.
         let _ = read_phy_register(&mut self.host, self.device, MII_BMSR)?;
@@ -160,22 +178,54 @@ impl Lan9512Ethernet {
 
 unsafe impl Send for Lan9512Ethernet {}
 
-impl FrameDevice for Lan9512Ethernet {
-    fn mac_address(&self) -> [u8; 6] {
-        self.mac
-    }
+unsafe fn read_phy_register(host: &mut Dwc2, device: UsbDevice, register: u32) -> Option<u16> {
+    // The MAC proxies access to the Ethernet physical-layer (PHY) registers.
+    // Wait for the previous operation before submitting this read.
+    wait_register_clear(host, device, MII_ADDR, MII_BUSY)?;
+    write_register(
+        host,
+        device,
+        MII_ADDR,
+        INTERNAL_PHY_ID << MII_PHY_ADDRESS_SHIFT
+            | (register & MII_REGISTER_MASK) << MII_REGISTER_SHIFT
+            | MII_BUSY,
+    )?;
+    wait_register_clear(host, device, MII_ADDR, MII_BUSY)?;
+    Some(read_register(host, device, MII_DATA)? as u16)
+}
 
-    fn transmit(&mut self, frame: &[u8]) -> bool {
-        unsafe { self.transmit_frame(frame) }
+unsafe fn read_mac_address(host: &mut Dwc2, device: UsbDevice) -> Option<[u8; 6]> {
+    wait_register_clear(host, device, E2P_CMD, E2P_BUSY)?;
+    let mut mac = [0u8; 6];
+    for (offset, byte) in mac.iter_mut().enumerate() {
+        write_register(
+            host,
+            device,
+            E2P_CMD,
+            E2P_BUSY | E2P_READ | (EEPROM_MAC_OFFSET + offset as u32),
+        )?;
+        wait_register_clear(host, device, E2P_CMD, E2P_BUSY)?;
+        if read_register(host, device, E2P_CMD)? & E2P_TIMEOUT != 0 {
+            return None;
+        }
+        *byte = read_register(host, device, E2P_DATA)? as u8;
     }
+    Some(mac)
+}
 
-    fn receive(&mut self) -> Option<EthernetFrame> {
-        let mut bytes = [0u8; RX_HEADER_LEN + MAX_ETHERNET_FRAME_LEN + FCS_LEN];
-        let length = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut bytes)? };
-        Self::update_pid(&mut self.rx_pid, length, self.bulk.packet_size());
-        let frame = read_rx_frame(&bytes[..length])?;
-        Some(EthernetFrame::from_bytes(frame))
+unsafe fn wait_register_clear(
+    host: &mut Dwc2,
+    device: UsbDevice,
+    register: u16,
+    mask: u32,
+) -> Option<()> {
+    // Each poll is a USB control read; the limit counts attempts, not time.
+    for _ in 0..REGISTER_POLL_LIMIT {
+        if read_register(host, device, register)? & mask == 0 {
+            return Some(());
+        }
     }
+    None
 }
 
 unsafe fn read_register(host: &mut Dwc2, device: UsbDevice, register: u16) -> Option<u32> {
@@ -208,56 +258,6 @@ unsafe fn write_register(
         register,
         &value.to_le_bytes(),
     )
-}
-
-unsafe fn read_phy_register(host: &mut Dwc2, device: UsbDevice, register: u32) -> Option<u16> {
-    // The MAC proxies access to the Ethernet physical-layer (PHY) registers.
-    // Wait for the previous operation before submitting this read.
-    wait_register_clear(host, device, MII_ADDR, MII_BUSY)?;
-    write_register(
-        host,
-        device,
-        MII_ADDR,
-        INTERNAL_PHY_ID << MII_PHY_ADDRESS_SHIFT
-            | (register & MII_REGISTER_MASK) << MII_REGISTER_SHIFT
-            | MII_BUSY,
-    )?;
-    wait_register_clear(host, device, MII_ADDR, MII_BUSY)?;
-    Some(read_register(host, device, MII_DATA)? as u16)
-}
-
-unsafe fn wait_register_clear(
-    host: &mut Dwc2,
-    device: UsbDevice,
-    register: u16,
-    mask: u32,
-) -> Option<()> {
-    // Each poll is a USB control read; the limit counts attempts, not time.
-    for _ in 0..REGISTER_POLL_LIMIT {
-        if read_register(host, device, register)? & mask == 0 {
-            return Some(());
-        }
-    }
-    None
-}
-
-unsafe fn read_mac_address(host: &mut Dwc2, device: UsbDevice) -> Option<[u8; 6]> {
-    wait_register_clear(host, device, E2P_CMD, E2P_BUSY)?;
-    let mut mac = [0u8; 6];
-    for (offset, byte) in mac.iter_mut().enumerate() {
-        write_register(
-            host,
-            device,
-            E2P_CMD,
-            E2P_BUSY | E2P_READ | (EEPROM_MAC_OFFSET + offset as u32),
-        )?;
-        wait_register_clear(host, device, E2P_CMD, E2P_BUSY)?;
-        if read_register(host, device, E2P_CMD)? & E2P_TIMEOUT != 0 {
-            return None;
-        }
-        *byte = read_register(host, device, E2P_DATA)? as u8;
-    }
-    Some(mac)
 }
 
 fn valid_mac_address(mac: &[u8; 6]) -> bool {

@@ -1,1 +1,1 @@
-pub mod gicv2;
+pub(crate) mod gicv2;

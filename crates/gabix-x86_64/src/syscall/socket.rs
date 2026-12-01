@@ -127,6 +127,50 @@ struct PollFd {
     revents: i16,
 }
 
+pub(super) fn bind(fd: u64, addr: u64, addr_len: u64) -> u64 {
+    let Some(endpoint) = read_sockaddr(addr, addr_len) else {
+        return u64::MAX;
+    };
+    if endpoint.ip != IPV4_UNSPECIFIED && endpoint.ip != net::source_ip() {
+        return u64::MAX;
+    }
+    let bound = crate::task::with_current_fd_table(|fdt| {
+        if let Some(socket) = fdt.get_socket(fd) {
+            return socket.bind(endpoint.port).is_ok();
+        }
+        if let Some(socket) = fdt.get_tcp_socket(fd) {
+            return socket.bind(endpoint.port).is_ok();
+        }
+        false
+    });
+    if bound {
+        0
+    } else {
+        u64::MAX
+    }
+}
+
+pub(super) fn sendto(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_len: u64) -> u64 {
+    if !is_low_half_range(buf, len) {
+        return u64::MAX;
+    }
+    let Some(dst) = read_sockaddr(addr, addr_len) else {
+        return u64::MAX;
+    };
+    let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_socket(fd)) else {
+        return u64::MAX;
+    };
+    let Some(src_port) = socket.local_port() else {
+        return u64::MAX;
+    };
+    let payload = unsafe { core::slice::from_raw_parts(buf as *const u8, len as usize) };
+    if net_device::send_udp(dst, src_port, payload) {
+        len
+    } else {
+        u64::MAX
+    }
+}
+
 // The numeric range check does not verify that these bytes are mapped and
 // readable. The ABI decoder currently relies on that caller requirement.
 fn read_sockaddr(ptr: u64, len: u64) -> Option<net::socket::Endpoint> {
@@ -141,6 +185,46 @@ fn read_sockaddr(ptr: u64, len: u64) -> Option<net::socket::Endpoint> {
         port: u16::from_be_bytes(bytes[sockaddr_in::PORT].try_into().unwrap()),
         ip: bytes[sockaddr_in::ADDRESS].try_into().unwrap(),
     })
+}
+
+/// Pop one UDP datagram. A short output buffer discards the remaining bytes.
+/// Sender-address validation happens after dequeue and payload copying, so an
+/// invalid address result can consume a datagram before returning an error.
+/// The flags argument is currently ignored.
+pub(super) fn recvfrom(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_len: u64) -> u64 {
+    if !is_low_half_range(buf, len) {
+        return u64::MAX;
+    }
+    let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_socket(fd)) else {
+        return u64::MAX;
+    };
+    loop {
+        if let Some(datagram) = socket.pop() {
+            let count = core::cmp::min(len as usize, datagram.payload.len());
+            unsafe {
+                core::ptr::copy_nonoverlapping(datagram.payload.as_ptr(), buf as *mut u8, count);
+            }
+            if !write_sockaddr(addr, addr_len, datagram.sender) {
+                return u64::MAX;
+            }
+            return count as u64;
+        }
+        if socket.is_nonblocking() {
+            return EAGAIN;
+        }
+        // Keep interrupts disabled from waiter publication through the
+        // context switch. Re-enabling between "Blocked" and `yield_now`
+        // lets a timer preempt this syscall on its entry stack before the
+        // deliberate switch has saved that context.
+        crate::arch::interrupts::disable();
+        let should_block =
+            crate::task::block_current_if(|pid| socket.register_waiter_if_empty(pid));
+        if should_block {
+            crate::task::yield_now();
+        } else {
+            crate::arch::interrupts::enable();
+        }
+    }
 }
 
 // Two null pointers request no sender address. Otherwise len_ptr must refer
@@ -193,29 +277,6 @@ pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
     }
 }
 
-pub(super) fn bind(fd: u64, addr: u64, addr_len: u64) -> u64 {
-    let Some(endpoint) = read_sockaddr(addr, addr_len) else {
-        return u64::MAX;
-    };
-    if endpoint.ip != IPV4_UNSPECIFIED && endpoint.ip != net::source_ip() {
-        return u64::MAX;
-    }
-    let bound = crate::task::with_current_fd_table(|fdt| {
-        if let Some(socket) = fdt.get_socket(fd) {
-            return socket.bind(endpoint.port).is_ok();
-        }
-        if let Some(socket) = fdt.get_tcp_socket(fd) {
-            return socket.bind(endpoint.port).is_ok();
-        }
-        false
-    });
-    if bound {
-        0
-    } else {
-        u64::MAX
-    }
-}
-
 pub(super) fn listen(fd: u64, backlog: u64) -> u64 {
     let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_tcp_socket(fd)) else {
         return u64::MAX;
@@ -228,6 +289,17 @@ pub(super) fn listen(fd: u64, backlog: u64) -> u64 {
     } else {
         u64::MAX
     }
+}
+
+#[repr(C)]
+struct UserNetworkConfig {
+    address: [u8; 4],
+    subnet_mask: [u8; 4],
+    gateway: [u8; 4],
+    dns: [u8; 4],
+    lease_seconds: u32,
+    mac: [u8; 6],
+    _padding: [u8; 2],
 }
 
 pub(super) fn accept(fd: u64) -> u64 {
@@ -244,38 +316,6 @@ pub(super) fn accept(fd: u64) -> u64 {
         crate::task::block_current_if(|pid| listener.register_accept_waiter(pid));
         crate::task::yield_now();
     }
-}
-
-pub(super) fn sendto(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_len: u64) -> u64 {
-    if !is_low_half_range(buf, len) {
-        return u64::MAX;
-    }
-    let Some(dst) = read_sockaddr(addr, addr_len) else {
-        return u64::MAX;
-    };
-    let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_socket(fd)) else {
-        return u64::MAX;
-    };
-    let Some(src_port) = socket.local_port() else {
-        return u64::MAX;
-    };
-    let payload = unsafe { core::slice::from_raw_parts(buf as *const u8, len as usize) };
-    if net_device::send_udp(dst, src_port, payload) {
-        len
-    } else {
-        u64::MAX
-    }
-}
-
-#[repr(C)]
-struct UserNetworkConfig {
-    address: [u8; 4],
-    subnet_mask: [u8; 4],
-    gateway: [u8; 4],
-    dns: [u8; 4],
-    lease_seconds: u32,
-    mac: [u8; 6],
-    _padding: [u8; 2],
 }
 
 /// Operation 0 copies the device MAC address to user memory. Operation 1
@@ -311,46 +351,6 @@ pub(super) fn net_configure(config_ptr: u64, operation: u64) -> u64 {
             0
         }
         _ => u64::MAX,
-    }
-}
-
-/// Pop one UDP datagram. A short output buffer discards the remaining bytes.
-/// Sender-address validation happens after dequeue and payload copying, so an
-/// invalid address result can consume a datagram before returning an error.
-/// The flags argument is currently ignored.
-pub(super) fn recvfrom(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_len: u64) -> u64 {
-    if !is_low_half_range(buf, len) {
-        return u64::MAX;
-    }
-    let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_socket(fd)) else {
-        return u64::MAX;
-    };
-    loop {
-        if let Some(datagram) = socket.pop() {
-            let count = core::cmp::min(len as usize, datagram.payload.len());
-            unsafe {
-                core::ptr::copy_nonoverlapping(datagram.payload.as_ptr(), buf as *mut u8, count);
-            }
-            if !write_sockaddr(addr, addr_len, datagram.sender) {
-                return u64::MAX;
-            }
-            return count as u64;
-        }
-        if socket.is_nonblocking() {
-            return EAGAIN;
-        }
-        // Keep interrupts disabled from waiter publication through the
-        // context switch. Re-enabling between "Blocked" and `yield_now`
-        // lets a timer preempt this syscall on its entry stack before the
-        // deliberate switch has saved that context.
-        crate::arch::interrupts::disable();
-        let should_block =
-            crate::task::block_current_if(|pid| socket.register_waiter_if_empty(pid));
-        if should_block {
-            crate::task::yield_now();
-        } else {
-            crate::arch::interrupts::enable();
-        }
     }
 }
 

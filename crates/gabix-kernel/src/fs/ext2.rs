@@ -67,9 +67,23 @@ struct Inode {
     blocks: [u32; INODE_BLOCK_POINTER_COUNT],
 }
 
-impl Inode {
-    fn is_directory(&self) -> bool {
-        self.mode & TYPE_MASK == DIRECTORY_TYPE
+impl<D: BlockDevice> Filesystem for Ext2<D> {
+    fn resolve_path(&self, path: &str) -> Option<u64> {
+        self.resolve_inode_number(path).map(u64::from)
+    }
+
+    fn read_inode(&self, ino: u64) -> Option<InodeContents> {
+        let mut device = self.device.lock();
+        let inode = read_inode(&mut *device, &self.superblock, u32::try_from(ino).ok()?)?;
+        match inode.mode & TYPE_MASK {
+            DIRECTORY_TYPE => {
+                list_directory(&mut *device, &self.superblock, &inode).map(InodeContents::Directory)
+            }
+            REGULAR_TYPE => {
+                read_inode_data(&mut *device, &self.superblock, &inode).map(InodeContents::File)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -125,26 +139,6 @@ impl<D: BlockDevice> Ext2<D> {
     }
 }
 
-impl<D: BlockDevice> Filesystem for Ext2<D> {
-    fn resolve_path(&self, path: &str) -> Option<u64> {
-        self.resolve_inode_number(path).map(u64::from)
-    }
-
-    fn read_inode(&self, ino: u64) -> Option<InodeContents> {
-        let mut device = self.device.lock();
-        let inode = read_inode(&mut *device, &self.superblock, u32::try_from(ino).ok()?)?;
-        match inode.mode & TYPE_MASK {
-            DIRECTORY_TYPE => {
-                list_directory(&mut *device, &self.superblock, &inode).map(InodeContents::Directory)
-            }
-            REGULAR_TYPE => {
-                read_inode_data(&mut *device, &self.superblock, &inode).map(InodeContents::File)
-            }
-            _ => None,
-        }
-    }
-}
-
 fn list_directory(
     device: &mut dyn BlockDevice,
     superblock: &Superblock,
@@ -163,6 +157,57 @@ fn list_directory(
     match outcome {
         ControlFlow::Continue(()) => Some(entries),
         ControlFlow::Break(()) => None,
+    }
+}
+
+fn scan_directory<T>(
+    device: &mut dyn BlockDevice,
+    superblock: &Superblock,
+    directory: &Inode,
+    mut visit: impl FnMut(u32, &[u8]) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
+    let block_size = superblock.block_size as usize;
+    let length = directory.size as usize;
+    if !directory.is_directory() || length > DIRECT_BLOCK_COUNT * block_size {
+        return None;
+    }
+    for (&block_number, offset) in directory.blocks.iter().zip((0..length).step_by(block_size)) {
+        if block_number == 0 {
+            continue;
+        }
+        let block = read_block(device, superblock, block_number)?;
+        let block = &block[..block_size.min(length - offset)];
+        let mut offset = 0usize;
+        while offset + directory_entry::HEADER_BYTES <= block.len() {
+            let inode = read_u32(block, offset);
+            let record_len = read_u16(block, offset + directory_entry::RECORD_LENGTH) as usize;
+            let name_len = block[offset + directory_entry::NAME_LENGTH] as usize;
+            if record_len < directory_entry::HEADER_BYTES
+                || offset + record_len > block.len()
+                || name_len > record_len - directory_entry::HEADER_BYTES
+            {
+                return None;
+            }
+            let name_start = offset + directory_entry::HEADER_BYTES;
+            if inode != 0 {
+                let entry_name = &block[name_start..name_start + name_len];
+                if inode > superblock.inodes_count {
+                    return None;
+                }
+                if let stop @ ControlFlow::Break(_) = visit(inode, entry_name) {
+                    return Some(stop);
+                }
+            }
+            // Records include padding; advance by record length, not name length.
+            offset += record_len;
+        }
+    }
+    Some(ControlFlow::Continue(()))
+}
+
+impl Inode {
+    fn is_directory(&self) -> bool {
+        self.mode & TYPE_MASK == DIRECTORY_TYPE
     }
 }
 
@@ -258,51 +303,6 @@ fn read_inode(
         size: read_u32(&bytes, inode_field::SIZE),
         blocks,
     })
-}
-
-fn scan_directory<T>(
-    device: &mut dyn BlockDevice,
-    superblock: &Superblock,
-    directory: &Inode,
-    mut visit: impl FnMut(u32, &[u8]) -> ControlFlow<T>,
-) -> Option<ControlFlow<T>> {
-    let block_size = superblock.block_size as usize;
-    let length = directory.size as usize;
-    if !directory.is_directory() || length > DIRECT_BLOCK_COUNT * block_size {
-        return None;
-    }
-    for (&block_number, offset) in directory.blocks.iter().zip((0..length).step_by(block_size)) {
-        if block_number == 0 {
-            continue;
-        }
-        let block = read_block(device, superblock, block_number)?;
-        let block = &block[..block_size.min(length - offset)];
-        let mut offset = 0usize;
-        while offset + directory_entry::HEADER_BYTES <= block.len() {
-            let inode = read_u32(block, offset);
-            let record_len = read_u16(block, offset + directory_entry::RECORD_LENGTH) as usize;
-            let name_len = block[offset + directory_entry::NAME_LENGTH] as usize;
-            if record_len < directory_entry::HEADER_BYTES
-                || offset + record_len > block.len()
-                || name_len > record_len - directory_entry::HEADER_BYTES
-            {
-                return None;
-            }
-            let name_start = offset + directory_entry::HEADER_BYTES;
-            if inode != 0 {
-                let entry_name = &block[name_start..name_start + name_len];
-                if inode > superblock.inodes_count {
-                    return None;
-                }
-                if let stop @ ControlFlow::Break(_) = visit(inode, entry_name) {
-                    return Some(stop);
-                }
-            }
-            // Records include padding; advance by record length, not name length.
-            offset += record_len;
-        }
-    }
-    Some(ControlFlow::Continue(()))
 }
 
 fn read_inode_data(

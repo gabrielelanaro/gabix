@@ -18,6 +18,21 @@ pub(crate) struct SerialPort {
     data: Port<u8>,
 }
 
+impl fmt::Write for SerialPort {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for byte in s.bytes() {
+            self.write_byte(byte);
+        }
+        Ok(())
+    }
+}
+
+impl gabix_kernel::BootConsole for SerialPort {
+    fn write_byte(&mut self, byte: u8) {
+        SerialPort::write_byte(self, byte);
+    }
+}
+
 impl SerialPort {
     /// Construct a port handle; baud rate, line format and UART control are unchanged.
     const fn new() -> Self {
@@ -31,21 +46,6 @@ impl SerialPort {
         // This driver relies on the UART setup inherited from boot and does not
         // guarantee delivery when the transmitter/backend cannot accept a byte.
         unsafe { self.data.write(byte) };
-    }
-}
-
-impl fmt::Write for SerialPort {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        for byte in s.bytes() {
-            self.write_byte(byte);
-        }
-        Ok(())
-    }
-}
-
-impl gabix_kernel::BootConsole for SerialPort {
-    fn write_byte(&mut self, byte: u8) {
-        SerialPort::write_byte(self, byte);
     }
 }
 

@@ -10,8 +10,8 @@
 
 use super::{checksum, ipv4::PROTOCOL_UDP};
 
-pub const UDP_HEADER_LEN: usize = 8;
-pub const ECHO_PORT: u16 = 5555;
+pub(crate) const UDP_HEADER_LEN: usize = 8;
+pub(crate) const ECHO_PORT: u16 = 5555;
 
 // RFC 768: zero on the wire means the sender omitted the IPv4 UDP checksum.
 // Encode an actually computed zero checksum as all ones to distinguish it.

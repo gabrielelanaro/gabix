@@ -59,15 +59,15 @@ impl TcpConnection {
     pub fn next_sequence(&self) -> u32 {
         self.recv_next
     }
-    pub fn idle(&self) -> bool {
-        self.flight.is_none()
-    }
     pub fn writable(&self) -> usize {
         if self.idle() {
             self.window
         } else {
             0
         }
+    }
+    pub fn idle(&self) -> bool {
+        self.flight.is_none()
     }
     pub fn repeat_syn(&mut self, sequence: u32) {
         if !self.established && sequence.wrapping_add(1) == self.recv_next {

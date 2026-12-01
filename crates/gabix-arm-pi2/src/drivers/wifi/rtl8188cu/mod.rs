@@ -624,157 +624,6 @@ impl Rtl8188cu {
         })
     }
 
-    /// Ask the dongle for N bytes at its register address. The USB driver sends
-    /// an eight-byte SETUP request, then receives the register bytes into RAM.
-    fn read<const N: usize>(&mut self, register: u16) -> Result<[u8; N], Error> {
-        let mut bytes = [0; N];
-        let received = unsafe {
-            self.usb.control_read(
-                self.device,
-                USB_VENDOR_DEVICE_READ,
-                REALTEK_REGISTER_REQUEST,
-                register,
-                UNUSED_REQUEST_INDEX,
-                &mut bytes,
-            )
-        };
-        if received != Some(N) {
-            return Err(Error::UsbRead(
-                register,
-                received,
-                self.usb.channel_status(),
-                self.phase,
-            ));
-        }
-        Ok(bytes)
-    }
-
-    /// Send a SETUP request naming the dongle register, followed by its new bytes.
-    fn write(&mut self, register: u16, bytes: &[u8]) -> Result<(), Error> {
-        unsafe {
-            self.usb.control_write(
-                self.device,
-                USB_VENDOR_DEVICE_WRITE,
-                REALTEK_REGISTER_REQUEST,
-                register,
-                UNUSED_REQUEST_INDEX,
-                bytes,
-            )
-        }
-        .ok_or(Error::UsbWrite(register))
-    }
-
-    fn read8(&mut self, register: u16) -> Result<u8, Error> {
-        Ok(self.read::<1>(register)?[0])
-    }
-    fn read16(&mut self, register: u16) -> Result<u16, Error> {
-        Ok(u16::from_le_bytes(self.read(register)?))
-    }
-    fn read32(&mut self, register: u16) -> Result<u32, Error> {
-        Ok(u32::from_le_bytes(self.read(register)?))
-    }
-    fn write8(&mut self, register: u16, value: u8) -> Result<(), Error> {
-        self.write(register, &[value])
-    }
-    fn write16(&mut self, register: u16, value: u16) -> Result<(), Error> {
-        self.write(register, &value.to_le_bytes())
-    }
-    fn write32(&mut self, register: u16, value: u32) -> Result<(), Error> {
-        self.write(register, &value.to_le_bytes())
-    }
-    fn update16(&mut self, register: u16, clear: u16, set: u16) -> Result<(), Error> {
-        let value = self.read16(register)?;
-        self.write16(register, (value & !clear) | set)
-    }
-
-    /// Set only the selected bits, preserving the register's other bits.
-    fn set_bits16(&mut self, register: u16, bits: u16) -> Result<(), Error> {
-        self.update16(register, 0, bits)
-    }
-
-    /// Clear only the selected bits, preserving the register's other bits.
-    fn clear_bits16(&mut self, register: u16, bits: u16) -> Result<(), Error> {
-        self.update16(register, bits, 0)
-    }
-
-    /// Read the factory-programmed identity and calibration bytes.
-    /// These operations enable the eFuse reader; they never program a fuse.
-    fn identify(&mut self) -> Result<Identity, Error> {
-        let system_config = self.read32(efuse::SYSTEM_CONFIG)?;
-        // This implementation supports the production 8188C, one radio chain.
-        if system_config & (efuse::TEST_CHIP | efuse::CHIP_8192C) != 0 {
-            return Err(Error::UnsupportedChip(system_config));
-        }
-        self.set_bits16(power::ISOLATION, efuse::READ_SUPPLY_ENABLED)?; // Enable eFuse read supply.
-        self.set_bits16(fw::SYSTEM_FUNCTIONS, efuse::EEPROM_LOADER_ENABLED)?; // Release EEPROM loader reset.
-        self.set_bits16(
-            efuse::SYSTEM_CLOCK,
-            efuse::LOADER_CLOCK | efuse::ANALOG_8_MHZ_CLOCK,
-        )?; // Enable loader and 8 MHz clocks.
-        let mut rom = [efuse::EMPTY; efuse::LOGICAL_BYTES];
-        let mut address = 0u16;
-        while address < efuse::PHYSICAL_BYTES {
-            let header = self.efuse_byte(address)?;
-            address += 1;
-            if header == efuse::EMPTY {
-                break;
-            }
-            // High nibble chooses an eight-byte logical block. Each low
-            // nibble bit marks a word omitted from this record when set.
-            let offset = (header >> efuse::BLOCK_SHIFT) as usize * efuse::BLOCK_BYTES;
-            for word in 0..efuse::WORDS_PER_BLOCK {
-                if header & (1 << word) != 0 {
-                    continue;
-                }
-                if address + 1 >= efuse::PHYSICAL_BYTES {
-                    return Err(Error::InvalidRom);
-                }
-                rom[offset + word * efuse::WORD_BYTES] = self.efuse_byte(address)?;
-                rom[offset + word * efuse::WORD_BYTES + 1] = self.efuse_byte(address + 1)?;
-                address += efuse::WORD_BYTES as u16;
-            }
-        }
-        if rom[0..2] != efuse::ROM_SIGNATURE {
-            return Err(Error::InvalidRom);
-        }
-        let mut mac = [0; 6];
-        mac.copy_from_slice(&rom[efuse::MAC_BYTES]);
-        if mac[0] & 1 != 0 || mac == [0; 6] {
-            return Err(Error::InvalidRom);
-        }
-        Ok(Identity {
-            system_config,
-            mac,
-            rom,
-            pa_setting: self.efuse_byte(efuse::PA_SETTING_ADDRESS)?,
-        })
-    }
-
-    fn efuse_byte(&mut self, address: u16) -> Result<u8, Error> {
-        // Clear READ_COMPLETE while selecting the address to start a read.
-        let value = self.read32(efuse::CONTROL)?;
-        self.write32(
-            efuse::CONTROL,
-            (value & !(efuse::READ_COMPLETE | efuse::ADDRESS_MASK))
-                | ((address as u32) << efuse::ADDRESS_SHIFT),
-        )?;
-        for _ in 0..efuse::POLL_ATTEMPTS {
-            let value = self.read32(efuse::CONTROL)?;
-            if value & efuse::READ_COMPLETE != 0 {
-                return Ok(value as u8);
-            }
-            delay_us(efuse::POLL_DELAY_US);
-        }
-        // The shared timeout diagnostic reports a 16-bit register window.
-        // Use the upper half here so it includes READ_COMPLETE.
-        Err(Error::Timeout {
-            register: efuse::CONTROL,
-            mask: (efuse::READ_COMPLETE >> 16) as u16,
-            expected: (efuse::READ_COMPLETE >> 16) as u16,
-            observed: (self.read32(efuse::CONTROL)? >> 16) as u16,
-        })
-    }
-
     /// Return a warm adapter to the documented power-off state before init.
     /// A Pi reboot resets USB but can leave the dongle's 8051 and RF running.
     fn power_off(&mut self) -> Result<(), Error> {
@@ -949,68 +798,6 @@ impl Rtl8188cu {
         )
     }
 
-    #[cfg(not(feature = "pi-sd-transfer"))]
-    fn verify_identity_reads(&mut self, expected: u32) -> Result<(), Error> {
-        for iteration in 0..4096 {
-            let actual = self.read32(0x00f0)?;
-            if actual != expected {
-                return Err(Error::UnstableRegister {
-                    iteration,
-                    expected,
-                    actual,
-                });
-            }
-        }
-        Ok(())
-    }
-
-    /// Partition the adapter's packet RAM and connect it to the USB queues.
-    fn initialize_packet_memory(&mut self) -> Result<(), Error> {
-        use packet_memory::*;
-
-        self.phase = "packet memory";
-        if self.bulk.output_count() != REQUIRED_OUT_PIPES {
-            return Err(Error::Configuration);
-        }
-        // Pages 0..248 end with an end-of-list marker; 249..255 form a ring.
-        // The marker value 255 and page index 255 have distinct roles.
-        for page in 0u32..PAGE_COUNT {
-            let next = match page {
-                LAST_TRANSMIT_PAGE => END_OF_LIST,
-                LAST_RING_PAGE => FIRST_RING_PAGE,
-                _ => page + 1,
-            };
-            self.write32(LINK_COMMAND, LINK_WRITE | (page << LINK_PAGE_SHIFT) | next)?;
-            let mut done = false;
-            for _ in 0..WRITE_ATTEMPTS {
-                if self.read32(LINK_COMMAND)? & LINK_OPERATION_MASK == 0 {
-                    done = true;
-                    break;
-                }
-                delay_us(WRITE_POLL_US);
-            }
-            if !done {
-                return Err(Error::Configuration);
-            }
-        }
-        // This dongle has high/normal priority bulk-OUT pipes. Reserve 12/2
-        // pages for them and share the remaining 234 transmit pages.
-        self.write8(NORMAL_QUEUE_PAGES_REGISTER, NORMAL_QUEUE_PAGES)?;
-        self.write32(
-            QUEUE_PAGES_REGISTER,
-            LOAD_QUEUE_PAGES | (SHARED_QUEUE_PAGES << SHARED_PAGES_SHIFT) | HIGH_QUEUE_PAGES,
-        )?;
-        for register in BOUNDARY_REGISTERS {
-            self.write8(register, FIRST_RING_PAGE as u8)?;
-        }
-        self.update16(DMA_QUEUE_MAP, QUEUE_MAP_MASK, HIGH_NORMAL_QUEUE_MAP)?;
-        self.write16(RECEIVE_FIFO_BOUNDARY, RECEIVE_LAST_BYTE)?;
-        self.write8(
-            PAGE_SIZE_REGISTER,
-            PAGE_SIZE_128_BYTES | (PAGE_SIZE_128_BYTES << TRANSMIT_PAGE_SIZE_SHIFT),
-        )
-    }
-
     /// Initialize one-chain baseband/RF for passive reception on 2.4 GHz.
     /// Transmit queues remain paused until association code configures them.
     fn initialize_receiver(&mut self, identity: &Identity) -> Result<(), Error> {
@@ -1115,112 +902,6 @@ impl Rtl8188cu {
         self.update16(packet_memory::DMA_QUEUE_MAP, RECEIVE_DMA_AGGREGATION, 0)?; // Receive one USB frame without aggregation.
         self.set_channel(channel_config::FIRST_CHANNEL)
     }
-
-    fn update32(&mut self, register: u16, clear: u32, set: u32) -> Result<(), Error> {
-        let value = self.read32(register)?;
-        self.write32(register, (value & !clear) | set)
-    }
-
-    fn radio_write(&mut self, register: u8, value: u32) -> Result<(), Error> {
-        self.write32(
-            radio_access::WRITE_COMMAND,
-            ((register as u32) << radio_access::WRITE_ADDRESS_SHIFT)
-                | (value & radio_access::VALUE_MASK),
-        )?;
-        delay_us(radio_access::WRITE_SETTLE_US);
-        Ok(())
-    }
-
-    fn radio_read(&mut self, register: u8) -> Result<u32, Error> {
-        // Lower the read edge, select the RF address, then raise the edge.
-        let saved = self.read32(radio_access::READ_COMMAND)?;
-        self.write32(radio_access::READ_COMMAND, saved & !radio_access::READ_EDGE)?;
-        delay_us(radio_access::READ_STEP_SETTLE_US);
-        self.write32(
-            radio_access::READ_COMMAND,
-            (saved & !radio_access::READ_ADDRESS_MASK)
-                | ((register as u32) << radio_access::READ_ADDRESS_SHIFT)
-                | radio_access::READ_EDGE,
-        )?;
-        delay_us(radio_access::READ_STEP_SETTLE_US);
-        self.write32(radio_access::READ_COMMAND, saved | radio_access::READ_EDGE)?;
-        delay_us(radio_access::READ_STEP_SETTLE_US);
-        // Interface mode selects which register contains the 20-bit reply.
-        let readback = if self.read32(radio_access::INTERFACE_MODE)? & radio_access::PI_MODE != 0 {
-            radio_access::PI_READBACK
-        } else {
-            radio_access::SERIAL_READBACK
-        };
-        Ok(self.read32(readback)? & radio_access::VALUE_MASK)
-    }
-
-    pub(crate) fn set_channel(&mut self, channel: u8) -> Result<(), Error> {
-        if !(channel_config::FIRST_CHANNEL..=channel_config::LAST_CHANNEL).contains(&channel) {
-            return Err(Error::Configuration);
-        }
-        let bandwidth = self.read8(channel_config::BANDWIDTH_MODE)?;
-        self.write8(
-            channel_config::BANDWIDTH_MODE,
-            bandwidth | channel_config::BANDWIDTH_20_MHZ,
-        )?;
-        // Keep the MAC, both baseband mode registers and RF at 20 MHz.
-        for register in channel_config::BASEBAND_MODES {
-            self.update32(register, channel_config::BASEBAND_40_MHZ, 0)?;
-        }
-        self.update32(
-            channel_config::ANALOG_PARAMETERS,
-            0,
-            channel_config::ANALOG_20_MHZ,
-        )?;
-        self.radio_write(
-            channel_config::RADIO_CHANNEL_BANDWIDTH,
-            (self.channel_register & !channel_config::RADIO_FIELDS_RESET_MASK)
-                | channel as u32
-                | channel_config::RADIO_20_MHZ,
-        )?;
-        delay_us(channel_config::SETTLE_US);
-        Ok(())
-    }
-
-    /// Validate the adapter descriptor before exposing its 802.11 payload.
-    pub(crate) fn receive_frame<'b>(&mut self, buffer: &'b mut [u8]) -> Option<ReceivedFrame<'b>> {
-        let length = self.receive(buffer)?;
-        if length < rx_descriptor::BYTES {
-            return None;
-        }
-        let status = u32::from_le_bytes(buffer[..4].try_into().unwrap());
-        if status & (rx_descriptor::CRC_ERROR | rx_descriptor::INTEGRITY_CHECK_ERROR) != 0 {
-            return None;
-        }
-        let packet_length = (status & rx_descriptor::PACKET_LENGTH_MASK) as usize;
-        // Skip the fixed descriptor, optional driver/PHY information and
-        // alignment padding to reach the first byte of the 802.11 frame.
-        let driver_info_bytes = ((status >> rx_descriptor::DRIVER_INFO_SHIFT)
-            & rx_descriptor::DRIVER_INFO_MASK) as usize
-            * rx_descriptor::DRIVER_INFO_UNIT_BYTES;
-        let padding_bytes =
-            ((status >> rx_descriptor::PADDING_SHIFT) & rx_descriptor::PADDING_MASK) as usize;
-        let offset = rx_descriptor::BYTES + driver_info_bytes + padding_bytes;
-        if offset + packet_length > length {
-            return None;
-        }
-        Some(ReceivedFrame {
-            bytes: &buffer[offset..offset + packet_length],
-            #[cfg(feature = "pi-sd-transfer")]
-            hardware_decrypted: status & rx_descriptor::SOFTWARE_DECRYPTION_REQUIRED == 0,
-        })
-    }
-
-    /// Receive a USB transfer containing the device descriptor and raw frame.
-    fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
-        let length = unsafe { self.usb.bulk_in(&self.bulk, self.rx_pid, buffer) }?;
-        let packets = length.max(1).div_ceil(self.bulk.packet_size());
-        if packets & 1 != 0 {
-            self.rx_pid ^= USB_DATA_PID_TOGGLE;
-        }
-        Some(length)
-    }
-
     /// Configure a 20 MHz station using a fixed 1 Mbps transmit rate.
     /// The CCK power index comes from this adapter's factory eFuse calibration.
     pub(crate) fn prepare_station(&mut self, bssid: [u8; 6], channel: u8) -> Result<(), Error> {
@@ -1267,245 +948,33 @@ impl Rtl8188cu {
         }
         self.write8(TRANSMIT_PAUSE, RESUME_ALL_QUEUES)
     }
-
-    /// Clear the hardware key table when starting a new association.
-    pub(crate) fn clear_keys(&mut self) -> Result<(), Error> {
-        self.phase = "clear keys";
-        self.write32(key_table::COMMAND, key_table::BUSY | key_table::CLEAR_ALL)?;
-        self.wait_key_table()?;
-        self.write16(
-            key_table::SECURITY_CONFIG,
-            key_table::TX_DEFAULT_UNICAST_KEY
-                | key_table::RX_DEFAULT_UNICAST_KEY
-                | key_table::TX_ENCRYPTION
-                | key_table::RX_DECRYPTION
-                | key_table::TX_DEFAULT_BROADCAST_KEY
-                | key_table::RX_DEFAULT_BROADCAST_KEY,
-        )
-    }
-
-    /// Register the station and broadcast rate tables with the adapter's MCU.
-    /// Both start at CCK1; the descriptor also selects this fixed data rate.
-    #[cfg(feature = "pi-sd-transfer")]
-    pub(crate) fn configure_station_rates(&mut self) -> Result<(), Error> {
-        self.phase = "station rate registration";
-        for station_id in [station_rate::BROADCAST_ID, station_rate::ACCESS_POINT_ID] {
-            let mut payload = [0u8; 5];
-            payload[..4].copy_from_slice(
-                &(station_rate::TABLE_80211B | station_rate::CCK_RATE_MASK).to_le_bytes(),
-            );
-            payload[4] = station_rate::ID_VALID | station_id;
-            self.firmware_command(station_rate::CONFIGURE_COMMAND, &payload)?;
-            self.write8(
-                station_rate::INITIAL_RATE_BASE + station_id as u16,
-                station_rate::CCK1,
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Send one command to the dongle's firmware through a numbered mailbox.
-    /// Main word: command byte + up to three payload bytes. Longer commands
-    /// put their first two payload bytes in a separate extension register.
-    #[cfg(feature = "pi-sd-transfer")]
-    fn firmware_command(&mut self, command: u8, payload: &[u8]) -> Result<(), Error> {
-        if command & fw::COMMAND_HAS_EXTENSION != 0 || payload.len() > fw::MAX_COMMAND_PAYLOAD_BYTES
-        {
+    pub(crate) fn set_channel(&mut self, channel: u8) -> Result<(), Error> {
+        if !(channel_config::FIRST_CHANNEL..=channel_config::LAST_CHANNEL).contains(&channel) {
             return Err(Error::Configuration);
         }
-        let mailbox = self.firmware_mailbox as u16;
-        // A clear status bit means firmware consumed this mailbox's previous
-        // command. Wait before overwriting either half of that command.
-        self.wait_for_bits16(
-            fw::MAILBOX_STATUS,
-            1 << mailbox,
-            BitState::Clear,
-            fw::MAILBOX_POLL_US,
+        let bandwidth = self.read8(channel_config::BANDWIDTH_MODE)?;
+        self.write8(
+            channel_config::BANDWIDTH_MODE,
+            bandwidth | channel_config::BANDWIDTH_20_MHZ,
         )?;
-        let mut main = [0u8; fw::MAIN_WORD_BYTES];
-        let mut extension = [0u8; fw::EXTENSION_BYTES];
-        main[0] = command;
-        if payload.len() > fw::INLINE_PAYLOAD_BYTES {
-            // RTL8188C puts the first two payload bytes in the extension.
-            main[0] |= fw::COMMAND_HAS_EXTENSION;
-            extension.copy_from_slice(&payload[..fw::EXTENSION_BYTES]);
-            main[1..payload.len() - 1].copy_from_slice(&payload[fw::EXTENSION_BYTES..]);
-        } else {
-            main[1..1 + payload.len()].copy_from_slice(payload);
+        // Keep the MAC, both baseband mode registers and RF at 20 MHz.
+        for register in channel_config::BASEBAND_MODES {
+            self.update32(register, channel_config::BASEBAND_40_MHZ, 0)?;
         }
-        self.write16(
-            fw::MAILBOX_EXTENSION_BASE + mailbox * fw::EXTENSION_BYTES as u16,
-            u16::from_le_bytes(extension),
+        self.update32(
+            channel_config::ANALOG_PARAMETERS,
+            0,
+            channel_config::ANALOG_20_MHZ,
         )?;
-        // The main word alerts firmware, so write it after the extension.
-        self.write32(
-            fw::MAILBOX_BASE + mailbox * fw::MAIN_WORD_BYTES as u16,
-            u32::from_le_bytes(main),
+        self.radio_write(
+            channel_config::RADIO_CHANNEL_BANDWIDTH,
+            (self.channel_register & !channel_config::RADIO_FIELDS_RESET_MASK)
+                | channel as u32
+                | channel_config::RADIO_20_MHZ,
         )?;
-        self.firmware_mailbox = (self.firmware_mailbox + 1) % fw::MAILBOX_COUNT;
+        delay_us(channel_config::SETTLE_US);
         Ok(())
     }
-
-    #[cfg(feature = "pi-sd-transfer")]
-    pub(crate) fn install_key(&mut self, key: CcmpKey<'_>) -> Result<(), Error> {
-        match key {
-            CcmpKey::Pairwise { peer, key } => {
-                self.install_ccmp_key(key_table::PAIRWISE_ENTRY, 0, peer, key)
-            }
-            CcmpKey::Group { id, key } => self.install_ccmp_key(id, id, [0; 6], key),
-        }
-    }
-
-    #[cfg(feature = "pi-sd-transfer")]
-    fn install_ccmp_key(
-        &mut self,
-        entry: u8,
-        key_id: u8,
-        mac: [u8; 6],
-        key: &[u8; 16],
-    ) -> Result<(), Error> {
-        if key_id > key_table::MAX_KEY_ID {
-            return Err(Error::Configuration);
-        }
-        let base = entry as u16 * key_table::WORDS_PER_ENTRY;
-        // Keep the entry invalid until all key and address words are present.
-        self.write_key_word(base, 0)?;
-        for (i, word) in key.chunks_exact(key_table::WORD_BYTES).enumerate() {
-            self.write_key_word(
-                base + key_table::KEY_FIRST_WORD + i as u16,
-                u32::from_le_bytes(word.try_into().unwrap()),
-            )?;
-        }
-        // Control word 1 holds the final four MAC bytes. Control word 0
-        // combines the first two MAC bytes, algorithm, key ID and valid bit.
-        self.write_key_word(base + 1, u32::from_le_bytes(mac[2..6].try_into().unwrap()))?;
-        self.write_key_word(
-            base,
-            key_table::VALID
-                | key_table::ALGORITHM_AES
-                | key_id as u32
-                | ((u16::from_le_bytes([mac[0], mac[1]]) as u32) << key_table::MAC_LOW_SHIFT),
-        )
-    }
-
-    #[cfg(feature = "pi-sd-transfer")]
-    fn write_key_word(&mut self, address: u16, value: u32) -> Result<(), Error> {
-        self.write32(key_table::WRITE_DATA, value)?;
-        self.write32(
-            key_table::COMMAND,
-            key_table::BUSY | key_table::WRITE | address as u32,
-        )?;
-        self.wait_key_table()
-    }
-    // The dongle clears BUSY after finishing the requested table operation.
-    fn wait_key_table(&mut self) -> Result<(), Error> {
-        for _ in 0..key_table::POLL_ATTEMPTS {
-            if self.read32(key_table::COMMAND)? & key_table::BUSY == 0 {
-                return Ok(());
-            }
-            delay_us(key_table::POLL_DELAY_US);
-        }
-        Err(Error::Configuration)
-    }
-
-    /// Submit a raw frame through its management or data USB pipe.
-    pub(crate) fn transmit(&mut self, frame: &[u8]) -> Result<(), Error> {
-        self.phase = "transmit";
-        #[repr(align(64))]
-        struct Packet([u8; tx_descriptor::USB_BUFFER_BYTES]);
-        if frame.len() < WIFI_HEADER_BYTES
-            || frame.len() > tx_descriptor::USB_BUFFER_BYTES - tx_descriptor::BYTES
-        {
-            return Err(Error::Configuration);
-        }
-        let data_frame = frame[0] & WIFI_FRAME_TYPE_MASK == WIFI_DATA_FRAME;
-        // Management uses the high queue/first pipe; data uses normal/second.
-        let pipe = usize::from(data_frame);
-        let queue_flags = if data_frame {
-            tx_descriptor::BEST_EFFORT_QUEUE | tx_descriptor::AGGREGATION_BREAK
-        } else {
-            tx_descriptor::MANAGEMENT_QUEUE
-        };
-        let mut packet = Packet([0; tx_descriptor::USB_BUFFER_BYTES]);
-        let descriptor = &mut packet.0[..tx_descriptor::BYTES];
-        // Word 0 gives the payload length and offset, and hands the complete
-        // single-segment frame to the adapter. Address 1 begins at frame[4].
-        let flags = tx_descriptor::OWNED_BY_ADAPTER
-            | tx_descriptor::FIRST_SEGMENT
-            | tx_descriptor::LAST_SEGMENT
-            | (tx_descriptor::BYTES as u32) << tx_descriptor::FRAME_OFFSET_SHIFT
-            | frame.len() as u32
-            | if frame[4] & 1 != 0 {
-                tx_descriptor::MULTICAST
-            } else {
-                0
-            };
-        descriptor[..4].copy_from_slice(&flags.to_le_bytes());
-        let cipher = if frame[1] & WIFI_PROTECTED_FRAME != 0 {
-            tx_descriptor::CIPHER_AES
-        } else {
-            0
-        };
-        descriptor[4..8].copy_from_slice(
-            &(tx_descriptor::RATE_TABLE_80211B | queue_flags | cipher).to_le_bytes(),
-        );
-        let sequence = u16::from_le_bytes([frame[22], frame[23]]) >> 4;
-        // The adapter assigns non-QoS sequence numbers across both queues.
-        // HWSEQEN is in the sequence field; HWSEQ selects it in control word 4.
-        descriptor[14..16]
-            .copy_from_slice(&(sequence | tx_descriptor::SEQUENCE_ENABLE).to_le_bytes());
-        descriptor[16..20].copy_from_slice(
-            &(tx_descriptor::HARDWARE_SEQUENCE | tx_descriptor::USE_DRIVER_RATE).to_le_bytes(),
-        );
-        // The zero-initialized rate field in word 5 selects CCK1 (1 Mbps).
-        if data_frame {
-            // Match the reference driver's data/RTS rate fallback limits.
-            descriptor[20..24].copy_from_slice(
-                &(tx_descriptor::DATA_FALLBACK_LIMIT | tx_descriptor::RTS_FALLBACK_LIMIT)
-                    .to_le_bytes(),
-            );
-        }
-        // XOR all sixteen little-endian words while the checksum field is
-        // zero, then fill that field so XOR over the complete header is zero.
-        let checksum = descriptor.chunks_exact(2).fold(0u16, |sum, word| {
-            sum ^ u16::from_le_bytes([word[0], word[1]])
-        });
-        descriptor[tx_descriptor::CHECKSUM_BYTES].copy_from_slice(&checksum.to_le_bytes());
-        packet.0[tx_descriptor::BYTES..tx_descriptor::BYTES + frame.len()].copy_from_slice(frame);
-        let length = frame.len() + tx_descriptor::BYTES;
-        let sent = unsafe {
-            self.usb.bulk_out(
-                &self.bulk,
-                BulkOutput::Pipe(pipe),
-                self.tx_pid[pipe],
-                &packet.0[..length],
-            )
-        };
-        if sent != Some(length) {
-            return Err(Error::UsbTransmit(self.usb.channel_status()));
-        }
-        if length.div_ceil(self.bulk.packet_size()) & 1 != 0 {
-            self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
-        }
-        // A short USB packet terminates each adapter transmission. An exact
-        // multiple of the endpoint size therefore needs a zero-length packet.
-        if length % self.bulk.packet_size() == 0 {
-            if unsafe {
-                self.usb.bulk_out(
-                    &self.bulk,
-                    BulkOutput::Pipe(pipe),
-                    self.tx_pid[pipe],
-                    &packet.0[..0],
-                )
-            } != Some(0)
-            {
-                return Err(Error::Configuration);
-            }
-            self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
-        }
-        Ok(())
-    }
-
     /// Copy the adapter's firmware into its own MCU RAM, then await its ready bit.
     fn load_firmware(&mut self, firmware: &[u8]) -> Result<(), Error> {
         if firmware.len() < fw::HEADER_BYTES
@@ -1649,6 +1118,184 @@ impl Rtl8188cu {
             fw::READY_POLL_US,
         )
     }
+    fn read8(&mut self, register: u16) -> Result<u8, Error> {
+        Ok(self.read::<1>(register)?[0])
+    }
+    /// Read the factory-programmed identity and calibration bytes.
+    /// These operations enable the eFuse reader; they never program a fuse.
+    fn identify(&mut self) -> Result<Identity, Error> {
+        let system_config = self.read32(efuse::SYSTEM_CONFIG)?;
+        // This implementation supports the production 8188C, one radio chain.
+        if system_config & (efuse::TEST_CHIP | efuse::CHIP_8192C) != 0 {
+            return Err(Error::UnsupportedChip(system_config));
+        }
+        self.set_bits16(power::ISOLATION, efuse::READ_SUPPLY_ENABLED)?; // Enable eFuse read supply.
+        self.set_bits16(fw::SYSTEM_FUNCTIONS, efuse::EEPROM_LOADER_ENABLED)?; // Release EEPROM loader reset.
+        self.set_bits16(
+            efuse::SYSTEM_CLOCK,
+            efuse::LOADER_CLOCK | efuse::ANALOG_8_MHZ_CLOCK,
+        )?; // Enable loader and 8 MHz clocks.
+        let mut rom = [efuse::EMPTY; efuse::LOGICAL_BYTES];
+        let mut address = 0u16;
+        while address < efuse::PHYSICAL_BYTES {
+            let header = self.efuse_byte(address)?;
+            address += 1;
+            if header == efuse::EMPTY {
+                break;
+            }
+            // High nibble chooses an eight-byte logical block. Each low
+            // nibble bit marks a word omitted from this record when set.
+            let offset = (header >> efuse::BLOCK_SHIFT) as usize * efuse::BLOCK_BYTES;
+            for word in 0..efuse::WORDS_PER_BLOCK {
+                if header & (1 << word) != 0 {
+                    continue;
+                }
+                if address + 1 >= efuse::PHYSICAL_BYTES {
+                    return Err(Error::InvalidRom);
+                }
+                rom[offset + word * efuse::WORD_BYTES] = self.efuse_byte(address)?;
+                rom[offset + word * efuse::WORD_BYTES + 1] = self.efuse_byte(address + 1)?;
+                address += efuse::WORD_BYTES as u16;
+            }
+        }
+        if rom[0..2] != efuse::ROM_SIGNATURE {
+            return Err(Error::InvalidRom);
+        }
+        let mut mac = [0; 6];
+        mac.copy_from_slice(&rom[efuse::MAC_BYTES]);
+        if mac[0] & 1 != 0 || mac == [0; 6] {
+            return Err(Error::InvalidRom);
+        }
+        Ok(Identity {
+            system_config,
+            mac,
+            rom,
+            pa_setting: self.efuse_byte(efuse::PA_SETTING_ADDRESS)?,
+        })
+    }
+    /// Set only the selected bits, preserving the register's other bits.
+    fn set_bits16(&mut self, register: u16, bits: u16) -> Result<(), Error> {
+        self.update16(register, 0, bits)
+    }
+
+    /// Clear only the selected bits, preserving the register's other bits.
+    fn clear_bits16(&mut self, register: u16, bits: u16) -> Result<(), Error> {
+        self.update16(register, bits, 0)
+    }
+
+    /// Partition the adapter's packet RAM and connect it to the USB queues.
+    fn initialize_packet_memory(&mut self) -> Result<(), Error> {
+        use packet_memory::*;
+
+        self.phase = "packet memory";
+        if self.bulk.output_count() != REQUIRED_OUT_PIPES {
+            return Err(Error::Configuration);
+        }
+        // Pages 0..248 end with an end-of-list marker; 249..255 form a ring.
+        // The marker value 255 and page index 255 have distinct roles.
+        for page in 0u32..PAGE_COUNT {
+            let next = match page {
+                LAST_TRANSMIT_PAGE => END_OF_LIST,
+                LAST_RING_PAGE => FIRST_RING_PAGE,
+                _ => page + 1,
+            };
+            self.write32(LINK_COMMAND, LINK_WRITE | (page << LINK_PAGE_SHIFT) | next)?;
+            let mut done = false;
+            for _ in 0..WRITE_ATTEMPTS {
+                if self.read32(LINK_COMMAND)? & LINK_OPERATION_MASK == 0 {
+                    done = true;
+                    break;
+                }
+                delay_us(WRITE_POLL_US);
+            }
+            if !done {
+                return Err(Error::Configuration);
+            }
+        }
+        // This dongle has high/normal priority bulk-OUT pipes. Reserve 12/2
+        // pages for them and share the remaining 234 transmit pages.
+        self.write8(NORMAL_QUEUE_PAGES_REGISTER, NORMAL_QUEUE_PAGES)?;
+        self.write32(
+            QUEUE_PAGES_REGISTER,
+            LOAD_QUEUE_PAGES | (SHARED_QUEUE_PAGES << SHARED_PAGES_SHIFT) | HIGH_QUEUE_PAGES,
+        )?;
+        for register in BOUNDARY_REGISTERS {
+            self.write8(register, FIRST_RING_PAGE as u8)?;
+        }
+        self.update16(DMA_QUEUE_MAP, QUEUE_MAP_MASK, HIGH_NORMAL_QUEUE_MAP)?;
+        self.write16(RECEIVE_FIFO_BOUNDARY, RECEIVE_LAST_BYTE)?;
+        self.write8(
+            PAGE_SIZE_REGISTER,
+            PAGE_SIZE_128_BYTES | (PAGE_SIZE_128_BYTES << TRANSMIT_PAGE_SIZE_SHIFT),
+        )
+    }
+
+    fn update16(&mut self, register: u16, clear: u16, set: u16) -> Result<(), Error> {
+        let value = self.read16(register)?;
+        self.write16(register, (value & !clear) | set)
+    }
+
+    /// Register the station and broadcast rate tables with the adapter's MCU.
+    /// Both start at CCK1; the descriptor also selects this fixed data rate.
+    #[cfg(feature = "pi-sd-transfer")]
+    pub(crate) fn configure_station_rates(&mut self) -> Result<(), Error> {
+        self.phase = "station rate registration";
+        for station_id in [station_rate::BROADCAST_ID, station_rate::ACCESS_POINT_ID] {
+            let mut payload = [0u8; 5];
+            payload[..4].copy_from_slice(
+                &(station_rate::TABLE_80211B | station_rate::CCK_RATE_MASK).to_le_bytes(),
+            );
+            payload[4] = station_rate::ID_VALID | station_id;
+            self.firmware_command(station_rate::CONFIGURE_COMMAND, &payload)?;
+            self.write8(
+                station_rate::INITIAL_RATE_BASE + station_id as u16,
+                station_rate::CCK1,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Send one command to the dongle's firmware through a numbered mailbox.
+    /// Main word: command byte + up to three payload bytes. Longer commands
+    /// put their first two payload bytes in a separate extension register.
+    #[cfg(feature = "pi-sd-transfer")]
+    fn firmware_command(&mut self, command: u8, payload: &[u8]) -> Result<(), Error> {
+        if command & fw::COMMAND_HAS_EXTENSION != 0 || payload.len() > fw::MAX_COMMAND_PAYLOAD_BYTES
+        {
+            return Err(Error::Configuration);
+        }
+        let mailbox = self.firmware_mailbox as u16;
+        // A clear status bit means firmware consumed this mailbox's previous
+        // command. Wait before overwriting either half of that command.
+        self.wait_for_bits16(
+            fw::MAILBOX_STATUS,
+            1 << mailbox,
+            BitState::Clear,
+            fw::MAILBOX_POLL_US,
+        )?;
+        let mut main = [0u8; fw::MAIN_WORD_BYTES];
+        let mut extension = [0u8; fw::EXTENSION_BYTES];
+        main[0] = command;
+        if payload.len() > fw::INLINE_PAYLOAD_BYTES {
+            // RTL8188C puts the first two payload bytes in the extension.
+            main[0] |= fw::COMMAND_HAS_EXTENSION;
+            extension.copy_from_slice(&payload[..fw::EXTENSION_BYTES]);
+            main[1..payload.len() - 1].copy_from_slice(&payload[fw::EXTENSION_BYTES..]);
+        } else {
+            main[1..1 + payload.len()].copy_from_slice(payload);
+        }
+        self.write16(
+            fw::MAILBOX_EXTENSION_BASE + mailbox * fw::EXTENSION_BYTES as u16,
+            u16::from_le_bytes(extension),
+        )?;
+        // The main word alerts firmware, so write it after the extension.
+        self.write32(
+            fw::MAILBOX_BASE + mailbox * fw::MAIN_WORD_BYTES as u16,
+            u32::from_le_bytes(main),
+        )?;
+        self.firmware_mailbox = (self.firmware_mailbox + 1) % fw::MAILBOX_COUNT;
+        Ok(())
+    }
 
     /// Poll a two-byte dongle register until all selected bits are set or clear.
     /// Every read is a USB control transfer. The interval is an extra delay
@@ -1676,6 +1323,359 @@ impl Rtl8188cu {
             expected,
             observed: self.read16(register)?,
         })
+    }
+
+    fn read16(&mut self, register: u16) -> Result<u16, Error> {
+        Ok(u16::from_le_bytes(self.read(register)?))
+    }
+
+    fn efuse_byte(&mut self, address: u16) -> Result<u8, Error> {
+        // Clear READ_COMPLETE while selecting the address to start a read.
+        let value = self.read32(efuse::CONTROL)?;
+        self.write32(
+            efuse::CONTROL,
+            (value & !(efuse::READ_COMPLETE | efuse::ADDRESS_MASK))
+                | ((address as u32) << efuse::ADDRESS_SHIFT),
+        )?;
+        for _ in 0..efuse::POLL_ATTEMPTS {
+            let value = self.read32(efuse::CONTROL)?;
+            if value & efuse::READ_COMPLETE != 0 {
+                return Ok(value as u8);
+            }
+            delay_us(efuse::POLL_DELAY_US);
+        }
+        // The shared timeout diagnostic reports a 16-bit register window.
+        // Use the upper half here so it includes READ_COMPLETE.
+        Err(Error::Timeout {
+            register: efuse::CONTROL,
+            mask: (efuse::READ_COMPLETE >> 16) as u16,
+            expected: (efuse::READ_COMPLETE >> 16) as u16,
+            observed: (self.read32(efuse::CONTROL)? >> 16) as u16,
+        })
+    }
+
+    fn update32(&mut self, register: u16, clear: u32, set: u32) -> Result<(), Error> {
+        let value = self.read32(register)?;
+        self.write32(register, (value & !clear) | set)
+    }
+
+    fn radio_read(&mut self, register: u8) -> Result<u32, Error> {
+        // Lower the read edge, select the RF address, then raise the edge.
+        let saved = self.read32(radio_access::READ_COMMAND)?;
+        self.write32(radio_access::READ_COMMAND, saved & !radio_access::READ_EDGE)?;
+        delay_us(radio_access::READ_STEP_SETTLE_US);
+        self.write32(
+            radio_access::READ_COMMAND,
+            (saved & !radio_access::READ_ADDRESS_MASK)
+                | ((register as u32) << radio_access::READ_ADDRESS_SHIFT)
+                | radio_access::READ_EDGE,
+        )?;
+        delay_us(radio_access::READ_STEP_SETTLE_US);
+        self.write32(radio_access::READ_COMMAND, saved | radio_access::READ_EDGE)?;
+        delay_us(radio_access::READ_STEP_SETTLE_US);
+        // Interface mode selects which register contains the 20-bit reply.
+        let readback = if self.read32(radio_access::INTERFACE_MODE)? & radio_access::PI_MODE != 0 {
+            radio_access::PI_READBACK
+        } else {
+            radio_access::SERIAL_READBACK
+        };
+        Ok(self.read32(readback)? & radio_access::VALUE_MASK)
+    }
+
+    /// Clear the hardware key table when starting a new association.
+    pub(crate) fn clear_keys(&mut self) -> Result<(), Error> {
+        self.phase = "clear keys";
+        self.write32(key_table::COMMAND, key_table::BUSY | key_table::CLEAR_ALL)?;
+        self.wait_key_table()?;
+        self.write16(
+            key_table::SECURITY_CONFIG,
+            key_table::TX_DEFAULT_UNICAST_KEY
+                | key_table::RX_DEFAULT_UNICAST_KEY
+                | key_table::TX_ENCRYPTION
+                | key_table::RX_DECRYPTION
+                | key_table::TX_DEFAULT_BROADCAST_KEY
+                | key_table::RX_DEFAULT_BROADCAST_KEY,
+        )
+    }
+
+    #[cfg(feature = "pi-sd-transfer")]
+    pub(crate) fn install_key(&mut self, key: CcmpKey<'_>) -> Result<(), Error> {
+        match key {
+            CcmpKey::Pairwise { peer, key } => {
+                self.install_ccmp_key(key_table::PAIRWISE_ENTRY, 0, peer, key)
+            }
+            CcmpKey::Group { id, key } => self.install_ccmp_key(id, id, [0; 6], key),
+        }
+    }
+
+    #[cfg(feature = "pi-sd-transfer")]
+    fn install_ccmp_key(
+        &mut self,
+        entry: u8,
+        key_id: u8,
+        mac: [u8; 6],
+        key: &[u8; 16],
+    ) -> Result<(), Error> {
+        if key_id > key_table::MAX_KEY_ID {
+            return Err(Error::Configuration);
+        }
+        let base = entry as u16 * key_table::WORDS_PER_ENTRY;
+        // Keep the entry invalid until all key and address words are present.
+        self.write_key_word(base, 0)?;
+        for (i, word) in key.chunks_exact(key_table::WORD_BYTES).enumerate() {
+            self.write_key_word(
+                base + key_table::KEY_FIRST_WORD + i as u16,
+                u32::from_le_bytes(word.try_into().unwrap()),
+            )?;
+        }
+        // Control word 1 holds the final four MAC bytes. Control word 0
+        // combines the first two MAC bytes, algorithm, key ID and valid bit.
+        self.write_key_word(base + 1, u32::from_le_bytes(mac[2..6].try_into().unwrap()))?;
+        self.write_key_word(
+            base,
+            key_table::VALID
+                | key_table::ALGORITHM_AES
+                | key_id as u32
+                | ((u16::from_le_bytes([mac[0], mac[1]]) as u32) << key_table::MAC_LOW_SHIFT),
+        )
+    }
+
+    #[cfg(feature = "pi-sd-transfer")]
+    fn write_key_word(&mut self, address: u16, value: u32) -> Result<(), Error> {
+        self.write32(key_table::WRITE_DATA, value)?;
+        self.write32(
+            key_table::COMMAND,
+            key_table::BUSY | key_table::WRITE | address as u32,
+        )?;
+        self.wait_key_table()
+    }
+
+    // The dongle clears BUSY after finishing the requested table operation.
+    fn wait_key_table(&mut self) -> Result<(), Error> {
+        for _ in 0..key_table::POLL_ATTEMPTS {
+            if self.read32(key_table::COMMAND)? & key_table::BUSY == 0 {
+                return Ok(());
+            }
+            delay_us(key_table::POLL_DELAY_US);
+        }
+        Err(Error::Configuration)
+    }
+
+    fn read32(&mut self, register: u16) -> Result<u32, Error> {
+        Ok(u32::from_le_bytes(self.read(register)?))
+    }
+
+    /// Ask the dongle for N bytes at its register address. The USB driver sends
+    /// an eight-byte SETUP request, then receives the register bytes into RAM.
+    fn read<const N: usize>(&mut self, register: u16) -> Result<[u8; N], Error> {
+        let mut bytes = [0; N];
+        let received = unsafe {
+            self.usb.control_read(
+                self.device,
+                USB_VENDOR_DEVICE_READ,
+                REALTEK_REGISTER_REQUEST,
+                register,
+                UNUSED_REQUEST_INDEX,
+                &mut bytes,
+            )
+        };
+        if received != Some(N) {
+            return Err(Error::UsbRead(
+                register,
+                received,
+                self.usb.channel_status(),
+                self.phase,
+            ));
+        }
+        Ok(bytes)
+    }
+
+    fn write8(&mut self, register: u16, value: u8) -> Result<(), Error> {
+        self.write(register, &[value])
+    }
+
+    fn write16(&mut self, register: u16, value: u16) -> Result<(), Error> {
+        self.write(register, &value.to_le_bytes())
+    }
+
+    fn radio_write(&mut self, register: u8, value: u32) -> Result<(), Error> {
+        self.write32(
+            radio_access::WRITE_COMMAND,
+            ((register as u32) << radio_access::WRITE_ADDRESS_SHIFT)
+                | (value & radio_access::VALUE_MASK),
+        )?;
+        delay_us(radio_access::WRITE_SETTLE_US);
+        Ok(())
+    }
+
+    fn write32(&mut self, register: u16, value: u32) -> Result<(), Error> {
+        self.write(register, &value.to_le_bytes())
+    }
+
+    /// Send a SETUP request naming the dongle register, followed by its new bytes.
+    fn write(&mut self, register: u16, bytes: &[u8]) -> Result<(), Error> {
+        unsafe {
+            self.usb.control_write(
+                self.device,
+                USB_VENDOR_DEVICE_WRITE,
+                REALTEK_REGISTER_REQUEST,
+                register,
+                UNUSED_REQUEST_INDEX,
+                bytes,
+            )
+        }
+        .ok_or(Error::UsbWrite(register))
+    }
+    #[cfg(not(feature = "pi-sd-transfer"))]
+    fn verify_identity_reads(&mut self, expected: u32) -> Result<(), Error> {
+        for iteration in 0..4096 {
+            let actual = self.read32(0x00f0)?;
+            if actual != expected {
+                return Err(Error::UnstableRegister {
+                    iteration,
+                    expected,
+                    actual,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate the adapter descriptor before exposing its 802.11 payload.
+    pub(crate) fn receive_frame<'b>(&mut self, buffer: &'b mut [u8]) -> Option<ReceivedFrame<'b>> {
+        let length = self.receive(buffer)?;
+        if length < rx_descriptor::BYTES {
+            return None;
+        }
+        let status = u32::from_le_bytes(buffer[..4].try_into().unwrap());
+        if status & (rx_descriptor::CRC_ERROR | rx_descriptor::INTEGRITY_CHECK_ERROR) != 0 {
+            return None;
+        }
+        let packet_length = (status & rx_descriptor::PACKET_LENGTH_MASK) as usize;
+        // Skip the fixed descriptor, optional driver/PHY information and
+        // alignment padding to reach the first byte of the 802.11 frame.
+        let driver_info_bytes = ((status >> rx_descriptor::DRIVER_INFO_SHIFT)
+            & rx_descriptor::DRIVER_INFO_MASK) as usize
+            * rx_descriptor::DRIVER_INFO_UNIT_BYTES;
+        let padding_bytes =
+            ((status >> rx_descriptor::PADDING_SHIFT) & rx_descriptor::PADDING_MASK) as usize;
+        let offset = rx_descriptor::BYTES + driver_info_bytes + padding_bytes;
+        if offset + packet_length > length {
+            return None;
+        }
+        Some(ReceivedFrame {
+            bytes: &buffer[offset..offset + packet_length],
+            #[cfg(feature = "pi-sd-transfer")]
+            hardware_decrypted: status & rx_descriptor::SOFTWARE_DECRYPTION_REQUIRED == 0,
+        })
+    }
+
+    /// Receive a USB transfer containing the device descriptor and raw frame.
+    fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
+        let length = unsafe { self.usb.bulk_in(&self.bulk, self.rx_pid, buffer) }?;
+        let packets = length.max(1).div_ceil(self.bulk.packet_size());
+        if packets & 1 != 0 {
+            self.rx_pid ^= USB_DATA_PID_TOGGLE;
+        }
+        Some(length)
+    }
+
+    /// Submit a raw frame through its management or data USB pipe.
+    pub(crate) fn transmit(&mut self, frame: &[u8]) -> Result<(), Error> {
+        self.phase = "transmit";
+        #[repr(align(64))]
+        struct Packet([u8; tx_descriptor::USB_BUFFER_BYTES]);
+        if frame.len() < WIFI_HEADER_BYTES
+            || frame.len() > tx_descriptor::USB_BUFFER_BYTES - tx_descriptor::BYTES
+        {
+            return Err(Error::Configuration);
+        }
+        let data_frame = frame[0] & WIFI_FRAME_TYPE_MASK == WIFI_DATA_FRAME;
+        // Management uses the high queue/first pipe; data uses normal/second.
+        let pipe = usize::from(data_frame);
+        let queue_flags = if data_frame {
+            tx_descriptor::BEST_EFFORT_QUEUE | tx_descriptor::AGGREGATION_BREAK
+        } else {
+            tx_descriptor::MANAGEMENT_QUEUE
+        };
+        let mut packet = Packet([0; tx_descriptor::USB_BUFFER_BYTES]);
+        let descriptor = &mut packet.0[..tx_descriptor::BYTES];
+        // Word 0 gives the payload length and offset, and hands the complete
+        // single-segment frame to the adapter. Address 1 begins at frame[4].
+        let flags = tx_descriptor::OWNED_BY_ADAPTER
+            | tx_descriptor::FIRST_SEGMENT
+            | tx_descriptor::LAST_SEGMENT
+            | (tx_descriptor::BYTES as u32) << tx_descriptor::FRAME_OFFSET_SHIFT
+            | frame.len() as u32
+            | if frame[4] & 1 != 0 {
+                tx_descriptor::MULTICAST
+            } else {
+                0
+            };
+        descriptor[..4].copy_from_slice(&flags.to_le_bytes());
+        let cipher = if frame[1] & WIFI_PROTECTED_FRAME != 0 {
+            tx_descriptor::CIPHER_AES
+        } else {
+            0
+        };
+        descriptor[4..8].copy_from_slice(
+            &(tx_descriptor::RATE_TABLE_80211B | queue_flags | cipher).to_le_bytes(),
+        );
+        let sequence = u16::from_le_bytes([frame[22], frame[23]]) >> 4;
+        // The adapter assigns non-QoS sequence numbers across both queues.
+        // HWSEQEN is in the sequence field; HWSEQ selects it in control word 4.
+        descriptor[14..16]
+            .copy_from_slice(&(sequence | tx_descriptor::SEQUENCE_ENABLE).to_le_bytes());
+        descriptor[16..20].copy_from_slice(
+            &(tx_descriptor::HARDWARE_SEQUENCE | tx_descriptor::USE_DRIVER_RATE).to_le_bytes(),
+        );
+        // The zero-initialized rate field in word 5 selects CCK1 (1 Mbps).
+        if data_frame {
+            // Match the reference driver's data/RTS rate fallback limits.
+            descriptor[20..24].copy_from_slice(
+                &(tx_descriptor::DATA_FALLBACK_LIMIT | tx_descriptor::RTS_FALLBACK_LIMIT)
+                    .to_le_bytes(),
+            );
+        }
+        // XOR all sixteen little-endian words while the checksum field is
+        // zero, then fill that field so XOR over the complete header is zero.
+        let checksum = descriptor.chunks_exact(2).fold(0u16, |sum, word| {
+            sum ^ u16::from_le_bytes([word[0], word[1]])
+        });
+        descriptor[tx_descriptor::CHECKSUM_BYTES].copy_from_slice(&checksum.to_le_bytes());
+        packet.0[tx_descriptor::BYTES..tx_descriptor::BYTES + frame.len()].copy_from_slice(frame);
+        let length = frame.len() + tx_descriptor::BYTES;
+        let sent = unsafe {
+            self.usb.bulk_out(
+                &self.bulk,
+                BulkOutput::Pipe(pipe),
+                self.tx_pid[pipe],
+                &packet.0[..length],
+            )
+        };
+        if sent != Some(length) {
+            return Err(Error::UsbTransmit(self.usb.channel_status()));
+        }
+        if length.div_ceil(self.bulk.packet_size()) & 1 != 0 {
+            self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
+        }
+        // A short USB packet terminates each adapter transmission. An exact
+        // multiple of the endpoint size therefore needs a zero-length packet.
+        if length % self.bulk.packet_size() == 0 {
+            if unsafe {
+                self.usb.bulk_out(
+                    &self.bulk,
+                    BulkOutput::Pipe(pipe),
+                    self.tx_pid[pipe],
+                    &packet.0[..0],
+                )
+            } != Some(0)
+            {
+                return Err(Error::Configuration);
+            }
+            self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
+        }
+        Ok(())
     }
 }
 

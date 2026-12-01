@@ -106,7 +106,7 @@ enum SocketState {
     Closed,
 }
 
-pub struct TcpSocket {
+pub(crate) struct TcpSocket {
     inner: IrqMutex<SocketState>,
 }
 
@@ -127,7 +127,7 @@ impl TcpSocket {
         })
     }
 
-    pub fn bind(&self, port: u16) -> Result<(), ()> {
+    pub(crate) fn bind(&self, port: u16) -> Result<(), ()> {
         if port == 0
             || LISTENERS
                 .lock()
@@ -149,7 +149,7 @@ impl TcpSocket {
 
     /// Register this port and queue completed handshakes for accept().
     /// Backlog limits the completed queue; half-open connections are unbounded.
-    pub fn listen(self: &Arc<Self>, backlog: usize) -> Result<(), ()> {
+    pub(crate) fn listen(self: &Arc<Self>, backlog: usize) -> Result<(), ()> {
         let port = match *self.inner.lock() {
             SocketState::Unbound { port: Some(port) } => port,
             _ => return Err(()),
@@ -173,7 +173,7 @@ impl TcpSocket {
         Ok(())
     }
 
-    pub fn pop_accepted(&self) -> Option<Arc<TcpSocket>> {
+    pub(crate) fn pop_accepted(&self) -> Option<Arc<TcpSocket>> {
         match &mut *self.inner.lock() {
             SocketState::Listener { accepted, .. } => accepted.pop_front(),
             _ => None,
@@ -182,7 +182,7 @@ impl TcpSocket {
 
     /// Remember one task while the accept queue is empty. A later registration
     /// replaces it; the caller handles blocking after this lock is released.
-    pub fn register_accept_waiter(&self, pid: Pid) -> bool {
+    pub(crate) fn register_accept_waiter(&self, pid: Pid) -> bool {
         let mut state = self.inner.lock();
         match &mut *state {
             SocketState::Listener {
@@ -214,7 +214,7 @@ impl TcpSocket {
         Some(count)
     }
 
-    pub fn register_recv_waiter(&self, pid: Pid) -> bool {
+    pub(crate) fn register_recv_waiter(&self, pid: Pid) -> bool {
         let mut state = self.inner.lock();
         match &mut *state {
             SocketState::Connection(connection)
@@ -251,7 +251,7 @@ impl TcpSocket {
         Some(result)
     }
 
-    pub fn close_segment(&self) -> Option<Outbound> {
+    pub(crate) fn close_segment(&self) -> Option<Outbound> {
         let mut state = self.inner.lock();
         let SocketState::Connection(connection) = &mut *state else {
             return None;
@@ -271,7 +271,7 @@ impl TcpSocket {
         Some(outbound)
     }
 
-    pub fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         matches!(
             &*self.inner.lock(),
             SocketState::Connection(ServerConnection {
@@ -281,7 +281,7 @@ impl TcpSocket {
         )
     }
 
-    pub fn register_close_waiter(&self, pid: Pid) -> bool {
+    pub(crate) fn register_close_waiter(&self, pid: Pid) -> bool {
         let mut state = self.inner.lock();
         match &mut *state {
             SocketState::Connection(connection) if connection.state != TcpState::Closed => {
@@ -291,253 +291,6 @@ impl TcpSocket {
             _ => false,
         }
     }
-}
-
-fn build_server(
-    connection: &ServerConnection,
-    sequence: u32,
-    flags: u8,
-    payload: &[u8],
-) -> Option<Outbound> {
-    let mut bytes = Vec::new();
-    bytes.resize(SYN_HEADER_BYTES + payload.len(), 0);
-    let len = write_segment(
-        &mut bytes,
-        connection.endpoints,
-        sequence,
-        if flags & FLAG_ACK != 0 {
-            connection.recv_next
-        } else {
-            0
-        },
-        flags,
-        payload,
-    )?;
-    bytes.truncate(len);
-    Some(Outbound {
-        dst_ip: connection.endpoints.remote_ip,
-        bytes,
-        sequence,
-        flags,
-    })
-}
-
-#[derive(Clone)]
-struct RetransmitEntry {
-    sequence: u32,
-    flags: u8,
-    payload: Vec<u8>,
-    sent_at: usize,
-    retransmitted: bool,
-}
-
-impl RetransmitEntry {
-    /// Exclusive sequence end used for cumulative ACK removal. SYN or FIN
-    /// contributes one position here; the generated retained entries never
-    /// combine them. Payload length counts sequence positions byte by byte.
-    fn sequence_end(&self) -> u32 {
-        self.sequence
-            .wrapping_add(self.payload.len() as u32)
-            .wrapping_add(((self.flags & (FLAG_SYN | FLAG_FIN)) != 0) as u32)
-    }
-}
-
-/// Integer-tick round-trip estimator for the global active-open connection.
-/// SRTT smooths measured delay; RTTVAR smooths its absolute deviation. The
-/// current timeout includes backoff; a fresh sample resets it to the estimate.
-struct RttEstimator {
-    srtt_ticks: Option<usize>,
-    rttvar_ticks: usize,
-    computed_rto_ticks: usize,
-    current_rto_ticks: usize,
-}
-
-impl RttEstimator {
-    const fn new() -> Self {
-        Self {
-            srtt_ticks: None,
-            rttvar_ticks: 0,
-            computed_rto_ticks: INITIAL_RTO_TICKS,
-            current_rto_ticks: INITIAL_RTO_TICKS,
-        }
-    }
-
-    fn record_sample(&mut self, sample_ticks: usize) {
-        let sample = sample_ticks.max(CLOCK_GRANULARITY_TICKS);
-        match self.srtt_ticks {
-            None => {
-                self.srtt_ticks = Some(sample);
-                self.rttvar_ticks =
-                    (sample / INITIAL_VARIATION_DIVISOR).max(CLOCK_GRANULARITY_TICKS);
-            }
-            Some(old_srtt) => {
-                // Update variation using the previous smoothed RTT, then
-                // update SRTT. Integer division truncates fractional ticks.
-                let deviation = old_srtt.abs_diff(sample);
-                self.rttvar_ticks =
-                    (RTTVAR_OLD_WEIGHT * self.rttvar_ticks + deviation) / RTTVAR_TOTAL_WEIGHT;
-                self.srtt_ticks = Some((SRTT_OLD_WEIGHT * old_srtt + sample) / SRTT_TOTAL_WEIGHT);
-            }
-        }
-        let variation = (RTO_VARIATION_MULTIPLIER * self.rttvar_ticks).max(CLOCK_GRANULARITY_TICKS);
-        self.computed_rto_ticks = self
-            .srtt_ticks
-            .unwrap_or(sample)
-            .saturating_add(variation)
-            .clamp(INITIAL_RTO_TICKS, MAX_RTO_TICKS);
-        self.current_rto_ticks = self.computed_rto_ticks;
-        println!(
-            "[tcp] RTT sample={} ticks srtt={} rttvar={} rto={} ticks",
-            sample,
-            self.srtt_ticks.unwrap_or(sample),
-            self.rttvar_ticks,
-            self.current_rto_ticks
-        );
-    }
-
-    fn back_off(&mut self) {
-        self.current_rto_ticks = self
-            .current_rto_ticks
-            .saturating_mul(RTO_BACKOFF_MULTIPLIER)
-            .min(MAX_RTO_TICKS);
-    }
-}
-
-fn now_ticks() -> usize {
-    crate::arch::timer_ticks()
-}
-
-fn build_at(tcb: &TcpControlBlock, sequence: u32, flags: u8, payload: &[u8]) -> Option<Outbound> {
-    let mut bytes = Vec::new();
-    bytes.resize(SYN_HEADER_BYTES + payload.len(), 0);
-    let len = write_segment(
-        &mut bytes,
-        tcb.endpoints,
-        sequence,
-        if flags & FLAG_ACK != 0 {
-            tcb.recv_next
-        } else {
-            0
-        },
-        flags,
-        payload,
-    )?;
-    bytes.truncate(len);
-    Some(Outbound {
-        dst_ip: tcb.endpoints.remote_ip,
-        bytes,
-        sequence,
-        flags,
-    })
-}
-
-fn build(tcb: &TcpControlBlock, flags: u8, payload: &[u8]) -> Option<Outbound> {
-    build_at(tcb, tcb.send_next, flags, payload)
-}
-
-// Retain a copy and timestamp when preparing outbound work. Actual device
-// transmission happens later, so these times include caller/driver delay.
-fn retain_for_ack(tcb: &mut TcpControlBlock, sequence: u32, flags: u8, payload: &[u8]) {
-    tcb.retransmit_queue.push(RetransmitEntry {
-        sequence,
-        flags,
-        payload: payload.to_vec(),
-        sent_at: now_ticks(),
-        retransmitted: false,
-    });
-}
-
-pub fn active_open(endpoints: Endpoints, isn: u32) -> Option<Outbound> {
-    let mut tcb = TcpControlBlock {
-        endpoints,
-        state: TcpState::SynSent,
-        send_next: isn,
-        send_unacked: isn,
-        recv_next: 0,
-        send_window: INITIAL_PEER_WINDOW,
-        receive: Vec::new(),
-        connect_waiter: None,
-        recv_waiter: None,
-        retransmit_queue: Vec::new(),
-        rtt: RttEstimator::new(),
-    };
-    let outbound = build(&tcb, FLAG_SYN, &[])?;
-    retain_for_ack(&mut tcb, isn, FLAG_SYN, &[]);
-    println!("[tcp] state CLOSED -> SYN_SENT; SYN seq={}", isn);
-    *TCB.lock() = Some(tcb);
-    Some(outbound)
-}
-
-pub fn register_connect_waiter(pid: Pid) -> bool {
-    let mut slot = TCB.lock();
-    let Some(tcb) = slot.as_mut() else {
-        return false;
-    };
-    if tcb.state == TcpState::Established {
-        return false;
-    }
-    tcb.connect_waiter = Some(pid);
-    true
-}
-
-/// Prepare at most the peer window or fixed four-segment cap, subtracting
-/// bytes already in flight. Return the accepted prefix length and segments;
-/// callers transmit them separately. Zero accepted bytes is a full window,
-/// while None means no established connection, empty input or build failure.
-pub fn send_data(payload: &[u8]) -> Option<(usize, Vec<Outbound>)> {
-    let mut slot = TCB.lock();
-    let tcb = slot.as_mut()?;
-    if tcb.state != TcpState::Established || payload.is_empty() {
-        return None;
-    }
-    let in_flight = tcb.send_next.wrapping_sub(tcb.send_unacked) as usize;
-    let window = core::cmp::min(
-        tcb.send_window as usize,
-        CONGESTION_WINDOW_SEGMENTS * SEND_MSS,
-    );
-    let allowed = window.saturating_sub(in_flight).min(payload.len());
-    if allowed == 0 {
-        return Some((0, Vec::new()));
-    }
-
-    let mut outbound = Vec::new();
-    for chunk in payload[..allowed].chunks(SEND_MSS) {
-        let sequence = tcb.send_next;
-        let segment = build_at(tcb, sequence, FLAG_PSH | FLAG_ACK, chunk)?;
-        retain_for_ack(tcb, sequence, FLAG_PSH | FLAG_ACK, chunk);
-        tcb.send_next = tcb.send_next.wrapping_add(chunk.len() as u32);
-        println!(
-            "[tcp] data tx len={} seq={} next={} in_flight={}",
-            chunk.len(),
-            sequence,
-            tcb.send_next,
-            tcb.send_next.wrapping_sub(tcb.send_unacked)
-        );
-        outbound.push(segment);
-    }
-    Some((allowed, outbound))
-}
-
-pub fn pop_byte() -> Option<u8> {
-    let mut slot = TCB.lock();
-    let tcb = slot.as_mut()?;
-    if tcb.receive.is_empty() {
-        None
-    } else {
-        Some(tcb.receive.remove(0))
-    }
-}
-
-pub fn register_recv_waiter(pid: Pid) -> bool {
-    let mut slot = TCB.lock();
-    let Some(tcb) = slot.as_mut() else {
-        return false;
-    };
-    if !tcb.receive.is_empty() {
-        return false;
-    }
-    tcb.recv_waiter = Some(pid);
-    true
 }
 
 /// Parse a segment, try the global active connection, then passive sockets.
@@ -603,6 +356,15 @@ pub fn receive(src_ip: [u8; 4], dst_ip: [u8; 4], bytes: &[u8]) -> Option<Outboun
         }
     }
     receive_server(src_ip, dst_ip, &segment)
+}
+
+#[derive(Clone)]
+struct RetransmitEntry {
+    sequence: u32,
+    flags: u8,
+    payload: Vec<u8>,
+    sent_at: usize,
+    retransmitted: bool,
 }
 
 fn receive_server(src_ip: [u8; 4], dst_ip: [u8; 4], segment: &TcpSegment<'_>) -> Option<Outbound> {
@@ -767,6 +529,45 @@ fn receive_server(src_ip: [u8; 4], dst_ip: [u8; 4], segment: &TcpSegment<'_>) ->
     Some(reply)
 }
 
+/// Integer-tick round-trip estimator for the global active-open connection.
+/// SRTT smooths measured delay; RTTVAR smooths its absolute deviation. The
+/// current timeout includes backoff; a fresh sample resets it to the estimate.
+struct RttEstimator {
+    srtt_ticks: Option<usize>,
+    rttvar_ticks: usize,
+    computed_rto_ticks: usize,
+    current_rto_ticks: usize,
+}
+
+fn build_server(
+    connection: &ServerConnection,
+    sequence: u32,
+    flags: u8,
+    payload: &[u8],
+) -> Option<Outbound> {
+    let mut bytes = Vec::new();
+    bytes.resize(SYN_HEADER_BYTES + payload.len(), 0);
+    let len = write_segment(
+        &mut bytes,
+        connection.endpoints,
+        sequence,
+        if flags & FLAG_ACK != 0 {
+            connection.recv_next
+        } else {
+            0
+        },
+        flags,
+        payload,
+    )?;
+    bytes.truncate(len);
+    Some(Outbound {
+        dst_ip: connection.endpoints.remote_ip,
+        bytes,
+        sequence,
+        flags,
+    })
+}
+
 // Accept advancing cumulative ACKs up to send_next. Remove only fully
 // acknowledged entries; partial entries retain their full payload. If this
 // ACK removes any retransmitted entry, skip its timing sample (Karn's rule).
@@ -806,9 +607,36 @@ fn acknowledge(tcb: &mut TcpControlBlock, acknowledgment: u32, now: usize) {
     }
 }
 
-/// Compare wrapping TCP sequence numbers within the RFC 9293 half-space.
-fn sequence_after(left: u32, right: u32) -> bool {
-    (left.wrapping_sub(right) as i32) > 0
+impl RetransmitEntry {
+    /// Exclusive sequence end used for cumulative ACK removal. SYN or FIN
+    /// contributes one position here; the generated retained entries never
+    /// combine them. Payload length counts sequence positions byte by byte.
+    fn sequence_end(&self) -> u32 {
+        self.sequence
+            .wrapping_add(self.payload.len() as u32)
+            .wrapping_add(((self.flags & (FLAG_SYN | FLAG_FIN)) != 0) as u32)
+    }
+}
+
+pub(crate) fn active_open(endpoints: Endpoints, isn: u32) -> Option<Outbound> {
+    let mut tcb = TcpControlBlock {
+        endpoints,
+        state: TcpState::SynSent,
+        send_next: isn,
+        send_unacked: isn,
+        recv_next: 0,
+        send_window: INITIAL_PEER_WINDOW,
+        receive: Vec::new(),
+        connect_waiter: None,
+        recv_waiter: None,
+        retransmit_queue: Vec::new(),
+        rtt: RttEstimator::new(),
+    };
+    let outbound = build(&tcb, FLAG_SYN, &[])?;
+    retain_for_ack(&mut tcb, isn, FLAG_SYN, &[]);
+    println!("[tcp] state CLOSED -> SYN_SENT; SYN seq={}", isn);
+    *TCB.lock() = Some(tcb);
+    Some(outbound)
 }
 
 /// Return the oldest expired segment for transmission.
@@ -818,7 +646,7 @@ fn sequence_after(left: u32, right: u32) -> bool {
 /// Before returning a segment, update its timestamp, mark it retransmitted
 /// and double the timeout up to the cap. The caller performs transmission;
 /// failure there does not undo these changes. There is no retry-count limit.
-pub fn poll_retransmit(now: usize) -> Option<Outbound> {
+pub(crate) fn poll_retransmit(now: usize) -> Option<Outbound> {
     let mut slot = TCB.lock();
     let tcb = slot.as_mut()?;
     let entry = tcb.retransmit_queue.first()?;
@@ -840,6 +668,178 @@ pub fn poll_retransmit(now: usize) -> Option<Outbound> {
         tcb.rtt.current_rto_ticks
     );
     build_at(tcb, sequence, flags, &payload)
+}
+
+impl RttEstimator {
+    const fn new() -> Self {
+        Self {
+            srtt_ticks: None,
+            rttvar_ticks: 0,
+            computed_rto_ticks: INITIAL_RTO_TICKS,
+            current_rto_ticks: INITIAL_RTO_TICKS,
+        }
+    }
+
+    fn record_sample(&mut self, sample_ticks: usize) {
+        let sample = sample_ticks.max(CLOCK_GRANULARITY_TICKS);
+        match self.srtt_ticks {
+            None => {
+                self.srtt_ticks = Some(sample);
+                self.rttvar_ticks =
+                    (sample / INITIAL_VARIATION_DIVISOR).max(CLOCK_GRANULARITY_TICKS);
+            }
+            Some(old_srtt) => {
+                // Update variation using the previous smoothed RTT, then
+                // update SRTT. Integer division truncates fractional ticks.
+                let deviation = old_srtt.abs_diff(sample);
+                self.rttvar_ticks =
+                    (RTTVAR_OLD_WEIGHT * self.rttvar_ticks + deviation) / RTTVAR_TOTAL_WEIGHT;
+                self.srtt_ticks = Some((SRTT_OLD_WEIGHT * old_srtt + sample) / SRTT_TOTAL_WEIGHT);
+            }
+        }
+        let variation = (RTO_VARIATION_MULTIPLIER * self.rttvar_ticks).max(CLOCK_GRANULARITY_TICKS);
+        self.computed_rto_ticks = self
+            .srtt_ticks
+            .unwrap_or(sample)
+            .saturating_add(variation)
+            .clamp(INITIAL_RTO_TICKS, MAX_RTO_TICKS);
+        self.current_rto_ticks = self.computed_rto_ticks;
+        println!(
+            "[tcp] RTT sample={} ticks srtt={} rttvar={} rto={} ticks",
+            sample,
+            self.srtt_ticks.unwrap_or(sample),
+            self.rttvar_ticks,
+            self.current_rto_ticks
+        );
+    }
+
+    fn back_off(&mut self) {
+        self.current_rto_ticks = self
+            .current_rto_ticks
+            .saturating_mul(RTO_BACKOFF_MULTIPLIER)
+            .min(MAX_RTO_TICKS);
+    }
+}
+
+/// Prepare at most the peer window or fixed four-segment cap, subtracting
+/// bytes already in flight. Return the accepted prefix length and segments;
+/// callers transmit them separately. Zero accepted bytes is a full window,
+/// while None means no established connection, empty input or build failure.
+pub(crate) fn send_data(payload: &[u8]) -> Option<(usize, Vec<Outbound>)> {
+    let mut slot = TCB.lock();
+    let tcb = slot.as_mut()?;
+    if tcb.state != TcpState::Established || payload.is_empty() {
+        return None;
+    }
+    let in_flight = tcb.send_next.wrapping_sub(tcb.send_unacked) as usize;
+    let window = core::cmp::min(
+        tcb.send_window as usize,
+        CONGESTION_WINDOW_SEGMENTS * SEND_MSS,
+    );
+    let allowed = window.saturating_sub(in_flight).min(payload.len());
+    if allowed == 0 {
+        return Some((0, Vec::new()));
+    }
+
+    let mut outbound = Vec::new();
+    for chunk in payload[..allowed].chunks(SEND_MSS) {
+        let sequence = tcb.send_next;
+        let segment = build_at(tcb, sequence, FLAG_PSH | FLAG_ACK, chunk)?;
+        retain_for_ack(tcb, sequence, FLAG_PSH | FLAG_ACK, chunk);
+        tcb.send_next = tcb.send_next.wrapping_add(chunk.len() as u32);
+        println!(
+            "[tcp] data tx len={} seq={} next={} in_flight={}",
+            chunk.len(),
+            sequence,
+            tcb.send_next,
+            tcb.send_next.wrapping_sub(tcb.send_unacked)
+        );
+        outbound.push(segment);
+    }
+    Some((allowed, outbound))
+}
+
+// Retain a copy and timestamp when preparing outbound work. Actual device
+// transmission happens later, so these times include caller/driver delay.
+fn retain_for_ack(tcb: &mut TcpControlBlock, sequence: u32, flags: u8, payload: &[u8]) {
+    tcb.retransmit_queue.push(RetransmitEntry {
+        sequence,
+        flags,
+        payload: payload.to_vec(),
+        sent_at: now_ticks(),
+        retransmitted: false,
+    });
+}
+
+fn now_ticks() -> usize {
+    crate::arch::timer_ticks()
+}
+
+fn build(tcb: &TcpControlBlock, flags: u8, payload: &[u8]) -> Option<Outbound> {
+    build_at(tcb, tcb.send_next, flags, payload)
+}
+
+fn build_at(tcb: &TcpControlBlock, sequence: u32, flags: u8, payload: &[u8]) -> Option<Outbound> {
+    let mut bytes = Vec::new();
+    bytes.resize(SYN_HEADER_BYTES + payload.len(), 0);
+    let len = write_segment(
+        &mut bytes,
+        tcb.endpoints,
+        sequence,
+        if flags & FLAG_ACK != 0 {
+            tcb.recv_next
+        } else {
+            0
+        },
+        flags,
+        payload,
+    )?;
+    bytes.truncate(len);
+    Some(Outbound {
+        dst_ip: tcb.endpoints.remote_ip,
+        bytes,
+        sequence,
+        flags,
+    })
+}
+
+pub(crate) fn register_connect_waiter(pid: Pid) -> bool {
+    let mut slot = TCB.lock();
+    let Some(tcb) = slot.as_mut() else {
+        return false;
+    };
+    if tcb.state == TcpState::Established {
+        return false;
+    }
+    tcb.connect_waiter = Some(pid);
+    true
+}
+
+pub(crate) fn pop_byte() -> Option<u8> {
+    let mut slot = TCB.lock();
+    let tcb = slot.as_mut()?;
+    if tcb.receive.is_empty() {
+        None
+    } else {
+        Some(tcb.receive.remove(0))
+    }
+}
+
+pub(crate) fn register_recv_waiter(pid: Pid) -> bool {
+    let mut slot = TCB.lock();
+    let Some(tcb) = slot.as_mut() else {
+        return false;
+    };
+    if !tcb.receive.is_empty() {
+        return false;
+    }
+    tcb.recv_waiter = Some(pid);
+    true
+}
+
+/// Compare wrapping TCP sequence numbers within the RFC 9293 half-space.
+fn sequence_after(left: u32, right: u32) -> bool {
+    (left.wrapping_sub(right) as i32) > 0
 }
 
 pub fn state() -> TcpState {

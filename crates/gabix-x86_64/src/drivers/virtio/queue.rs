@@ -59,47 +59,6 @@ pub(super) struct SubmittedChain<const N: usize> {
     indices: [u16; N],
 }
 
-impl<const N: usize> SubmittedChain<N> {
-    pub(super) fn head(&self) -> u16 {
-        self.indices[0]
-    }
-}
-
-/// A split virtqueue: three regions in guest memory that the kernel and
-/// the device use to exchange requests.
-///
-/// Each region is allocated as a single 4 KiB frame from the frame allocator.
-/// This exceeds the split queue's 16/2/4-byte alignment requirements and
-/// supplies contiguous storage. The frame is reachable from kernel code via
-/// the bootloader's direct map (`phys_offset() + phys`).
-///
-/// For `queue_size <= 64`, each region fits in one frame:
-///   - descriptor table: 64 × 16 = 1024 B
-///   - available ring:    2 + 2 + (64 × 2) + 2 = 134 B
-///   - used ring:         2 + 2 + (64 × 8) + 2 = 518 B
-pub(super) struct VirtQueue {
-    queue_size: u16,
-
-    // Virtual addresses — kernel-side access via the direct map.
-    desc_virt: u64,
-    avail_virt: u64,
-    used_virt: u64,
-
-    // Physical addresses — what we write into common config so the
-    // device knows where to DMA.
-    desc_phys: u64,
-    avail_phys: u64,
-    used_phys: u64,
-
-    // Free descriptor indices. Treated as a stack — pop on alloc,
-    // push on free. O(1) both ways, no fragmentation.
-    free_list: alloc::vec::Vec<u16>,
-
-    /// Last `used->idx` we processed. Initialized to 0 (no completions
-    /// seen yet). Used by `poll_completion` to detect new entries.
-    last_used_idx: u16,
-}
-
 impl VirtQueue {
     /// Allocate the three regions for a queue of `queue_size` entries.
     /// Each region gets its own 4 KiB frame, zeroed so the device starts
@@ -210,23 +169,6 @@ impl VirtQueue {
         (avail, used, self.last_used_idx)
     }
 
-    /// Fill a descriptor before publishing its chain. The caller owns this
-    /// in-range slot until submission. Volatile writes preserve the accesses;
-    /// `publish` orders them before the device sees the available index.
-    fn write_descriptor(&self, idx: u16, addr: u64, len: u32, flags: u16, next: u16) {
-        let entry_virt = self.desc_virt + (idx as u64) * VIRTQ_DESC_SIZE as u64;
-        // SAFETY: `idx` is in range (caller contract), `entry_virt`
-        // points at one descriptor inside the descriptor-table frame,
-        // which we own and which is reachable via the direct map.
-        unsafe {
-            let ptr = entry_virt as *mut VirtqDesc;
-            write_volatile(&mut (*ptr).addr, addr);
-            write_volatile(&mut (*ptr).len, len);
-            write_volatile(&mut (*ptr).flags, flags);
-            write_volatile(&mut (*ptr).next, next);
-        }
-    }
-
     /// Allocate, link, and publish a chain in device buffer order.
     /// Submitted buffers must stay available until the device returns the chain.
     pub(super) fn submit<const N: usize>(&mut self, buffers: [DmaBuffer; N]) -> SubmittedChain<N> {
@@ -244,6 +186,23 @@ impl VirtQueue {
         let chain = SubmittedChain { indices };
         self.publish(chain.head());
         chain
+    }
+
+    /// Fill a descriptor before publishing its chain. The caller owns this
+    /// in-range slot until submission. Volatile writes preserve the accesses;
+    /// `publish` orders them before the device sees the available index.
+    fn write_descriptor(&self, idx: u16, addr: u64, len: u32, flags: u16, next: u16) {
+        let entry_virt = self.desc_virt + (idx as u64) * VIRTQ_DESC_SIZE as u64;
+        // SAFETY: `idx` is in range (caller contract), `entry_virt`
+        // points at one descriptor inside the descriptor-table frame,
+        // which we own and which is reachable via the direct map.
+        unsafe {
+            let ptr = entry_virt as *mut VirtqDesc;
+            write_volatile(&mut (*ptr).addr, addr);
+            write_volatile(&mut (*ptr).len, len);
+            write_volatile(&mut (*ptr).flags, flags);
+            write_volatile(&mut (*ptr).next, next);
+        }
     }
 
     /// Reuse a completed receive chain from this queue with the same buffer.
@@ -321,5 +280,46 @@ impl VirtQueue {
         self.last_used_idx = self.last_used_idx.wrapping_add(1);
 
         Some((id, len))
+    }
+}
+
+/// A split virtqueue: three regions in guest memory that the kernel and
+/// the device use to exchange requests.
+///
+/// Each region is allocated as a single 4 KiB frame from the frame allocator.
+/// This exceeds the split queue's 16/2/4-byte alignment requirements and
+/// supplies contiguous storage. The frame is reachable from kernel code via
+/// the bootloader's direct map (`phys_offset() + phys`).
+///
+/// For `queue_size <= 64`, each region fits in one frame:
+///   - descriptor table: 64 × 16 = 1024 B
+///   - available ring:    2 + 2 + (64 × 2) + 2 = 134 B
+///   - used ring:         2 + 2 + (64 × 8) + 2 = 518 B
+pub(super) struct VirtQueue {
+    queue_size: u16,
+
+    // Virtual addresses — kernel-side access via the direct map.
+    desc_virt: u64,
+    avail_virt: u64,
+    used_virt: u64,
+
+    // Physical addresses — what we write into common config so the
+    // device knows where to DMA.
+    desc_phys: u64,
+    avail_phys: u64,
+    used_phys: u64,
+
+    // Free descriptor indices. Treated as a stack — pop on alloc,
+    // push on free. O(1) both ways, no fragmentation.
+    free_list: alloc::vec::Vec<u16>,
+
+    /// Last `used->idx` we processed. Initialized to 0 (no completions
+    /// seen yet). Used by `poll_completion` to detect new entries.
+    last_used_idx: u16,
+}
+
+impl<const N: usize> SubmittedChain<N> {
+    pub(super) fn head(&self) -> u16 {
+        self.indices[0]
     }
 }

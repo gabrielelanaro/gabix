@@ -128,9 +128,18 @@ static mut HEADER: RequestHeader = RequestHeader {
 static mut DATA: Sector = Sector([0; SECTOR_BYTES]);
 static mut REQUEST_STATUS: u8 = REQUEST_STATUS_PENDING;
 
-pub struct VirtioBlock {
+pub(crate) struct VirtioBlock {
     base: usize,
     last_used: u16,
+}
+
+impl BlockDevice for VirtioBlock {
+    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
+        unsafe {
+            self.try_read_sector(sector)
+                .expect("virtio block request failed")
+        }
+    }
 }
 
 impl VirtioBlock {
@@ -282,27 +291,18 @@ impl VirtioBlock {
 
 unsafe impl Send for VirtioBlock {}
 
-impl BlockDevice for VirtioBlock {
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
-        unsafe {
-            self.try_read_sector(sector)
-                .expect("virtio block request failed")
-        }
-    }
-}
-
 unsafe fn read32(address: usize) -> u32 {
     core::ptr::read_volatile(address as *const u32)
-}
-
-unsafe fn write32(address: usize, value: u32) {
-    core::ptr::write_volatile(address as *mut u32, value);
 }
 
 // MMIO splits each 64-bit queue address into adjacent low/high 32-bit words.
 unsafe fn write_address(low_register: usize, address: u64) {
     write32(low_register, address as u32);
     write32(low_register + 4, (address >> 32) as u32);
+}
+
+unsafe fn write32(address: usize, value: u32) {
+    core::ptr::write_volatile(address as *mut u32, value);
 }
 
 fn order_device_memory() {

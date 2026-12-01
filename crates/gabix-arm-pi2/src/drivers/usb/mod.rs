@@ -53,7 +53,7 @@ const ENDPOINT_ADDRESS_NUMBER_MASK: u8 = 0x0f;
 pub struct UsbDevice {
     address: u8,
     max_packet_size: u8,
-    pub device_class: u8,
+    pub(crate) device_class: u8,
     pub vendor_id: u16,
     pub product_id: u16,
 }

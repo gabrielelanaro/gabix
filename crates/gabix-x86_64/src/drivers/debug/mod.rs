@@ -1,1 +1,1 @@
-pub mod isa_debug_exit;
+pub(crate) mod isa_debug_exit;

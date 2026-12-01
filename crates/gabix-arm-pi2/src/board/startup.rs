@@ -30,12 +30,6 @@ use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
 
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
 const LINUX_PARTITION_TYPE: u8 = 0x83;
-pub(crate) fn write_line(console: &mut Pl011, line: &[u8]) {
-    #[cfg(feature = "pi-sd-transfer")]
-    diagnostics::line(line);
-    console.write_line(line);
-}
-
 pub extern "C" fn start_kernel() {
     #[cfg(feature = "pi-sd-transfer")]
     unsafe {
@@ -186,7 +180,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
     feature = "pi-uart-user"
 ))]
 #[unsafe(naked)]
-pub extern "C" fn arm_kernel_after_user_trampoline() -> ! {
+pub(crate) extern "C" fn arm_kernel_after_user_trampoline() -> ! {
     core::arch::naked_asm!(
         "mov r0, #{stack_top}",
         "mov sp, r0",
@@ -233,17 +227,44 @@ extern "C" fn arm_kernel_after_user() -> ! {
     }
 }
 
+pub unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved_status: u32, instruction: u32) -> ! {
+    process::handle_memory_abort(address, status, saved_status, instruction != 0, || {
+        write_line(&mut Pl011::new(UART_BASE), b"gabix arm unexpected kernel memory abort");
+    })
+}
+
+#[cfg(feature = "pi-sd-transfer")]
+pub(crate) fn confirm_sd_boot(console: &mut Pl011) {
+    if !boot_trial::is_active() {
+        return;
+    }
+    unsafe {
+        // Confirmation requires a configured device object, not a DHCP lease or
+        // a successful round trip to the host. Keep that distinction explicit.
+        let network_ready = (&*core::ptr::addr_of!(PI_NETWORK)).is_some();
+        if network_ready {
+            if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
+                if receiver.confirm_boot() {
+                    write_line(console, b"GABIX SD BOOT CONFIRMED");
+                    return;
+                }
+            }
+        }
+    }
+    write_line(console, b"GABIX SD BOOT UNCONFIRMED; watchdog will retry");
+}
+
+pub(crate) fn write_line(console: &mut Pl011, line: &[u8]) {
+    #[cfg(feature = "pi-sd-transfer")]
+    diagnostics::line(line);
+    console.write_line(line);
+}
+
 #[alloc_error_handler]
 fn allocation_error(_: Layout) -> ! {
     loop {
         core::hint::spin_loop();
     }
-}
-
-pub unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved_status: u32, instruction: u32) -> ! {
-    process::handle_memory_abort(address, status, saved_status, instruction != 0, || {
-        write_line(&mut Pl011::new(UART_BASE), b"gabix arm unexpected kernel memory abort");
-    })
 }
 
 pub extern "C" fn arm_irq_entry() {
@@ -265,7 +286,6 @@ fn panic(_: &PanicInfo) -> ! {
         core::hint::spin_loop();
     }
 }
-
 #[cfg(feature = "pi-hardware")]
 pub(super) fn release_boot_test_watchdog() {
     // A trial kernel still owes boot confirmation. Refresh its reset deadline
@@ -277,29 +297,9 @@ pub(super) fn release_boot_test_watchdog() {
     }
     drivers::watchdog::bcm2835::stop_deadman();
 }
-#[cfg(feature = "pi-sd-transfer")]
-pub fn confirm_sd_boot(console: &mut Pl011) {
-    if !boot_trial::is_active() {
-        return;
-    }
-    unsafe {
-        // Confirmation requires a configured device object, not a DHCP lease or
-        // a successful round trip to the host. Keep that distinction explicit.
-        let network_ready = (&*core::ptr::addr_of!(PI_NETWORK)).is_some();
-        if network_ready {
-            if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
-                if receiver.confirm_boot() {
-                    write_line(console, b"GABIX SD BOOT CONFIRMED");
-                    return;
-                }
-            }
-        }
-    }
-    write_line(console, b"GABIX SD BOOT UNCONFIRMED; watchdog will retry");
-}
 
 #[cfg(feature = "pi-sd-transfer")]
-pub fn flush_diagnostics(critical: bool) {
+pub(crate) fn flush_diagnostics(critical: bool) {
     unsafe {
         if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
             receiver.maintenance(critical);
