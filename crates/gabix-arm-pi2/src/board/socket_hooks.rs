@@ -19,18 +19,6 @@ const ERROR: u32 = u32::MAX;
 struct Peer {
     tcp: TcpConnection,
     accepted: bool,
-    #[cfg(feature = "pi-frame-loss-test")]
-    loss: FrameLoss,
-}
-
-// Physical-test build only. Withhold the first segment of frame two once,
-// leaving its normal TCP retransmission timer and queued payload intact.
-#[cfg(feature = "pi-frame-loss-test")]
-#[derive(Default)]
-struct FrameLoss {
-    sent: usize,
-    dropped: Option<u32>,
-    retried: bool,
 }
 
 #[derive(Default)]
@@ -104,8 +92,6 @@ pub fn receive(local_ip: [u8; 4], local_mac: [u8; 6], frame: &[u8]) {
             let peer = Peer {
                 tcp: TcpConnection::passive(endpoints, eth.src, initial, header),
                 accepted: false,
-                #[cfg(feature = "pi-frame-loss-test")]
-                loss: FrameLoss::default(),
             };
             sockets_state.peer = Some(peer);
         }
@@ -115,23 +101,11 @@ pub fn receive(local_ip: [u8; 4], local_mac: [u8; 6], frame: &[u8]) {
 pub fn flush(device: &mut impl FrameDevice, local_ip: [u8; 4]) {
     sockets(|sockets_state| {
         if let Some(peer) = sockets_state.peer.as_mut() {
-            #[cfg(feature = "pi-frame-loss-test")]
-            let _port = peer.tcp.endpoints().local_port;
             if peer.tcp.endpoints().local_ip != local_ip
                 || !peer.tcp.transmit(
                     device.mac_address(),
                     crate::drivers::timer::uptime_millis(),
-                    |frame, _seq, _data, _attempt| {
-                        #[cfg(feature = "pi-frame-loss-test")]
-                        {
-                            peer.loss
-                                .submit(device, _port, frame, _seq, _data, _attempt)
-                        }
-                        #[cfg(not(feature = "pi-frame-loss-test"))]
-                        {
-                            Some(device.transmit(frame))
-                        }
-                    },
+                    |frame, _, _, _| Some(device.transmit(frame)),
                 )
             {
                 sockets_state.peer = None;
@@ -305,45 +279,4 @@ pub(crate) enum PollReason {
 // receive/flush. Only the foreground program can own descriptors 3 and 4.
 fn sockets<T>(operation: impl FnOnce(&mut Sockets) -> T) -> T {
     unsafe { operation(&mut *core::ptr::addr_of_mut!(SOCKETS)) }
-}
-
-#[cfg(feature = "pi-frame-loss-test")]
-impl FrameLoss {
-    fn submit(
-        &mut self,
-        device: &mut impl FrameDevice,
-        port: u16,
-        frame: &[u8],
-        sequence: u32,
-        data: &[u8],
-        _attempt: u8,
-    ) -> Option<bool> {
-        if port == 18081 && _attempt > 0 && !data.is_empty() {
-            if _attempt == 1 {
-                if self.sent == crate::drivers::gpu::vc4_v3d::FRAME_BYTES && self.dropped.is_none()
-                {
-                    self.dropped = Some(sequence);
-                    crate::diagnostics::journal::event(format_args!(
-                        "frame drop {} {} {:08x}",
-                        sequence,
-                        data.len(),
-                        gabix_kernel::boot_record::crc32(data)
-                    ));
-                    return None;
-                }
-                self.sent += data.len();
-            }
-        }
-        let sent = device.transmit(frame);
-        if _attempt > 0 && sent && self.dropped == Some(sequence) && !self.retried {
-            self.retried = true;
-            crate::diagnostics::journal::event(format_args!(
-                "frame retry {} {} {:08x}",
-                sequence,
-                data.len(),
-                gabix_kernel::boot_record::crc32(data)
-            ));
-        }
-        Some(sent)
-    }
 }

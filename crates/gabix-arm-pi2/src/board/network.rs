@@ -27,14 +27,12 @@ const ETHERNET_SETTLE_MICROS: u32 = 5_000_000;
 const BOOT_NETWORK_WINDOW_TICKS: u64 = 2_000;
 #[cfg(not(feature = "pi-hardware"))]
 const BOOT_NETWORK_WINDOW_TICKS: u64 = 200;
-#[cfg(feature = "pi-network-pre-timer-probe")]
-const PRE_TIMER_DISCOVER_COUNT: usize = 16;
-#[cfg(not(feature = "pi-uart-user"))]
+#[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
 pub(super) const AFTER_USER_DISCOVER_INTERVAL_TICKS: u64 = 500;
 
-#[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
+#[cfg(any(feature = "pi-hardware", feature = "pi-uart-user"))]
 pub(super) static mut PI_NETWORK: Option<drivers::net::usb_adapters::UsbEthernet> = None;
-#[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
+#[cfg(any(feature = "pi-hardware", feature = "pi-uart-user"))]
 pub(super) static mut PI_DHCP: Option<DhcpSession> = None;
 #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
@@ -96,31 +94,13 @@ unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::net::usb_a
             None => write_line(console, b"gabix raspi2b ethernet link unknown"),
         }
     }
-    #[cfg(feature = "pi-network-pre-timer-probe")]
-    {
-        let session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
-        let mut transmitted = 0usize;
-        for _ in 0..PRE_TIMER_DISCOVER_COUNT {
-            if session.send_discover(&mut network) {
-                transmitted += 1;
-            }
-        }
-        if transmitted == PRE_TIMER_DISCOVER_COUNT {
-            write_line(console, b"gabix raspi2b pre-timer dhcp tx 16");
-        } else {
-            write_line(console, b"gabix raspi2b pre-timer dhcp tx incomplete");
-        }
-        loop {
-            core::hint::spin_loop();
-        }
-    }
     let session = poll_pi_boot_network(console, &mut network);
-    #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
+    #[cfg(any(feature = "pi-hardware", feature = "pi-uart-user"))]
     {
         PI_NETWORK = Some(network);
         PI_DHCP = Some(session);
     }
-    #[cfg(not(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user")))]
+    #[cfg(not(any(feature = "pi-hardware", feature = "pi-uart-user")))]
     let _ = session;
 }
 
@@ -173,8 +153,6 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
                 match session.handle_frame(network, frame.bytes()) {
                     NetworkEvent::Configured => {
                         write_line(console, b"gabix raspi2b dhcp configured");
-                        #[cfg(any(feature = "pi-network-dev", feature = "pi-network-no-irq-dev"))]
-                        drivers::watchdog::bcm2835::arm_deadman(super::startup::BOOT_WATCHDOG_SECONDS);
                         #[cfg(feature = "pi-uart-user")]
                         break;
                     }
@@ -188,13 +166,10 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
                 }
             }
         }
-        #[cfg(feature = "pi-network-no-irq-dev")]
-        core::hint::spin_loop();
         #[cfg(feature = "pi-sd-transfer")]
         if let Some(event) = network.take_wifi_event() {
             diagnostics::event(format_args!("wifi {event:?}"));
         }
-        #[cfg(not(feature = "pi-network-no-irq-dev"))]
         asm!("wfi");
     }
     session

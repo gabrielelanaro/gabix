@@ -21,10 +21,10 @@ use gabix_armv7::drivers::serial::pl011::Pl011;
 use core::alloc::Layout;
 use core::arch::asm;
 use core::panic::PanicInfo;
-#[cfg(not(feature = "pi-uart-user"))]
+#[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
 use gabix_kernel::device::FrameDevice;
 use gabix_kernel::fs::{ext2::Ext2, partition::OffsetBlockDevice};
-#[cfg(not(feature = "pi-uart-user"))]
+#[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
 use gabix_kernel::net::dhcp_client::NetworkEvent;
 use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
 
@@ -37,16 +37,6 @@ pub extern "C" fn start_kernel() {
     }
     let mut console = Pl011::new(UART_BASE);
     gabix_kernel::announce_boot(&mut console, PLATFORM);
-
-    #[cfg(any(
-        feature = "pi-network-dev",
-        feature = "pi-network-pre-timer-probe",
-        feature = "pi-network-no-irq-dev"
-    ))]
-    {
-        drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
-        write_line(&mut console, b"gabix raspi2b development watchdog armed");
-    }
 
     unsafe {
         initialize_pi_memory(&mut console);
@@ -100,13 +90,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
     #[cfg(feature = "pi-hardware")]
     drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if scheduler::boot_checks::task_resumes() {
-        // Persistent builds release the boot-test watchdog. Diagnostic
-        // builds keep their watchdog armed through device initialization.
-        #[cfg(all(feature = "pi-hardware", not(any(
-            feature = "pi-network-dev",
-            feature = "pi-network-pre-timer-probe",
-            feature = "pi-network-no-irq-dev"
-        ))))]
+        #[cfg(feature = "pi-hardware")]
         release_boot_test_watchdog();
         write_line(console, b"gabix arm scheduler trace 10 20 11 21 12 22");
         write_line(console, b"gabix arm scheduler tasks finished");
@@ -136,31 +120,18 @@ unsafe fn boot_pi(console: &mut Pl011) {
             }
         }
     }
-    #[cfg(not(any(
-        feature = "pi-network-pre-timer-probe",
-        feature = "pi-network-no-irq-dev"
-    )))]
-    {
-        drivers::timer::init();
-        #[cfg(feature = "pi-sd-transfer")]
-        flush_diagnostics(true);
-        verify_timer_preemption(console);
-        #[cfg(feature = "pi-sd-transfer")]
-        flush_diagnostics(true);
-        verify_process_isolation(console);
-        #[cfg(feature = "pi-sd-transfer")]
-        flush_diagnostics(true);
-    }
-    #[cfg(feature = "pi-network-dev")]
-    // Each isolation case arms its own watchdog before running. Start a
-    // full diagnostic budget here for USB setup and Ethernet negotiation.
-    drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    drivers::timer::init();
+    #[cfg(feature = "pi-sd-transfer")]
+    flush_diagnostics(true);
+    verify_timer_preemption(console);
+    #[cfg(feature = "pi-sd-transfer")]
+    flush_diagnostics(true);
+    verify_process_isolation(console);
+    #[cfg(feature = "pi-sd-transfer")]
+    flush_diagnostics(true);
     #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
     initialize_pi_network(console);
     while drivers::timer::ticks() < 2 {
-        #[cfg(feature = "pi-network-no-irq-dev")]
-        core::hint::spin_loop();
-        #[cfg(not(feature = "pi-network-no-irq-dev"))]
         asm!("wfi");
     }
     write_line(console, b"gabix raspi2b timer advanced");
@@ -174,11 +145,6 @@ unsafe fn boot_pi(console: &mut Pl011) {
     }
 }
 
-#[cfg(any(
-    feature = "pi-hardware",
-    feature = "pi-lifecycle",
-    feature = "pi-uart-user"
-))]
 #[unsafe(naked)]
 pub(crate) extern "C" fn arm_kernel_after_user_trampoline() -> ! {
     core::arch::naked_asm!(
@@ -190,19 +156,16 @@ pub(crate) extern "C" fn arm_kernel_after_user_trampoline() -> ! {
     );
 }
 
-#[cfg(any(
-    feature = "pi-hardware",
-    feature = "pi-lifecycle",
-    feature = "pi-uart-user"
-))]
 extern "C" fn arm_kernel_after_user() -> ! {
     let mut console = Pl011::new(UART_BASE);
     write_line(&mut console, b"gabix raspi2b userspace exited");
     #[cfg(feature = "pi-uart-user")]
     crate::user_program::uart_upload::serve_uart_uploads_and_ethernet(&mut console);
-    #[cfg(not(feature = "pi-uart-user"))]
+    #[cfg(not(any(feature = "pi-hardware", feature = "pi-uart-user")))]
+    gabix_armv7::semihosting::exit_qemu();
+    #[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
     let mut next_discover = drivers::timer::ticks();
-    #[cfg(not(feature = "pi-uart-user"))]
+    #[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
     unsafe {
         loop {
             let network = &mut *core::ptr::addr_of_mut!(PI_NETWORK);

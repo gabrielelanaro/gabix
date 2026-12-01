@@ -3,7 +3,6 @@
 import argparse
 import os
 from pathlib import Path
-import re
 import socket
 import subprocess
 import tempfile
@@ -37,23 +36,7 @@ def receive_frame(stream, background, triangle, slow):
     return expected
 
 
-def check_loss(pi, before, expected):
-    for _ in range(10):
-        count = pi.status()["newest_log"] - before["newest_log"]
-        lines = "\n".join(record["text"] for record in pi.logs(count) if record["boot"] == before["boot"])
-        entries = re.findall(r"frame (drop|retry) (\d+) (\d+) ([0-9a-f]{8})", lines)
-        if len(entries) >= 2:
-            drop, retry = entries
-            assert drop[0] == "drop" and retry[0] == "retry" and drop[1:] == retry[1:], entries
-            size = int(drop[2])
-            assert 0 < size <= 536 and int(drop[3], 16) == zlib.crc32(expected[:size]), entries
-            print(f"Pi withheld and retransmitted sequence {drop[1]}, {size} bytes, CRC32 {drop[3]}")
-            return
-        time.sleep(1)
-    raise AssertionError("Missing matching Pi drop/retry records")
-
-
-def check_board(address, expect_drop):
+def check_board(address):
     with tempfile.TemporaryDirectory() as tmp:
         elf = Path(tmp) / "frames.elf"
         subprocess.run(["sh", "scripts/build-arm-user.sh", "tests/fixtures/arm_v3d_frames.rs", elf],
@@ -68,14 +51,12 @@ def check_board(address, expect_drop):
                 stream.connect((address, 18081))
                 print(f"Boot {before['boot']}, stream {stream.getsockname()} -> {stream.getpeername()}", flush=True)
                 receive_frame(stream, bytes.fromhex("964219ff"), bytes.fromhex("28cdffff"), False)
-                second = receive_frame(stream, bytes.fromhex("418118ff"), bytes.fromhex("fc9929ff"), True)
+                receive_frame(stream, bytes.fromhex("418118ff"), bytes.fromhex("fc9929ff"), True)
                 stream.shutdown(socket.SHUT_WR)
                 assert stream.recv(1) == b""
             assert client.wait_for_exit(pi, session) == 0
             after = pi.status()
             assert (before["boot"], before["kernel_crc32"]) == (after["boot"], after["kernel_crc32"])
-            if expect_drop:
-                check_loss(pi, before, second)
             print(f"Uploaded ELF exited 0, kernel {after['kernel_crc32']:08x}")
         finally:
             pi.close()
@@ -83,13 +64,11 @@ def check_board(address, expect_drop):
 
 @unittest.skipUnless(os.environ.get("GABIX_PI_TEST_ADDRESS"), "physical Pi test")
 def test_request_transfers_two_complete_frames():
-    check_board(os.environ["GABIX_PI_TEST_ADDRESS"], os.getenv("GABIX_PI_FRAME_LOSS_TEST") == "1")
+    check_board(os.environ["GABIX_PI_TEST_ADDRESS"])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--address", default="gabix-pi2.local")
-    parser.add_argument("--expect-drop", action="store_true",
-                        help="Require logs from a GABIX_PI_FRAME_LOSS_TEST=1 kernel")
     args = parser.parse_args()
-    check_board(args.address, args.expect_drop)
+    check_board(args.address)

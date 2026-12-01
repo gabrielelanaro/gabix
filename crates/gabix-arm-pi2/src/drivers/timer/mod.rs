@@ -14,7 +14,6 @@ const LOCAL_TIMER_ACK: usize = LOCAL_CONTROL_BASE + 0x38;
 const LOCAL_TIMER_COUNTS_PER_SECOND: u32 = 38_400_000;
 const TICKS_PER_SECOND: u32 = 100;
 const TIMER_RELOAD: u32 = LOCAL_TIMER_COUNTS_PER_SECOND / TICKS_PER_SECOND;
-const MICROSECONDS_PER_TICK: u32 = 1_000_000 / TICKS_PER_SECOND;
 pub mod bcm2835_system;
 pub use bcm2835_system::{delay_us, uptime_millis};
 const ROUTE_TO_CORE_ZERO_IRQ: u32 = 0;
@@ -44,12 +43,6 @@ pub unsafe fn handle_interrupt() {
 }
 
 pub fn ticks() -> u64 {
-    #[cfg(feature = "pi-network-no-irq-dev")]
-    {
-        return bcm2835_system::low() as u64
-            / MICROSECONDS_PER_TICK as u64;
-    }
-    #[cfg(not(feature = "pi-network-no-irq-dev"))]
     TICKS.load(Ordering::Relaxed)
 }
 

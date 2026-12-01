@@ -99,10 +99,10 @@
       <p>Predict the first step where the ARM can read the new gold pixel. Then find its four bytes in the Mac’s file. At row 32, column 20 the byte offset is <code>4 × (32 × 64 + 20) = 8272</code>.</p>
       <details><summary>Two figures and the hardware detail</summary>
         <p>When does the finished tile reach RAM? Step from the tile-store packet to the change in the completed-frame counter, then discard the ARM’s old cached pixels. How does byte 8272 reach the Mac? Follow it through the probe output and the 512-byte result chunk beginning at offset 8192. Finish by tracing that pixel from the three vertices to the file without the diagram.</p>
-        <p class="source"><a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d_lists.S#L43">Tile store</a> · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L191">Counter check</a> · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L273">Cache and copy</a> · <a href="../../scripts/pi2-ram-probe.py#L36">Reading result chunks</a></p>
+        <p class="source"><a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d_lists.S#L43">Tile store</a> · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L191">Counter check</a> · <a href="https://github.com/gabrielelanaro/gabix/blob/835ddff3da4114ec4c048f35e05fed8d99f085c0/crates/gabix-arm-pi2/probes/v3d.rs#L273">Cache and copy</a> · <a href="https://github.com/gabrielelanaro/gabix/blob/5117065d5f5fd683b99a18671baa9c132f1bc069/scripts/pi2-ram-probe.py#L36">Reading result chunks</a></p>
       </details></li>
   </ol>
-  <p class="source">To repeat the experiment on the board, use the <a href="../../scripts/pi2-ram-probe.py">Pi probe runner</a>.</p>
+  <p class="source">To repeat the experiment on the board, use the <a href="https://github.com/gabrielelanaro/gabix/blob/5117065d5f5fd683b99a18671baa9c132f1bc069/scripts/pi2-ram-probe.py">Pi probe runner</a>.</p>
 </main>
 </body>
 </html>

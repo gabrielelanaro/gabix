@@ -42,12 +42,12 @@ core::ptr::copy_nonoverlapping(addr_of!(pixels).cast::&lt;u8&gt;(), output, FRAM
 FRAME_BYTES as i32</code></pre></figure>
 <h2>Reassemble the file</h2>
 <p>The caller learns the byte count from RUN, then uses the number of bytes already received as its next offset. The Pi caps each reply at the available reply space. The host checks each chunk length and appends it.</p>
-<figure class="tour-snippet"><figcaption><a href="../../crates/gabix-arm-pi2/src/management/ram_probe.rs#L112">crates/gabix-armv7/src/ram_probe.rs · line 112</a> · Read a result slice</figcaption><pre><code>READ_RESULT if data.is_empty() &amp;&amp; offset &lt; self.result_len =&gt; {
+<figure class="tour-snippet"><figcaption><a href="https://github.com/gabrielelanaro/gabix/blob/5117065d5f5fd683b99a18671baa9c132f1bc069/crates/gabix-arm-pi2/src/management/ram_probe.rs#L112">crates/gabix-armv7/src/ram_probe.rs · line 112</a> · Read a result slice</figcaption><pre><code>READ_RESULT if data.is_empty() &amp;&amp; offset &lt; self.result_len =&gt; {
     let count = (self.result_len - offset).min(reply.len());
     let output = unsafe { &amp;(*addr_of_mut!(OUTPUT)).0 };
     reply[..count].copy_from_slice(&amp;output[offset..offset + count]);
     Ok(count)</code></pre></figure>
-<figure class="tour-snippet"><figcaption><a href="../../scripts/pi2-ram-probe.py#L36">scripts/pi2-ram-probe.py · line 36</a> · Fetch and append</figcaption><pre><code>result = bytearray()
+<figure class="tour-snippet"><figcaption><a href="https://github.com/gabrielelanaro/gabix/blob/5117065d5f5fd683b99a18671baa9c132f1bc069/scripts/pi2-ram-probe.py#L36">scripts/pi2-ram-probe.py · line 36</a> · Fetch and append</figcaption><pre><code>result = bytearray()
 while len(result) &lt; count:
     chunk = transfer.exchange(connection, session, READ_RESULT, len(result))
     if len(chunk) != min(512, count - len(result)):

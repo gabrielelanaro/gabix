@@ -131,8 +131,6 @@ pub fn handle_frame(
 }
 
 pub struct Receiver {
-    #[cfg(feature = "pi-ram-probes")]
-    probe: crate::management::ram_probe::Runner,
     card: SharedCard,
     journal: crate::diagnostics::journal::Journal,
 
@@ -184,8 +182,6 @@ impl Receiver {
             journal,
 
             authentication,
-            #[cfg(feature = "pi-ram-probes")]
-            probe: crate::management::ram_probe::Runner::new(),
             status: [0; status_field::BYTES],
             requests: 0,
             tx_failures: 0,
@@ -265,21 +261,11 @@ impl Receiver {
             return Some(HEADER_LEN);
         }
         let data = &packet[HEADER_LEN..];
-        #[cfg(feature = "pi-ram-probes")]
-        let probe_reply = self.probe.command(
-            operation, session, argument, value, data, &mut reply[HEADER_LEN..],
+        let result = self.handle_storage_command(
+            peer,
+            StorageCommand { operation, session, argument, value, data },
+            reply,
         );
-        #[cfg(not(feature = "pi-ram-probes"))]
-        let probe_reply: Option<Result<usize, u32>> = None;
-        let result = match probe_reply {
-            Some(Ok(length)) => (OK, length),
-            Some(Err(error)) => (error, 0),
-            None => self.handle_storage_command(
-                peer,
-                StorageCommand { operation, session, argument, value, data },
-                reply,
-            ),
-        };
 
         let result = match crate::user_program::managed_execution::command(
             operation, session, argument, value, data, &mut reply[HEADER_LEN..],

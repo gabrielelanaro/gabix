@@ -27,10 +27,6 @@ case "$platform" in
         feature=
         image_name=kernel-raspi2b.img
         ;;
-    raspi2b-lifecycle)
-        feature=pi-lifecycle
-        image_name=kernel-raspi2b-lifecycle.img
-        ;;
     raspi2b-uart-user)
         feature=pi-uart-user
         image_name=kernel-raspi2b-uart-user.img
@@ -53,18 +49,11 @@ case "$platform" in
         binary=pi2-ab-bootloader
         image_name=kernel-$platform.img
         ;;
-    gabix-arm-pi2|pi2-wifi-dev)
+    gabix-arm-pi2)
         binary=gabix-arm-pi2
         feature=pi-sd-transfer
         image_name=gabix-arm-pi2.img
         . "$script_dir/prepare-pi2-wifi-env.sh"
-        if [ "$platform" = pi2-wifi-dev ]; then
-            feature=pi-ram-probes
-            image_name=kernel-pi2-wifi-dev.img
-        fi
-        if [ "${GABIX_PI_FRAME_LOSS_TEST:-0}" = 1 ]; then
-            feature=$feature,pi-frame-loss-test
-        fi
         GABIX_PI_MANAGEMENT_KEY=${GABIX_PI_MANAGEMENT_KEY:-$HOME/.config/gabix/pi2-management.key}
         export GABIX_PI_MANAGEMENT_KEY
         if [ ! -f "$GABIX_PI_MANAGEMENT_KEY" ]; then
@@ -81,18 +70,6 @@ case "$platform" in
     pi2-dev)
         feature=pi-hardware,pi-uart-user
         image_name=kernel-pi2-dev.img
-        ;;
-    pi2-network-dev)
-        feature=pi-network-dev
-        image_name=kernel-pi2-network-dev.img
-        ;;
-    pi2-network-pre-timer-probe)
-        feature=pi-network-pre-timer-probe
-        image_name=kernel-pi2-network-pre-timer-probe.img
-        ;;
-    pi2-network-no-irq-dev)
-        feature=pi-network-no-irq-dev
-        image_name=kernel-pi2-network-no-irq-dev.img
         ;;
     *) echo "unknown ARM build target: $platform" >&2; exit 2 ;;
 esac

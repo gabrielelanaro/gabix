@@ -16,18 +16,13 @@ pub const HOOKS: SyscallHooks = SyscallHooks {
     extension: None,
 };
 
-unsafe fn exit(_frame: &mut UserFrame) -> u32 {
-    #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
-    {
-        #[cfg(feature = "pi-hardware")]
-        crate::drivers::watchdog::bcm2835::stop_deadman();
-        #[cfg(feature = "pi-sd-transfer")]
-        crate::user_program::managed_execution::exited(_frame.argument(0));
-        _frame.resume_in_supervisor(crate::board::startup::arm_kernel_after_user_trampoline as *const () as usize as u32);
-        0
-    }
-    #[cfg(not(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user")))]
-    gabix_armv7::semihosting::exit_qemu()
+unsafe fn exit(frame: &mut UserFrame) -> u32 {
+    #[cfg(feature = "pi-hardware")]
+    crate::drivers::watchdog::bcm2835::stop_deadman();
+    #[cfg(feature = "pi-sd-transfer")]
+    crate::user_program::managed_execution::exited(frame.argument(0));
+    frame.resume_in_supervisor(crate::board::startup::arm_kernel_after_user_trampoline as *const () as usize as u32);
+    0
 }
 
 #[cfg(feature = "pi-sd-transfer")]
