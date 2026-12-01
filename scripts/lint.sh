@@ -2,6 +2,10 @@
 set -eu
 
 repo_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+cd "$repo_root"
+if [ "${1:-}" = "--driver-subsystems" ]; then
+    exec python3 scripts/lint-driver-layout.py --subsystems
+fi
 if [ "${1:-}" = "--visibility" ]; then
     shift
     exec python3 "$repo_root/scripts/lint-rust-visibility.py" "$@"
@@ -14,4 +18,5 @@ if [ -n "$docs_paths" ]; then
     exit 1
 fi
 
-exec python3 "$repo_root/scripts/check-cargo-dependencies.py"
+python3 "$repo_root/scripts/check-cargo-dependencies.py"
+exec python3 scripts/lint-driver-layout.py

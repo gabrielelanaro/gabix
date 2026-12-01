@@ -22,6 +22,17 @@ give its source the same name. For example, the Pi's `crate::drivers::timer`
 lives at `crates/pi2/src/drivers/timer.rs`. A directory groups child modules.
 Types and functions can live together in the module that owns their state.
 
+For file-backed driver modules, `mod usb;` maps to either `usb.rs` or
+`usb/mod.rs`. Its child `mod dwc2;` maps to `usb/dwc2.rs` or
+`usb/dwc2/mod.rs`. A leaf module needs only a file. Inline helper modules
+can stay in the parent file.
+
+`sh scripts/lint.sh` checks this correspondence under each package’s
+`src/drivers`, including orphan Rust files. The parser needs
+`tree-sitter==0.21.3` and `tree-sitter-languages`.
+Run `sh scripts/lint.sh --driver-subsystems` to also check the proposed
+`drivers::<subsystem>::<implementation>` naming convention during migration.
+
 | If the code needs… | Put it here |
 | --- | --- |
 | QEMU virt device registers or board wiring | `crates/arm-virt/src/` |
