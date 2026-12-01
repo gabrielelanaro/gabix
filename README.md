@@ -56,11 +56,12 @@ The Pi A/B bootloader is a separate executable in
 `main.rs`. Build the SD-slot version with `sh scripts/build-arm.sh pi2-ab-bootloader`.
 The UART recovery image builder selects the UART-only variant of the same binary.
 
-Board kernels wire devices together in `main.rs`. Put board-specific drivers under
-`src/drivers/` and board services alongside that directory. For example, both
-ARM boards have a `drivers/timer/` module. Each board acknowledges its own timer
-interrupt and calls the scheduler in `armv7`. The virt memory probe and fallback
-user image belong beside `main.rs` because startup uses them directly.
+Both ARM boards wire the shared reset and exception code in `src/main.rs`.
+Follow `board::startup::start_kernel` for the initialization sequence and
+`board::early_console::initialize` for the first serial output. Board startup
+calls its own drivers in `src/drivers/` and runs the board checks at the points
+where their prerequisites are ready. On QEMU virt, `board::user_image` reads
+the fallback user entry from RAM when the disk supplies no usable init image.
 
 Each architecture decodes its userspace syscall arguments and owns its process
 descriptor tables. On `open`, the architecture's file handler asks the shared

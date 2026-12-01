@@ -7,7 +7,9 @@ const USER_HEADER_ENTRY_WORD: usize = 1;
 pub fn loaded_entry() -> Option<u32> {
     unsafe {
         if core::ptr::read_volatile(USER_HEADER) == USER_MAGIC {
-            Some(core::ptr::read_volatile(USER_HEADER.add(USER_HEADER_ENTRY_WORD)))
+            Some(core::ptr::read_volatile(
+                USER_HEADER.add(USER_HEADER_ENTRY_WORD),
+            ))
         } else {
             None
         }
