@@ -335,10 +335,32 @@ function createGraphView(onCamera) {
     graphActive.set(key, active);
     const controls = new Map();
     const visibleNodes = graph.nodes.filter(node => neighborhood.has(node.id)).concat(extraNodes);
+    // A module that is also a dependency endpoint keeps a selectable card inside its group.
+    const parents = new Set();
+    if (modules) {
+      for (const node of visibleNodes) {
+        const parts = node.id.split("::");
+        while (parts.length > 1) {
+          parts.pop();
+          parents.add(parts.join("::"));
+        }
+      }
+    }
     const cards = visibleNodes.map(node => {
       const relationships = edges.filter(edge => edge.from === node.id || edge.to === node.id).map(edge =>
         edge.label + " · " + edge.path + ":" + edge.lines.join(", "));
-      const card = graphCard(node, node.id === active, relationships);
+      let display = node;
+      if (modules) {
+        const path = node.id.split("::").slice(1);
+        const isGroup = parents.has(node.id);
+        const name = path.length ? (isGroup ? "self" : path.pop()) : "crate";
+        display = { ...node, name, qualified_name: name, module: path };
+      }
+      const card = graphCard(display, node.id === active, relationships);
+      if (modules) {
+        card.title = node.id + "\n" + card.title;
+        card.setAttribute("aria-label", node.id);
+      }
       const element = document.createElement("div");
       element.className = "graph-node";
       element.classList.toggle("graph-context-node", !prominent.has(node.id));
@@ -363,7 +385,7 @@ function createGraphView(onCamera) {
         controls.set(node.id, toggle);
         element.append(toggle);
       }
-      return { ...node, package: node.package || "Package unavailable", element, card };
+      return { ...display, package: node.package || "Package unavailable", element, card };
     });
     graphContent.append(...cards.map(card => card.element));
     for (const card of cards) card.height = card.card.offsetHeight;
