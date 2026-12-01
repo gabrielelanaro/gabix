@@ -6,14 +6,15 @@ use gabix_armv7::allocator::IrqLockedHeap;
 #[global_allocator]
 static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
 
-#[path = "../src/drivers/mailbox.rs"]
+#[path = "../src/drivers/firmware/mailbox.rs"]
 mod mailbox;
-#[path = "../src/drivers/reset.rs"]
-mod reset;
-#[path = "../src/drivers/sdhci.rs"]
+#[path = "../src/drivers/watchdog/bcm2835.rs"]
+mod bcm2835;
+use bcm2835 as reset;
+#[path = "../src/drivers/mmc/sdhci.rs"]
 mod sdhci;
 use gabix_armv7::console::write_line;
-use gabix_armv7::drivers::pl011::Pl011;
+use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::BootConsole;
 
 core::arch::global_asm!(

@@ -168,7 +168,7 @@ impl Peer {
         #[cfg(feature = "pi-frame-loss-test")]
         if self.endpoints.local_port == 18081 && retry && !data.is_empty() {
             if _attempt == 1 {
-                if self.loss.sent == crate::drivers::v3d::FRAME_BYTES && self.loss.dropped.is_none()
+                if self.loss.sent == crate::drivers::gpu::vc4_v3d::FRAME_BYTES && self.loss.dropped.is_none()
                 {
                     self.loss.dropped = Some(sequence);
                     crate::diagnostics::event(format_args!(

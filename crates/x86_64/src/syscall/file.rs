@@ -10,7 +10,7 @@ use super::user::{is_low_half_range, read_user_path};
 use crate::fs;
 use crate::net::device as net_device;
 use crate::println;
-use crate::serial;
+use crate::drivers::serial::uart16550 as serial;
 use core::sync::atomic::Ordering;
 
 const STANDARD_OUTPUT_FD: u64 = 1;

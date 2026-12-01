@@ -21,10 +21,10 @@ pub(super) fn exit(exit_code: u64) -> u64 {
     crate::task::mark_current_zombie(exit_code as i64);
     #[cfg(feature = "qemu-exit")]
     if crate::task::current_pid() == crate::process::Pid::ZERO {
-        crate::qemu_exit::exit_qemu(if exit_code == 0 {
-            crate::qemu_exit::EXIT_SUCCESS
+        crate::drivers::debug::isa_debug_exit::exit_qemu(if exit_code == 0 {
+            crate::drivers::debug::isa_debug_exit::EXIT_SUCCESS
         } else {
-            crate::qemu_exit::EXIT_FAILURE
+            crate::drivers::debug::isa_debug_exit::EXIT_FAILURE
         });
     }
     crate::task::yield_now();

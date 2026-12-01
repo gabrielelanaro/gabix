@@ -712,7 +712,7 @@ pub(crate) fn yield_now() {
                         {
                             // Report a clean idle shutdown through the QEMU
                             // target adapter.
-                            crate::qemu_exit::exit_qemu(crate::qemu_exit::EXIT_SUCCESS);
+                            crate::drivers::debug::isa_debug_exit::exit_qemu(crate::drivers::debug::isa_debug_exit::EXIT_SUCCESS);
                         }
                         #[cfg(not(feature = "qemu-exit"))]
                         {

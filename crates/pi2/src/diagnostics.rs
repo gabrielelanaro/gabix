@@ -1,6 +1,6 @@
 //! Foreground-only boot log. Console lines queue in RAM; SD writes happen when
 //! the service drains this queue, never from an interrupt handler.
-use crate::drivers::shared_card::SharedCard;
+use crate::drivers::mmc::shared_card::SharedCard;
 use gabix_kernel::{boot_record::crc32, device::WritableBlockDevice};
 
 const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
@@ -99,7 +99,7 @@ impl Journal {
         let mut corrupt = 0;
         for index in 0..SECTOR_COUNT {
             if index % SCAN_WATCHDOG_INTERVAL_SECTORS == 0 {
-                crate::drivers::reset::arm_deadman(SCAN_WATCHDOG_SECONDS);
+                crate::drivers::watchdog::bcm2835::arm_deadman(SCAN_WATCHDOG_SECONDS);
             }
             let bytes = card.try_read_sector(first_sector + index)?;
             if valid_record(&bytes) {

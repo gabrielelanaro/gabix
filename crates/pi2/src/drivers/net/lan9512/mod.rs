@@ -1,7 +1,7 @@
 //! LAN9512 register commands use USB control transfers; Ethernet frames use
 //! the bulk endpoints. Field definitions follow Linux smsc95xx.h/.c.
 
-use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
+use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN};
 mod framing;
 pub(crate) use framing::is_lan9512;

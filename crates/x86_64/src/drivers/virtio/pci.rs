@@ -41,17 +41,17 @@ pub(super) struct MsixCap {
 
 pub(super) fn parse_msix_capability(bus: u8, device: u8, func: u8) -> Option<MsixCap> {
     let mut offset =
-        (pci::config_read(bus, device, func, CAPABILITIES_POINTER_OFFSET) & 0xff) as u8;
+        (pci_bus::config_read(bus, device, func, CAPABILITIES_POINTER_OFFSET) & 0xff) as u8;
     while offset != 0 {
-        let header = pci::config_read(bus, device, func, offset);
+        let header = pci_bus::config_read(bus, device, func, offset);
         let next = ((header >> 8) & 0xff) as u8;
         if (header & 0xff) as u8 == CAP_MSIX {
             let control = (header >> CAP_CONTROL_SHIFT) as u16;
             // The field stores the highest entry index, so add one for the count.
             let entries = (control & MSIX_TABLE_SIZE_MASK) + 1;
-            let table = pci::config_read(bus, device, func, offset + MSIX_TABLE_LOCATION);
+            let table = pci_bus::config_read(bus, device, func, offset + MSIX_TABLE_LOCATION);
             let table_bar = (table & MSIX_TABLE_BAR_MASK) as u8;
-            let table_phys = pci::bar_base(bus, device, func, table_bar)
+            let table_phys = pci_bus::bar_base(bus, device, func, table_bar)
                 + (table & MSIX_TABLE_OFFSET_MASK) as u64;
             let table_virt =
                 crate::memory::map_mmio(table_phys, entries as u64 * MSIX_TABLE_ENTRY_BYTES);
@@ -60,7 +60,7 @@ pub(super) fn parse_msix_capability(bus: u8, device: u8, func: u8) -> Option<Msi
             let enabled_control = (control | MSIX_ENABLE) & !MSIX_FUNCTION_MASK;
             let enabled_header =
                 (header & CAP_ID_AND_NEXT_MASK) | ((enabled_control as u32) << CAP_CONTROL_SHIFT);
-            pci::config_write(bus, device, func, offset, enabled_header);
+            pci_bus::config_write(bus, device, func, offset, enabled_header);
             println!(
                 "[virtio] MSI-X table: {} entries at phys 0x{:x}",
                 entries, table_phys
@@ -101,7 +101,7 @@ pub(super) fn parse_virtio_capabilities(
     let mut caps = alloc::vec::Vec::new();
 
     // Read the capabilities pointer at offset 0x34. Low byte of the u32.
-    let cap_ptr_word = pci::config_read(bus, device, func, CAPABILITIES_POINTER_OFFSET);
+    let cap_ptr_word = pci_bus::config_read(bus, device, func, CAPABILITIES_POINTER_OFFSET);
     let mut cap_offset = (cap_ptr_word & 0xFF) as u8;
 
     // Walk the linked list. Capabilities chain via next_ptr; 0 = end.
@@ -111,7 +111,7 @@ pub(super) fn parse_virtio_capabilities(
         //   bit 8-15:  next_ptr
         //   bit 16-23: vendor-specific capability length
         //   bit 24-31: first byte of body (for vendor-specific: cfg_type)
-        let word0 = pci::config_read(bus, device, func, cap_offset);
+        let word0 = pci_bus::config_read(bus, device, func, cap_offset);
         let cap_id = (word0 & 0xFF) as u8;
         let next_ptr = ((word0 >> 8) & 0xFF) as u8;
         let _cap_length = ((word0 >> 16) & 0xFF) as u8;
@@ -122,13 +122,13 @@ pub(super) fn parse_virtio_capabilities(
             // within the BAR. Bytes 12-15 are the region length.
             let cfg_type = ((word0 >> 24) & 0xFF) as u8;
 
-            let word1 = pci::config_read(bus, device, func, cap_offset + VIRTIO_CAP_BAR);
+            let word1 = pci_bus::config_read(bus, device, func, cap_offset + VIRTIO_CAP_BAR);
             let bar = (word1 & 0xFF) as u8;
 
-            let word2 = pci::config_read(bus, device, func, cap_offset + VIRTIO_CAP_REGION_OFFSET);
+            let word2 = pci_bus::config_read(bus, device, func, cap_offset + VIRTIO_CAP_REGION_OFFSET);
             let region_offset = word2;
 
-            let word3 = pci::config_read(bus, device, func, cap_offset + VIRTIO_CAP_REGION_LENGTH);
+            let word3 = pci_bus::config_read(bus, device, func, cap_offset + VIRTIO_CAP_REGION_LENGTH);
             let region_length = word3;
 
             // word4 at offset 16 holds the notify_off_multiplier, only
@@ -136,7 +136,7 @@ pub(super) fn parse_virtio_capabilities(
             // the spec leaves that region undefined; we read it but only
             // use the value when cfg_type == NOTIFY.
             let word4 =
-                pci::config_read(bus, device, func, cap_offset + VIRTIO_CAP_NOTIFY_MULTIPLIER);
+                pci_bus::config_read(bus, device, func, cap_offset + VIRTIO_CAP_NOTIFY_MULTIPLIER);
             let notify_off_multiplier = word4;
 
             if cfg_type == VIRTIO_CAP_NOTIFY {

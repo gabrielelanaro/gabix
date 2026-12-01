@@ -4,7 +4,7 @@
 use super::{
     random,
     rtl8188cu::{CcmpKey, Error, Rtl8188cu},
-    usb::{Dwc2, UsbDevice},
+    usb::{dwc2::Dwc2, UsbDevice},
 };
 use gabix_kernel::{
     device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN},

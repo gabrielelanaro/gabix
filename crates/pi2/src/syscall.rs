@@ -20,7 +20,7 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
     #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
     {
         #[cfg(feature = "pi-hardware")]
-        crate::drivers::reset::stop_deadman();
+        crate::drivers::watchdog::bcm2835::stop_deadman();
         #[cfg(feature = "pi-sd-transfer")]
         crate::user_upload::wifi::exited(_frame.argument(0));
         _frame.resume_in_supervisor(crate::arm_kernel_after_user_trampoline as *const () as usize as u32);
@@ -32,7 +32,7 @@ unsafe fn exit(_frame: &mut UserFrame) -> u32 {
 
 #[cfg(feature = "pi-sd-transfer")]
 unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
-    use crate::{memory, drivers::v3d, user_upload::wifi};
+    use crate::{memory, drivers::gpu::vc4_v3d as v3d, user_upload::wifi};
 
     if let Some(result) = dispatch_socket(frame) {
         return Some(result);
@@ -55,7 +55,7 @@ unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
 #[cfg(feature = "pi-sd-transfer")]
 fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
     use crate::user_upload::{tcp, wifi};
-    use gabix_armv7::drivers::pl011::Pl011;
+    use gabix_armv7::drivers::serial::pl011::Pl011;
 
     if !wifi::running() {
         return None;
@@ -70,7 +70,7 @@ fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
         frame.argument(2),
         |reason| {
             if matches!(reason, tcp::PollReason::Waiting) {
-                crate::drivers::reset::arm_deadman(10);
+                crate::drivers::watchdog::bcm2835::arm_deadman(10);
                 crate::flush_diagnostics(false);
             }
             crate::poll_ethernet_and_reply(&mut console, &mut discovery_tick);

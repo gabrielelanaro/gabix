@@ -196,12 +196,12 @@ impl FrameDevice for VirtioNet {
 impl VirtioNet {
     /// Find and initialize the modern virtio-net PCI device. Requires MSI-X.
     pub(crate) fn probe(queue_size: u16) -> Option<Self> {
-        let dev = pci::find_virtio_device(pci::VIRTIO_NET_NON_TRANSITIONAL)?;
+        let dev = pci_bus::find_virtio_device(pci_bus::VIRTIO_NET_NON_TRANSITIONAL)?;
         let caps = parse_virtio_capabilities(dev.bus, dev.device, dev.func);
         let msix = parse_msix_capability(dev.bus, dev.device, dev.func)?;
 
         let common_cap = caps.iter().find(|c| c.cfg_type == VIRTIO_CAP_COMMON)?;
-        let common_bar_base = pci::bar_base(dev.bus, dev.device, dev.func, common_cap.bar);
+        let common_bar_base = pci_bus::bar_base(dev.bus, dev.device, dev.func, common_cap.bar);
         let common_phys = common_bar_base + common_cap.offset as u64;
         let common_virt = crate::memory::map_mmio(common_phys, common_cap.length as u64);
         println!(
@@ -210,7 +210,7 @@ impl VirtioNet {
         );
 
         let notify_cap = caps.iter().find(|c| c.cfg_type == VIRTIO_CAP_NOTIFY)?;
-        let notify_bar_base = pci::bar_base(dev.bus, dev.device, dev.func, notify_cap.bar);
+        let notify_bar_base = pci_bus::bar_base(dev.bus, dev.device, dev.func, notify_cap.bar);
         let notify_phys = notify_bar_base + notify_cap.offset as u64;
         let notify_virt = crate::memory::map_mmio(notify_phys, notify_cap.length as u64);
         println!(
@@ -226,7 +226,7 @@ impl VirtioNet {
             .iter()
             .find(|c| c.cfg_type == VIRTIO_CAP_DEVICE_CONFIG)?;
         let device_config_bar_base =
-            pci::bar_base(dev.bus, dev.device, dev.func, device_config_cap.bar);
+            pci_bus::bar_base(dev.bus, dev.device, dev.func, device_config_cap.bar);
         let device_config_phys = device_config_bar_base + device_config_cap.offset as u64;
         let device_config_virt =
             crate::memory::map_mmio(device_config_phys, device_config_cap.length as u64);
@@ -436,7 +436,7 @@ impl VirtioNet {
         ] {
             let entry = self.msix.table_virt + entry_index * MSIX_ENTRY_BYTES;
             unsafe {
-                write_volatile(entry as *mut u32, crate::arch::apic::MSI_ADDRESS);
+                write_volatile(entry as *mut u32, crate::drivers::interrupt::local_apic::MSI_ADDRESS);
                 write_volatile((entry + MSIX_ADDRESS_HIGH_OFFSET) as *mut u32, 0);
                 write_volatile(
                     (entry + MSIX_MESSAGE_DATA_OFFSET) as *mut u32,

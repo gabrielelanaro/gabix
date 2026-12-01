@@ -1,6 +1,6 @@
 //! Single-owner returning ARM programs, available only through the authenticated
 //! development build. Programs are trusted kernel code and must obey AAPCS.
-use crate::drivers::reset;
+use crate::drivers::watchdog::bcm2835 as reset;
 use core::{arch::asm, ptr::addr_of_mut};
 
 const BEGIN: u32 = 20;

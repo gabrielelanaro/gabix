@@ -32,15 +32,18 @@ standalone Rust fixtures and probes. It also reports orphan Rust files anywhere
 under a workspace package’s `src/`. Explicit `#[path]` declarations can reuse
 a matching source file, and literal `include!("file.rs")` inputs are followed. The parser needs
 `tree-sitter==0.21.3` and `tree-sitter-languages`.
-Run `sh scripts/lint.sh --driver-subsystems` to also check the proposed
-`drivers::<subsystem>::<implementation>` naming convention during migration.
+The default lint also enforces `drivers::<subsystem>::<implementation>`.
+Choose the existing subsystem that describes the device: `usb::dwc2` for the
+Pi USB host, `serial::pl011` for the shared ARM UART, and `virtio::block` for
+a VirtIO disk. Subsystem-level wiring and discovery can live in the parent
+module. Add a new subsystem to `scripts/lint-module-layout.py` when needed.
 
 | If the code needs… | Put it here |
 | --- | --- |
 | QEMU virt device registers or board wiring | `crates/arm-virt/src/` |
 | Pi 2 hardware, firmware, or board policy | `crates/pi2/src/` |
 | ARMv7 registers, exception frames, or an implementation common to both ARM boards | `crates/armv7/src/` |
-| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/armv7/src/drivers/pl011.rs` |
+| PL011 UART register access shared by the ARM kernels and Pi loader | `crates/armv7/src/drivers/serial/pl011.rs` |
 | x86 CPU state, boot, or devices | `crates/x86_64/src/` |
 | A portable kernel interface or behavior shared across targets | `crates/kernel-core/src/` |
 
@@ -105,7 +108,7 @@ For optimized builds, pass `--release` to Cargo or set `GABIX_ARM_PROFILE=releas
 for the Pi build script. The
 ARM builds select separate board packages, `gabix-arm-virt` and `gabix-arm-pi2`.
 Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloader
-share the polling UART driver in `crates/armv7/src/drivers/pl011.rs`. The bootloader owns the Pi timer
+share the polling UART driver in `crates/armv7/src/drivers/serial/pl011.rs`. The bootloader owns the Pi timer
 and its serial upload deadlines.
 
 To assemble a bootable Raspberry Pi 2B SD image, run:

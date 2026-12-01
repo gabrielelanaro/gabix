@@ -3,7 +3,7 @@ pub mod tcp;
 #[cfg(feature = "pi-sd-transfer")]
 pub mod wifi;
 
-use gabix_armv7::drivers::pl011::Pl011;
+use gabix_armv7::drivers::serial::pl011::Pl011;
 use crate::{memory, user, write_line};
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 
@@ -48,7 +48,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
         if crate::drivers::timer::ticks() >= next_watchdog_tick {
             // Refresh from foreground work, so a stuck device driver triggers
             // recovery. UART uploads also keep this service loop progressing.
-            crate::drivers::reset::arm_deadman(SERVICE_WATCHDOG_SECONDS);
+            crate::drivers::watchdog::bcm2835::arm_deadman(SERVICE_WATCHDOG_SECONDS);
             next_watchdog_tick = crate::drivers::timer::ticks() + SERVICE_WATCHDOG_REFRESH_TICKS;
         }
         #[cfg(feature = "pi-sd-transfer")]
@@ -101,7 +101,7 @@ pub fn serve_uart_uploads_and_ethernet(uart_console: &mut Pl011) -> ! {
                     unsafe {
                         memory::allow_user_section(user::USER_STACK_TOP - 1);
                         #[cfg(feature = "pi-hardware")]
-                        crate::drivers::reset::arm_deadman(USER_EXECUTION_DEADMAN_SECONDS);
+                        crate::drivers::watchdog::bcm2835::arm_deadman(USER_EXECUTION_DEADMAN_SECONDS);
                         user::enter(entry, user::USER_STACK_TOP);
                     }
                 }

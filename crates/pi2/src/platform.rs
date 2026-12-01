@@ -12,5 +12,5 @@ pub const SEMIHOSTING: u32 = 0;
 pub const SEMIHOSTING: u32 = 1;
 
 pub fn reset() -> ! {
-    crate::drivers::reset::reset()
+    crate::drivers::watchdog::bcm2835::reset()
 }

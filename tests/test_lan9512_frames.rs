@@ -1,4 +1,4 @@
-#[path = "../crates/pi2/src/drivers/lan9512/framing.rs"]
+#[path = "../crates/pi2/src/drivers/net/lan9512/framing.rs"]
 mod framing;
 
 use framing::{is_lan9512, read_rx_frame, write_tx_frame};

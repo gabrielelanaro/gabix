@@ -110,7 +110,7 @@
 <p class="cap2">① The ARM clears old HCINT events and writes the buffer address, transfer size and endpoint fields. ② CHANNEL_ENABLE starts the transfer. ③ DWC2 accesses RAM through DMA and communicates with the USB device. ④ The ARM polls status and waits for the channel to stop before reusing its buffer. Source: <code>usb.rs::transfer</code>, lines 807–918 in the readability revision.</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/usb.rs</span> · <span class="what">submission sketch — completion cleanup omitted</span></div>
+<div class="snip-meta"><span>crates/pi2/src/drivers/usb/dwc2.rs</span> · <span class="what">submission sketch — completion cleanup omitted</span></div>
 <pre><code>write32(CHANNEL_BASE + HCINT, <span class="t">u32</span>::MAX);            <span class="c">// clear old completion flags</span>
 write32(CHANNEL_BASE + HCDMA, dma_address(buffer)); <span class="c">// the buffer's BUS address (section 4)</span>
 write32(CHANNEL_BASE + HCTSIZ,                      <span class="c">// how much to move</span>
@@ -150,7 +150,7 @@ wait_until(|| read32(CHANNEL_BASE + HCINT) &amp; DONE != <span class="n">0</span
 <p class="cap2">Both reach the same bytes. The mask <code>0x3fff_ffff</code> clears bits 30 and 31 of the CPU address; <code>0xc000_0000</code> sets them both — 0xC = 1100b, so bits 30 <em>and</em> 31, not bit 31 alone — selecting the bus-address window the DWC2's DMA uses over the AHB. (<code>dma_address</code>, line 633.)</p>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/usb.rs</span> · <span class="what">dma_address</span></div>
+<div class="snip-meta"><span>crates/pi2/src/drivers/usb/dwc2.rs</span> · <span class="what">dma_address</span></div>
 <pre><code><span class="k">fn</span> dma_address(buffer: *<span class="k">const</span> <span class="t">u8</span>) -&gt; <span class="t">u32</span> {
     (buffer <span class="k">as</span> <span class="t">u32</span> &amp; <span class="n">0x3fff_ffff</span>) | <span class="n">0xc000_0000</span>   <span class="c">// CPU address → BUS address</span>
 }</code></pre>
@@ -251,7 +251,7 @@ wait_until(|| read32(CHANNEL_BASE + HCINT) &amp; DONE != <span class="n">0</span
 </div>
 
 <div class="snip">
-<div class="snip-meta"><span>crates/pi2/src/drivers/usb.rs</span> · <span class="what">initialize, the port handshake</span></div>
+<div class="snip-meta"><span>crates/pi2/src/drivers/usb/dwc2.rs</span> · <span class="what">initialize, the port handshake</span></div>
 <pre><code>write32(HPRT, port_value() | PORT_POWER);                       <span class="c">// turn the port on</span>
 delay_us(<span class="n">100_000</span>);
 write32(HPRT, port_value() | PORT_POWER | PORT_RESET);          <span class="c">// hold reset (SE0)</span>
@@ -282,12 +282,12 @@ wait_until(|| read32(HPRT) &amp; PORT_ENABLE != <span class="n">0</span>)?;     
 </div>
 
 <div class="callout">
-<strong>Primary source.</strong> The <a href="https://www.synopsys.com/dw/docdir/dwc/dwc_hs_otg_databook_3.10a.pdf">Synopsys DWC2 databook</a> is the register reference (host-channel registers, HCFG, HPRT). The BCM2836 ARM Peripherals manual documents the Pi's address mapping and the USB block at <code>0x3f98_0000</code>. gabix's full driver is <code>crates/pi2/src/drivers/usb.rs</code>.
+<strong>Primary source.</strong> The <a href="https://www.synopsys.com/dw/docdir/dwc/dwc_hs_otg_databook_3.10a.pdf">Synopsys DWC2 databook</a> is the register reference (host-channel registers, HCFG, HPRT). The BCM2836 ARM Peripherals manual documents the Pi's address mapping and the USB block at <code>0x3f98_0000</code>. gabix's full driver is <code>crates/pi2/src/drivers/usb/dwc2.rs</code>.
 </div>
 
 <p style="margin-top:1.6rem;color:#555">If anything here is unclear, ask. The agent can re-explain the four-write transfer step by step, trace a real control transfer (the GET_DESCRIPTOR that opens enumeration), or go deeper on DMA and the bus-address conversion.</p>
 
 </div><footer class="lesson-footer">
-<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://www.synopsys.com/dw/docdir/dwc/dwc_hs_otg_databook_3.10a.pdf">Synopsys: DWC2 HS OTG databook</a> · BCM2836 ARM Peripherals manual · gabix: <code>crates/pi2/src/drivers/usb.rs</code></p></div>
+<div class="footer-block"><h4>Sources</h4><p style="margin:0"><a href="https://www.synopsys.com/dw/docdir/dwc/dwc_hs_otg_databook_3.10a.pdf">Synopsys: DWC2 HS OTG databook</a> · BCM2836 ARM Peripherals manual · gabix: <code>crates/pi2/src/drivers/usb/dwc2.rs</code></p></div>
 <nav class="lesson-nav"><a href="7.03-pi-mailboxes.html">← 7.03 The Pi's two mailboxes</a><a href="../reference/modules.html#m7">Module 7 ↑</a></nav>
 </footer></article></body></html>

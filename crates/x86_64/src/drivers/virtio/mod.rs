@@ -1,6 +1,6 @@
 //! Modern PCI VirtIO block and network drivers.
 //!
-//! transport parses PCI capabilities into register-region locations; queue
+//! The pci module parses PCI capabilities into register-region locations; queue
 //! manages shared descriptor rings; block and network submit device requests.
 //!
 //! PCI capabilities start with an ID and next pointer. VirtIO's vendor-specific
@@ -9,7 +9,7 @@
 
 extern crate alloc;
 
-use crate::drivers::pci;
+use crate::drivers::pci as pci_bus;
 use crate::println;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -79,10 +79,10 @@ const VIRTIO_NET_HDR_LEN: usize = 12;
 mod block;
 mod network;
 mod queue;
-mod transport;
+mod pci;
 
 pub(crate) use block::VirtioBlk;
 pub(crate) use network::VirtioNet;
 
 use queue::VirtQueue;
-use transport::{parse_msix_capability, parse_virtio_capabilities, MsixCap};
+use pci::{parse_msix_capability, parse_virtio_capabilities, MsixCap};

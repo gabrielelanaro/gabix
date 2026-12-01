@@ -7,7 +7,7 @@
 
     .equ RESET_CONTROL, 0x3f10001c
     .equ WATCHDOG, 0x3f100024
-    // Power-manager fields match drivers/reset.rs; countdown uses 65536 ticks/s.
+    // Power-manager fields match drivers/watchdog/bcm2835.rs; countdown uses 65536 ticks/s.
     .equ REGISTER_WRITE_KEY, 0x5a000000
     .equ PROBE_RESET_TICKS, (5 << 16)
     .equ RESET_CONFIG_BITS, 0x30

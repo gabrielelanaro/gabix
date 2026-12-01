@@ -1,9 +1,9 @@
 #![no_std]
 #![no_main]
 
-#[path = "../src/drivers/mailbox.rs"]
+#[path = "../src/drivers/firmware/mailbox.rs"]
 mod mailbox;
-#[path = "../src/drivers/usb.rs"]
+#[path = "../src/drivers/usb/mod.rs"]
 mod usb;
 
 use core::panic::PanicInfo;
@@ -20,7 +20,7 @@ const UART_TX_FULL: u32 = 1 << 5;
 extern "C" fn pi2_usb_enumeration_probe_main() -> ! {
     write_line(b"NET8 USB PROBE START");
 
-    let Some(mut usb) = (unsafe { usb::Dwc2::initialize() }) else {
+    let Some(mut usb) = (unsafe { usb::dwc2::Dwc2::initialize() }) else {
         write_line(b"NET8 DWC2 FAILED");
         wait_for_reset();
     };

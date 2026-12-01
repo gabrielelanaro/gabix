@@ -178,13 +178,13 @@ lazy_static! {
 pub(crate) fn _print(args: fmt::Arguments) {
     use core::fmt::Write;
     WRITER.lock().write_fmt(args).unwrap();
-    crate::serial::SERIAL1.lock().write_fmt(args).unwrap();
+    crate::drivers::serial::uart16550::SERIAL1.lock().write_fmt(args).unwrap();
 }
 
 /// Print without a trailing newline. Locks WRITER, formats, writes.
 #[macro_export]
 macro_rules! print {
-    ($($arg:tt)*) => ($crate::vga_buffer::_print(format_args!($($arg)*)));
+    ($($arg:tt)*) => ($crate::drivers::display::vga_text::_print(format_args!($($arg)*)));
 }
 
 /// Print with a trailing newline.

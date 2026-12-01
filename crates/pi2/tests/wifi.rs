@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 //! Physical Wi-Fi bring-up check: runs in RAM and returns to SD boot by watchdog.
-#[path = "../src/drivers/mailbox.rs"]
+#[path = "../src/drivers/firmware/mailbox.rs"]
 mod mailbox;
-#[path = "../src/drivers/rtl8188cu/mod.rs"]
+#[path = "../src/drivers/wifi/rtl8188cu/mod.rs"]
 mod rtl8188cu;
-#[path = "../src/drivers/usb.rs"]
+#[path = "../src/drivers/usb/mod.rs"]
 mod usb;
 use core::fmt::{self, Write};
 core::arch::global_asm!(include_str!("wifi_boot.S"));
@@ -42,7 +42,7 @@ extern "C" fn wifi_check_main() -> ! {
 }
 fn check() -> Result<(), rtl8188cu::Error> {
     use rtl8188cu::Error;
-    let mut usb = unsafe { usb::Dwc2::initialize() }.ok_or(Error::Configuration)?;
+    let mut usb = unsafe { usb::dwc2::Dwc2::initialize() }.ok_or(Error::Configuration)?;
     let _ = writeln!(
         Console,
         "WIFI FIFO RX={:08x} NPTX={:08x} PTX={:08x} HW3={:08x} DFIFO={:08x}",
@@ -234,14 +234,18 @@ fn join(
 }
 
 #[cfg(feature = "pi-sd-transfer")]
-#[path = "../src/drivers/random.rs"]
-mod random;
+#[path = "../src/drivers/rng/bcm2835.rs"]
+mod bcm2835;
+#[cfg(feature = "pi-sd-transfer")]
+use bcm2835 as random;
 
 #[cfg(feature = "pi-sd-transfer")]
 use gabix_armv7::network;
 #[cfg(feature = "pi-sd-transfer")]
-#[path = "../src/drivers/wifi_ethernet.rs"]
-mod wifi_ethernet;
+#[path = "../src/drivers/net/wifi_station.rs"]
+mod wifi_station;
+#[cfg(feature = "pi-sd-transfer")]
+use wifi_station as wifi_ethernet;
 
 #[cfg(feature = "pi-sd-transfer")]
 fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::Error> {

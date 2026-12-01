@@ -1,5 +1,5 @@
 //! Boot confirmation happens when the SD-backed service reaches its UART loop.
-use crate::drivers::{reset, shared_card::SharedCard};
+use crate::drivers::{watchdog::bcm2835 as reset, mmc::shared_card::SharedCard};
 use gabix_kernel::boot_record::{find_partition, BootHandoff, BootRecord, HANDOFF_ADDRESS};
 use gabix_kernel::device::WritableBlockDevice;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;

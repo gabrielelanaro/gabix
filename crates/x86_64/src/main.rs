@@ -14,13 +14,12 @@ mod fs;
 mod memory;
 mod net;
 mod process;
-mod qemu_exit;
-mod reboot;
-mod serial;
 mod syscall;
 mod task;
-mod vga_buffer;
 
+#[cfg(feature = "qemu-exit")]
+use crate::drivers::debug::isa_debug_exit as qemu_exit;
+use crate::drivers::{display::vga_text as vga_buffer, serial::uart16550 as serial};
 use bootloader::BootInfo;
 use core::alloc::Layout;
 use core::panic::PanicInfo;

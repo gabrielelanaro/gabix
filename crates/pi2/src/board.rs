@@ -28,7 +28,7 @@ use gabix_armv7::allocator::IrqLockedHeap;
 static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
 
 use gabix_armv7::{console, memory, network, process, scheduler, user};
-use gabix_armv7::drivers::pl011::Pl011;
+use gabix_armv7::drivers::serial::pl011::Pl011;
 use core::alloc::Layout;
 use core::arch::asm;
 use core::panic::PanicInfo;
@@ -57,7 +57,7 @@ const LINUX_PARTITION_TYPE: u8 = 0x83;
 const AFTER_USER_DISCOVER_INTERVAL_TICKS: u64 = 500;
 
 #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
-static mut PI_NETWORK: Option<drivers::ethernet::UsbEthernet> = None;
+static mut PI_NETWORK: Option<drivers::net::usb_adapters::UsbEthernet> = None;
 #[cfg(any(feature = "pi-hardware", feature = "pi-lifecycle", feature = "pi-uart-user"))]
 static mut PI_DHCP: Option<DhcpSession> = None;
 
@@ -88,7 +88,7 @@ extern "C" fn start_kernel() {
         feature = "pi-network-no-irq-dev"
     ))]
     {
-        drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+        drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
         write_line(&mut console, b"gabix raspi2b development watchdog armed");
     }
 
@@ -110,10 +110,10 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
     ALLOCATOR.init();
     #[cfg(feature = "pi-sd-transfer")]
     {
-        drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-        let receiver = drivers::sdhci::SdCard::initialize().and_then(|card| {
+        drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
+        let receiver = drivers::mmc::sdhci::SdCard::initialize().and_then(|card| {
             let capacity = card.sector_count();
-            let card = drivers::shared_card::SharedCard::new(card);
+            let card = drivers::mmc::shared_card::SharedCard::new(card);
             if let Some(root) = OffsetBlockDevice::from_primary(card.clone(), LINUX_PARTITION_TYPE, capacity) {
                 if let Ok(filesystem) = Ext2::mount(root) {
                     gabix_armv7::fs::mount(filesystem, syscall::FIRST_FILE_FD);
@@ -142,7 +142,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
         write_line(console, b"gabix raspi2b heap allocated");
     }
     #[cfg(feature = "pi-hardware")]
-    drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if scheduler::task_resumes() {
         // Persistent builds release the boot-test watchdog. Diagnostic
         // builds keep their watchdog armed through device initialization.
@@ -156,7 +156,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
         write_line(console, b"gabix arm scheduler tasks finished");
     }
     #[cfg(not(feature = "pi-sd-transfer"))]
-    if let Some(mut card) = drivers::sdhci::SdCard::initialize() {
+    if let Some(mut card) = drivers::mmc::sdhci::SdCard::initialize() {
         if let Some(sector) = card.try_read_sector(1) {
             if sector.starts_with(b"GABIXPI2") {
                 write_line(console, b"gabix raspi2b block read");
@@ -198,7 +198,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
     #[cfg(feature = "pi-network-dev")]
     // Each isolation case arms its own watchdog before running. Start a
     // full diagnostic budget here for USB setup and Ethernet negotiation.
-    drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
     initialize_pi_network(console);
     while drivers::timer::ticks() < 2 {
@@ -220,7 +220,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
 
 #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 unsafe fn initialize_pi_network(console: &mut Pl011) {
-    if let Some(mut usb) = drivers::usb::Dwc2::initialize() {
+    if let Some(mut usb) = drivers::usb::dwc2::Dwc2::initialize() {
         if let Some(device) = usb.enumerate_root() {
             write_line(console, b"gabix raspi2b usb enumerated");
             let network_device = if device.device_class == USB_HUB_DEVICE_CLASS {
@@ -231,7 +231,7 @@ unsafe fn initialize_pi_network(console: &mut Pl011) {
                     let _ = usb.visit_hub_children(device, |_, child| {
                         if (child.vendor_id, child.product_id) == SUPPORTED_WIFI_USB_ID {
                             wireless = Some(child);
-                        } else if drivers::lan9512::is_lan9512(child.vendor_id, child.product_id) {
+                        } else if drivers::net::lan9512::is_lan9512(child.vendor_id, child.product_id) {
                             wired = Some(child);
                         }
                         true
@@ -246,7 +246,7 @@ unsafe fn initialize_pi_network(console: &mut Pl011) {
                 Some(device)
             };
             if let Some(network) = network_device
-                .and_then(|device| drivers::ethernet::UsbEthernet::configure(usb, device))
+                .and_then(|device| drivers::net::usb_adapters::UsbEthernet::configure(usb, device))
             {
                 write_line(console, b"gabix raspi2b usb network configured");
                 start_pi_network(console, network);
@@ -262,7 +262,7 @@ unsafe fn initialize_pi_network(console: &mut Pl011) {
 }
 
 #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
-unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::ethernet::UsbEthernet) {
+unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::net::usb_adapters::UsbEthernet) {
     #[cfg(feature = "pi-hardware")]
     if !network.is_wifi() {
         match network.link_up() {
@@ -307,7 +307,7 @@ unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::ethernet::
 }
 
 #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
-unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::ethernet::UsbEthernet) -> DhcpSession {
+unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::usb_adapters::UsbEthernet) -> DhcpSession {
     // Initial network work is bounded by the timer window below. The
     // persistent service keeps the session even if DHCP is unfinished.
     let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
@@ -356,7 +356,7 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::ether
                     NetworkEvent::Configured => {
                         write_line(console, b"gabix raspi2b dhcp configured");
                         #[cfg(any(feature = "pi-network-dev", feature = "pi-network-no-irq-dev"))]
-                        drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+                        drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
                         #[cfg(feature = "pi-uart-user")]
                         break;
                     }
@@ -458,7 +458,7 @@ pub fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &m
             }
             #[cfg(feature = "pi-sd-transfer")]
             if let Some(event) = network.take_wifi_event() {
-                if matches!(event, drivers::wifi_ethernet::Event::State(drivers::wifi_ethernet::State::Online)) {
+                if matches!(event, drivers::net::wifi_station::Event::State(drivers::net::wifi_station::State::Online)) {
                     session.restart("wifi associated");
                 }
                 diagnostics::event(format_args!("wifi {event:?}"));
@@ -529,12 +529,12 @@ fn allocation_error(_: Layout) -> ! {
 
 unsafe fn verify_process_isolation(console: &mut Pl011) {
     #[cfg(feature = "pi-hardware")]
-    drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if process::verify_isolation(
         0x0010_0000,
         || {
             #[cfg(feature = "pi-hardware")]
-            drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+            drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
         },
         |line| write_line(console, line),
     ) {
@@ -546,7 +546,7 @@ unsafe fn verify_process_isolation(console: &mut Pl011) {
         write_line(console, b"gabix arm process isolation FAILED");
         #[cfg(feature = "pi-sd-transfer")]
         if boot_trial::is_active() {
-            drivers::reset::reset();
+            drivers::watchdog::bcm2835::reset();
         }
     }
 }
@@ -560,7 +560,7 @@ unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved_sta
 /// The physical watchdog resets a stalled test into the installed boot flow.
 unsafe fn verify_timer_preemption(console: &mut Pl011) {
     #[cfg(feature = "pi-hardware")]
-    drivers::reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if scheduler::timer_preempts_tasks() {
         write_line(console, b"gabix arm timer preempted two non-yielding tasks");
         #[cfg(all(feature = "pi-hardware", not(any(
@@ -572,7 +572,7 @@ unsafe fn verify_timer_preemption(console: &mut Pl011) {
         write_line(console, b"gabix arm preemption check failed");
         #[cfg(feature = "pi-sd-transfer")]
         if boot_trial::is_active() {
-            drivers::reset::reset();
+            drivers::watchdog::bcm2835::reset();
         }
     }
 }
@@ -606,7 +606,7 @@ fn release_boot_test_watchdog() {
         boot_trial::refresh();
         return;
     }
-    drivers::reset::stop_deadman();
+    drivers::watchdog::bcm2835::stop_deadman();
 }
 #[cfg(feature = "pi-sd-transfer")]
 pub fn confirm_sd_boot(console: &mut Pl011) {

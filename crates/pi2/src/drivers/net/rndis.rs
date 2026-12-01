@@ -3,7 +3,7 @@
 //! RNDIS packet header followed by Ethernet bytes. Integers are little-endian.
 //! This adapter uses the fixed MAC configured by the QEMU test scripts.
 
-use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
+use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN};
 
 const DATA0: u32 = 0;

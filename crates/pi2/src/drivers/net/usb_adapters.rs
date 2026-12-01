@@ -3,7 +3,7 @@
 
 use super::lan9512::{is_lan9512, Lan9512Ethernet};
 use super::rndis::RndisEthernet;
-use super::usb::{Dwc2, UsbDevice};
+use super::usb::{dwc2::Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice};
 
 #[cfg(feature = "pi-sd-transfer")]
@@ -14,14 +14,14 @@ pub enum UsbEthernet {
     Lan9512(Lan9512Ethernet),
     Rndis(RndisEthernet),
     #[cfg(feature = "pi-sd-transfer")]
-    Wifi(super::wifi_ethernet::WifiEthernet),
+    Wifi(super::wifi_station::WifiEthernet),
 }
 
 impl UsbEthernet {
     pub unsafe fn configure(host: Dwc2, device: UsbDevice) -> Option<Self> {
         #[cfg(feature = "pi-sd-transfer")]
         if (device.vendor_id, device.product_id) == RTL8188CU_USB_ID {
-            return super::wifi_ethernet::WifiEthernet::configure(
+            return super::wifi_station::WifiEthernet::configure(
                 host,
                 device,
                 env!("GABIX_WIFI_SSID").as_bytes(),
@@ -59,7 +59,7 @@ impl UsbEthernet {
     }
 
     #[cfg(feature = "pi-sd-transfer")]
-    pub fn take_wifi_event(&mut self) -> Option<super::wifi_ethernet::Event> {
+    pub fn take_wifi_event(&mut self) -> Option<super::wifi_station::Event> {
         match self {
             Self::Wifi(device) => device.take_event(),
             _ => None,

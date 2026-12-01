@@ -3,15 +3,17 @@
 
 use core::arch::asm;
 use core::panic::PanicInfo;
-use gabix_armv7::drivers::pl011::Pl011;
+use gabix_armv7::drivers::serial::pl011::Pl011;
 #[cfg(feature = "pi-sd-loader")]
-#[path = "../../drivers/mailbox.rs"]
+#[path = "../../drivers/firmware/mailbox.rs"]
 mod mailbox;
 #[cfg(feature = "pi-sd-loader")]
-#[path = "../../drivers/reset.rs"]
-mod reset;
+#[path = "../../drivers/watchdog/bcm2835.rs"]
+mod bcm2835;
 #[cfg(feature = "pi-sd-loader")]
-#[path = "../../drivers/sdhci.rs"]
+use bcm2835 as reset;
+#[cfg(feature = "pi-sd-loader")]
+#[path = "../../drivers/mmc/sdhci.rs"]
 mod sdhci;
 
 // The loader uses fixed buffers. Reject allocations from kernel-core.

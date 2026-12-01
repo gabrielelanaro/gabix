@@ -1,6 +1,6 @@
 //! Bounded Ethernet uploads into staging storage or the inactive kernel copy.
 //! UDP retries acknowledge only sectors already written and read back.
-use crate::{boot_trial::KernelTarget, drivers::shared_card::SharedCard, sd_install};
+use crate::{boot_trial::KernelTarget, drivers::mmc::shared_card::SharedCard, sd_install};
 use gabix_kernel::boot_record::{crc32, update_crc};
 use gabix_kernel::device::WritableBlockDevice;
 
@@ -152,7 +152,7 @@ impl Receiver {
             // First use requires an empty region, not merely an empty header.
             for sector in HEADER_SECTOR..END_SECTOR {
                 if sector % 64 == 0 {
-                    crate::drivers::reset::arm_deadman(15);
+                    crate::drivers::watchdog::bcm2835::arm_deadman(15);
                 }
                 if card.try_read_sector(sector)? != [0; 512] {
                     return None;
@@ -183,7 +183,7 @@ impl Receiver {
         }
         crate::diagnostics::event(format_args!(
             "reset_status_raw={:#x}",
-            crate::drivers::reset::status()
+            crate::drivers::watchdog::bcm2835::status()
         ));
 
         let authentication = crate::management_auth::Authentication::new(boot_number);
@@ -563,7 +563,7 @@ impl Receiver {
         self.journal.drain(&mut self.card, now, critical);
         if self.reboot_at.map(|at| now >= at).unwrap_or(false) {
             self.journal.flush(&mut self.card, now);
-            crate::drivers::reset::reset();
+            crate::drivers::watchdog::bcm2835::reset();
         }
     }
 
@@ -640,7 +640,7 @@ impl Receiver {
             (status_field::AUTH_REJECTIONS, rejected),
             (status_field::REQUESTS, self.requests),
             (status_field::TX_FAILURES, self.tx_failures),
-            (status_field::RESET_STATUS, crate::drivers::reset::status()),
+            (status_field::RESET_STATUS, crate::drivers::watchdog::bcm2835::status()),
             (
                 status_field::KERNEL_LIMIT_BYTES,
                 gabix_kernel::loader_protocol::MAX_KERNEL_SIZE,

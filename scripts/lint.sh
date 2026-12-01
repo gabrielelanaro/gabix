@@ -19,4 +19,4 @@ if [ -n "$docs_paths" ]; then
 fi
 
 python3 "$repo_root/scripts/check-cargo-dependencies.py"
-exec python3 scripts/lint-module-layout.py
+exec python3 scripts/lint-module-layout.py --subsystems

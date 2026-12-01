@@ -1,6 +1,6 @@
 //! Bounded development installer. Packages contain expected-old and new sectors.
 //! Preflight checks every record before any write; boot-file writes come last.
-use crate::drivers::shared_card::SharedCard;
+use crate::drivers::mmc::shared_card::SharedCard;
 use gabix_kernel::boot_record::{crc32, find_partition, BootRecord, PARTITION_TYPE};
 use gabix_kernel::device::WritableBlockDevice;
 

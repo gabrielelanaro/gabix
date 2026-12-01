@@ -15,7 +15,7 @@ use gabix_armv7::allocator::IrqLockedHeap;
 static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
 
 use gabix_armv7::console::write_line;
-use gabix_armv7::drivers::pl011::Pl011;
+use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_armv7::{memory, process, scheduler, semihosting, syscall, user};
 use gabix_armv7::network::{DhcpSession, NetworkEvent};
 use gabix_kernel::{device::FrameDevice, fs::ext2::Ext2, Platform};
@@ -71,7 +71,7 @@ unsafe fn boot_virt(console: &mut Pl011) {
     } else {
         write_line(console, b"gabix arm process isolation FAILED");
     }
-    if let Some(mut block) = drivers::block::VirtioBlock::probe() {
+    if let Some(mut block) = drivers::virtio::block::VirtioBlock::probe() {
         if let Some(sector) = block.try_read_sector(1) {
             if sector.starts_with(b"GABIXARM") {
                 write_line(console, b"gabix arm virt block read");
@@ -89,7 +89,7 @@ unsafe fn boot_virt(console: &mut Pl011) {
             }
         }
     }
-    if let Some(mut network) = drivers::network::VirtioNet::probe() {
+    if let Some(mut network) = drivers::virtio::network::VirtioNet::probe() {
         let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
         let mut frame = [0u8; 29];
         frame[..6].fill(0xff);

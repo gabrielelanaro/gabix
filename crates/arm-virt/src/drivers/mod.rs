@@ -1,3 +1,3 @@
-pub mod block;
-pub mod network;
+pub mod interrupt;
 pub mod timer;
+pub mod virtio;

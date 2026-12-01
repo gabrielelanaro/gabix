@@ -42,8 +42,8 @@ static VIRTIO_NET_RX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 static VIRTIO_NET_TX_INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 
 /// Vector number for the timer (PIC IRQ 0, mapped to vector 0x20 = 32).
-/// Matches `super::pic::PIC_1_OFFSET`.
-const TIMER_VECTOR: u8 = super::pic::PIC_1_OFFSET;
+/// Matches `crate::drivers::interrupt::pic8259::PIC_1_OFFSET`.
+const TIMER_VECTOR: u8 = crate::drivers::interrupt::pic8259::PIC_1_OFFSET;
 // MSI-X vectors programmed by the block and network drivers. PIC IRQ 1
 // shares vector 0x21 but remains masked in pic::init().
 pub const VIRTIO_BLK_VECTOR: u8 = 0x21;
@@ -122,7 +122,7 @@ unsafe extern "C" fn virtio_blk_wrapper() {
 
 extern "C" fn virtio_blk_inner() {
     VIRTIO_BLK_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
-    super::apic::end_of_interrupt();
+    crate::drivers::interrupt::local_apic::end_of_interrupt();
 }
 
 /// Naked wrapper for the virtio-net RX interrupt (vector 0x30).
@@ -152,7 +152,7 @@ unsafe extern "C" fn virtio_net_rx_wrapper() {
 extern "C" fn virtio_net_rx_inner() {
     VIRTIO_NET_RX_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
     crate::net::device::wake_receive();
-    super::apic::end_of_interrupt();
+    crate::drivers::interrupt::local_apic::end_of_interrupt();
 }
 
 /// Naked wrapper for the virtio-net TX interrupt (vector 0x31). The
@@ -175,7 +175,7 @@ unsafe extern "C" fn virtio_net_tx_wrapper() {
 
 extern "C" fn virtio_net_tx_inner() {
     VIRTIO_NET_TX_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
-    super::apic::end_of_interrupt();
+    crate::drivers::interrupt::local_apic::end_of_interrupt();
 }
 
 /// Load our IDT. After this, the CPU consults our table when an
@@ -280,13 +280,13 @@ extern "C" fn timer_inner() {
     crate::net::device::wake_receive();
     // Send EOI before preempting so the next tick can fire.
     unsafe {
-        super::pic::PICS
+        crate::drivers::interrupt::pic8259::PICS
             .lock()
             .notify_end_of_interrupt(TIMER_VECTOR);
     }
     // The legacy PIC reaches the CPU through the Local APIC's ExtINT
     // virtual-wire input once xAPIC is enabled. Both controllers need EOI.
-    super::apic::end_of_interrupt();
+    crate::drivers::interrupt::local_apic::end_of_interrupt();
     // Preempt: switch to the next task. When we eventually get switched
     // back to, we resume here, then iretq returns to wherever the
     // interrupted task was.

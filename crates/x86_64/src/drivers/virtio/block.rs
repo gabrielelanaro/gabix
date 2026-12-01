@@ -44,13 +44,13 @@ impl VirtioBlk {
     /// Requires a block device with common/notification regions and MSI-X.
     /// Returns `None` if discovery cannot find any required capability.
     pub(crate) fn probe(queue_size: u16) -> Option<Self> {
-        let (bus, device, func) = pci::find_virtio_blk()?;
+        let (bus, device, func) = pci_bus::find_virtio_blk()?;
         let caps = parse_virtio_capabilities(bus, device, func);
         let msix = parse_msix_capability(bus, device, func)?;
 
         // Find the common config capability
         let common_cap = caps.iter().find(|c| c.cfg_type == VIRTIO_CAP_COMMON)?;
-        let common_bar_base = pci::bar_base(bus, device, func, common_cap.bar);
+        let common_bar_base = pci_bus::bar_base(bus, device, func, common_cap.bar);
         let common_phys = common_bar_base + common_cap.offset as u64;
         let common_virt = crate::memory::map_mmio(common_phys, common_cap.length as u64);
 
@@ -61,7 +61,7 @@ impl VirtioBlk {
 
         // Find the notification capability — needed for the kick path.
         let notify_cap = caps.iter().find(|c| c.cfg_type == VIRTIO_CAP_NOTIFY)?;
-        let notify_bar_base = pci::bar_base(bus, device, func, notify_cap.bar);
+        let notify_bar_base = pci_bus::bar_base(bus, device, func, notify_cap.bar);
         let notify_phys = notify_bar_base + notify_cap.offset as u64;
         let notify_virt = crate::memory::map_mmio(notify_phys, notify_cap.length as u64);
 
@@ -101,7 +101,7 @@ impl VirtioBlk {
         assert!(self.msix.entries > 0);
         let entry = self.msix.table_virt;
         unsafe {
-            write_volatile(entry as *mut u32, crate::arch::apic::MSI_ADDRESS);
+            write_volatile(entry as *mut u32, crate::drivers::interrupt::local_apic::MSI_ADDRESS);
             write_volatile((entry + MSIX_ADDRESS_HIGH_OFFSET) as *mut u32, 0);
             write_volatile(
                 (entry + MSIX_MESSAGE_DATA_OFFSET) as *mut u32,

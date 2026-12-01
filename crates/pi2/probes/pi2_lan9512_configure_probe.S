@@ -7,7 +7,7 @@
 
     .equ RESET_CONTROL, 0x3f10001c
     .equ WATCHDOG, 0x3f100024
-    // Power-manager fields match drivers/reset.rs.
+    // Power-manager fields match drivers/watchdog/bcm2835.rs.
     .equ REGISTER_WRITE_KEY, 0x5a000000
     .equ PROBE_RESET_TICKS, (15 << 16)
     .equ RESET_CONFIG_BITS, 0x30

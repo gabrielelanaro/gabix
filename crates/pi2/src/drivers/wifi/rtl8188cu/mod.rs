@@ -22,7 +22,7 @@
 mod calibration;
 mod tables;
 
-use super::usb::{BulkDevice, BulkOutput, Dwc2, UsbDevice};
+use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
 
 // These are addresses inside the USB dongle. read*/write* access them through
 // USB control messages; they are separate from the Pi USB-controller registers.
@@ -516,10 +516,10 @@ pub(crate) enum Error {
     },
 }
 
-pub(super) struct ReceivedFrame<'a> {
-    pub(super) bytes: &'a [u8],
+pub(crate) struct ReceivedFrame<'a> {
+    pub(crate) bytes: &'a [u8],
     #[cfg(feature = "pi-sd-transfer")]
-    pub(super) hardware_decrypted: bool,
+    pub(crate) hardware_decrypted: bool,
 }
 
 struct Identity {
@@ -539,12 +539,12 @@ enum StartupStage {
 }
 
 #[cfg(feature = "pi-sd-transfer")]
-pub(super) enum CcmpKey<'a> {
+pub(crate) enum CcmpKey<'a> {
     Pairwise { peer: [u8; 6], key: &'a [u8; 16] },
     Group { id: u8, key: &'a [u8; 16] },
 }
 
-pub(super) struct Rtl8188cu {
+pub(crate) struct Rtl8188cu {
     usb: Dwc2,
     device: UsbDevice,
     bulk: BulkDevice,
@@ -561,7 +561,7 @@ pub(super) struct Rtl8188cu {
 impl Rtl8188cu {
     /// The USB hub has already assigned this device an address.
     #[cfg(feature = "pi-sd-transfer")]
-    pub(super) unsafe fn open(
+    pub(crate) unsafe fn open(
         usb: Dwc2,
         device: UsbDevice,
         firmware: &[u8],
@@ -572,7 +572,7 @@ impl Rtl8188cu {
         Ok(radio)
     }
 
-    pub(super) fn mac_address(&self) -> [u8; 6] {
+    pub(crate) fn mac_address(&self) -> [u8; 6] {
         let mut mac = [0; 6];
         mac.copy_from_slice(&self.factory_rom[efuse::MAC_BYTES]);
         mac
@@ -1154,7 +1154,7 @@ impl Rtl8188cu {
         Ok(self.read32(readback)? & radio_access::VALUE_MASK)
     }
 
-    pub(super) fn set_channel(&mut self, channel: u8) -> Result<(), Error> {
+    pub(crate) fn set_channel(&mut self, channel: u8) -> Result<(), Error> {
         if !(channel_config::FIRST_CHANNEL..=channel_config::LAST_CHANNEL).contains(&channel) {
             return Err(Error::Configuration);
         }
@@ -1183,7 +1183,7 @@ impl Rtl8188cu {
     }
 
     /// Validate the adapter descriptor before exposing its 802.11 payload.
-    pub(super) fn receive_frame<'b>(&mut self, buffer: &'b mut [u8]) -> Option<ReceivedFrame<'b>> {
+    pub(crate) fn receive_frame<'b>(&mut self, buffer: &'b mut [u8]) -> Option<ReceivedFrame<'b>> {
         let length = self.receive(buffer)?;
         if length < rx_descriptor::BYTES {
             return None;
@@ -1223,7 +1223,7 @@ impl Rtl8188cu {
 
     /// Configure a 20 MHz station using a fixed 1 Mbps transmit rate.
     /// The CCK power index comes from this adapter's factory eFuse calibration.
-    pub(super) fn prepare_station(&mut self, bssid: [u8; 6], channel: u8) -> Result<(), Error> {
+    pub(crate) fn prepare_station(&mut self, bssid: [u8; 6], channel: u8) -> Result<(), Error> {
         use station::*;
 
         self.set_channel(channel)?;
@@ -1269,7 +1269,7 @@ impl Rtl8188cu {
     }
 
     /// Clear the hardware key table when starting a new association.
-    pub(super) fn clear_keys(&mut self) -> Result<(), Error> {
+    pub(crate) fn clear_keys(&mut self) -> Result<(), Error> {
         self.phase = "clear keys";
         self.write32(key_table::COMMAND, key_table::BUSY | key_table::CLEAR_ALL)?;
         self.wait_key_table()?;
@@ -1287,7 +1287,7 @@ impl Rtl8188cu {
     /// Register the station and broadcast rate tables with the adapter's MCU.
     /// Both start at CCK1; the descriptor also selects this fixed data rate.
     #[cfg(feature = "pi-sd-transfer")]
-    pub(super) fn configure_station_rates(&mut self) -> Result<(), Error> {
+    pub(crate) fn configure_station_rates(&mut self) -> Result<(), Error> {
         self.phase = "station rate registration";
         for station_id in [station_rate::BROADCAST_ID, station_rate::ACCESS_POINT_ID] {
             let mut payload = [0u8; 5];
@@ -1347,7 +1347,7 @@ impl Rtl8188cu {
     }
 
     #[cfg(feature = "pi-sd-transfer")]
-    pub(super) fn install_key(&mut self, key: CcmpKey<'_>) -> Result<(), Error> {
+    pub(crate) fn install_key(&mut self, key: CcmpKey<'_>) -> Result<(), Error> {
         match key {
             CcmpKey::Pairwise { peer, key } => {
                 self.install_ccmp_key(key_table::PAIRWISE_ENTRY, 0, peer, key)
@@ -1409,7 +1409,7 @@ impl Rtl8188cu {
     }
 
     /// Submit a raw frame through its management or data USB pipe.
-    pub(super) fn transmit(&mut self, frame: &[u8]) -> Result<(), Error> {
+    pub(crate) fn transmit(&mut self, frame: &[u8]) -> Result<(), Error> {
         self.phase = "transmit";
         #[repr(align(64))]
         struct Packet([u8; tx_descriptor::USB_BUFFER_BYTES]);

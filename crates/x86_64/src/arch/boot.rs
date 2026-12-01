@@ -15,18 +15,18 @@ const INIT_PATH: &str = "/init.elf";
 
 pub fn start_kernel(boot_info: &'static BootInfo) -> ! {
     gabix_kernel::announce_boot(
-        &mut *crate::serial::SERIAL1.lock(),
+        &mut *crate::drivers::serial::uart16550::SERIAL1.lock(),
         gabix_kernel::Platform::X86Qemu,
     );
     enable_sse();
     super::gdt::init();
     super::interrupts::init();
-    super::pic::init();
-    super::pit::set_frequency(TIMER_TICKS_PER_SECOND);
+    crate::drivers::interrupt::pic8259::init();
+    crate::drivers::timer::pit::set_frequency(TIMER_TICKS_PER_SECOND);
 
     crate::frame_allocator::init(&boot_info.memory_map);
     crate::memory::init(boot_info);
-    super::apic::init();
+    crate::drivers::interrupt::local_apic::init();
     crate::task::init_main();
     x86_64::instructions::interrupts::enable();
 

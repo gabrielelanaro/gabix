@@ -51,7 +51,7 @@ pub(crate) extern "C" fn dispatch(
         SYS_FORK => process::fork(),
         SYS_EXECVE => process::exec_elf(arg1),
         SYS_EXIT => process::exit(arg1),
-        SYS_REBOOT => crate::reboot::reboot(),
+        SYS_REBOOT => crate::drivers::reset::i8042::reboot(),
         SYS_WAIT4 => process::wait(arg1, arg2),
         SYS_SOCKET => socket::socket(arg1, arg2, arg3),
         SYS_CONNECT => socket::connect(arg1, arg2, arg3),

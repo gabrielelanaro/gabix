@@ -7,9 +7,9 @@ mod memory_layout;
 
 extern crate alloc;
 
-#[path = "../src/drivers/lan9512/mod.rs"]
+#[path = "../src/drivers/net/lan9512/mod.rs"]
 mod lan9512;
-#[path = "../src/drivers/mailbox.rs"]
+#[path = "../src/drivers/firmware/mailbox.rs"]
 mod mailbox;
 use gabix_armv7::allocator::IrqLockedHeap;
 
@@ -19,7 +19,7 @@ static ALLOCATOR: IrqLockedHeap = IrqLockedHeap::empty();
 use gabix_armv7::memory;
 #[cfg(feature = "pi-network-dhcp-packet-probe")]
 use gabix_armv7::network as network_protocol;
-#[path = "../src/drivers/usb.rs"]
+#[path = "../src/drivers/usb/mod.rs"]
 mod usb;
 
 use core::alloc::Layout;
@@ -56,7 +56,7 @@ extern "C" fn pi2_lan9512_transmit_probe_main() -> ! {
     unsafe { ALLOCATOR.init() };
     write_line(b"NET10 BASELINE OK");
 
-    let Some(mut usb) = (unsafe { usb::Dwc2::initialize() }) else {
+    let Some(mut usb) = (unsafe { usb::dwc2::Dwc2::initialize() }) else {
         fail(b"NET10 DWC2 FAILED");
     };
     let Some(root) = (unsafe { usb.enumerate_root() }) else {
