@@ -43,3 +43,5 @@ unindexed source can leave a function without a known caller.
 The workspace manifest selects the three kernels and the Pi A/B bootloader under `workspace.metadata.architecture-browser.builds`.
 The analysis build uses temporary placeholder bytes for embedded firmware and
 key files. Workspaces without configured builds use the syntax-based graph.
+
+The Modules tab shows direct workspace dependencies. An arrow from A to B means A uses B. The extractor combines module-level Rust imports with indexed type relationships and resolved calls. Select a module to see both its dependencies and the modules that use it.

@@ -40,6 +40,28 @@ def assemble_tree(root, audit):
     return directories[Path(".")]
 
 
+def module_dependencies(graphs):
+    modules = graphs["modules"]
+    evidence = list(modules["edges"])
+    known = {node["id"] for node in modules["nodes"]}
+    for kind in ("calls", "types"):
+        graph = graphs[kind]
+        owners = {node["id"]: "::".join([node["package"], *node["module"]])
+                  for node in graph["nodes"] if "module" in node}
+        for edge in graph["edges"]:
+            source, target = owners.get(edge["from"]), owners.get(edge["to"])
+            if source in known and target in known and source != target:
+                evidence.append({**edge, "from": source, "to": target})
+    pairs = {}
+    for edge in evidence:
+        pair = edge["from"], edge["to"]
+        dependency = pairs.setdefault(pair, {"from": pair[0], "to": pair[1], "label": "depends on",
+                                            "path": edge["path"], "lines": set()})
+        if dependency["path"] == edge["path"]:
+            dependency["lines"].update(edge["lines"])
+    modules["edges"] = [{**edge, "lines": sorted(edge["lines"])} for _, edge in sorted(pairs.items())]
+
+
 def extract_inventory(root):
     audit = read_audit(root)
     tree = assemble_tree(root, audit)
@@ -59,6 +81,7 @@ def extract_inventory(root):
     if graphs is not None:
         if builds:
             graphs["calls"] = compiled_calls(root, graphs["calls"]["nodes"], builds)
+        module_dependencies(graphs)
         inventory["rust_graphs"] = graphs
     return inventory
 

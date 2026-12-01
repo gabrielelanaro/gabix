@@ -39,6 +39,23 @@ class ArchitectureBrowserTests(unittest.TestCase):
             self.assertIn("function createGraphView(", html)
             self.assertIn("function showComparison(", html)
 
+    def test_modules_show_direct_dependencies_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            (root / "src").mkdir()
+            (root / "Cargo.toml").write_text('[package]\nname="sample"\nversion="0.1.0"\n')
+            (root / "src/lib.rs").write_text(
+                "mod disk { pub struct Block; pub fn read() {} }\n"
+                "mod fs { use crate::disk::Block; fn load() { crate::disk::read(); } }\n"
+                "mod idle {}\n#[cfg(test)] mod tests { use crate::disk::*; }")
+            self.browser("extract", "--root", directory)
+            modules = json.loads((root / "target/project-inventory.json").read_text())["rust_graphs"]["modules"]
+            self.assertEqual({node["id"] for node in modules["nodes"]},
+                             {"sample", "sample::fs", "sample::disk", "sample::idle"})
+            self.assertEqual([(edge["from"], edge["to"]) for edge in modules["edges"]],
+                             [("sample::fs", "sample::disk")])
+
     def test_compiler_resolves_receiver_and_excludes_test_functions(self):
         host = next(line.split(": ", 1)[1] for line in
                     subprocess.check_output(["rustc", "-vV"], text=True).splitlines()

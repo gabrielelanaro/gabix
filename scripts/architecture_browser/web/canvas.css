@@ -452,6 +452,7 @@ footer {
 }
 #graph-choice { width: min(100%, 340px); }
 .graph-signatures { display: flex; align-items: center; gap: 6px; padding-inline: 6px; font-size: 12px; }
+.graph-signatures[hidden] { display: none; }
 .graph-signatures input { accent-color: var(--accent); }
 #graph-viewport .toolbar { justify-content: flex-end; }
 #graph-empty { margin: 66px 24px 0; color: var(--muted); }

@@ -278,7 +278,9 @@ function createGraphView(onCamera) {
     const graph = graphs?.[activeView];
     const calls = activeView === "calls";
     graphSnapshot.hidden = !payload.before;
-    graphSearch.placeholder = calls ? "Find a function or method…" : "Find a type or trait…";
+    const modules = activeView === "modules";
+    fullSignatures.parentElement.hidden = modules;
+    graphSearch.placeholder = modules ? "Find a module…" : calls ? "Find a function or method…" : "Find a type or trait…";
     graphSearch.disabled = graphChoice.disabled = !graph?.nodes.length;
     const coverage = document.getElementById("call-coverage");
     coverage.hidden = !calls || !graph;
@@ -302,8 +304,8 @@ function createGraphView(onCamera) {
       }));
     }
     const terms = graphSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (calls && graph && !callOrder.has(graph)) callOrder.set(graph, orderCallNodes(graph));
-    const ordered = calls ? callOrder.get(graph) : graph?.nodes;
+    if ((calls || modules) && graph && !callOrder.has(graph)) callOrder.set(graph, orderCallNodes(graph));
+    const ordered = calls || modules ? callOrder.get(graph) : graph?.nodes;
     const nodes = (ordered || []).filter(node =>
       terms.every(term => ((node.qualified_name || node.name) + " " + node.path + " " +
         (node.package || "")).toLowerCase().includes(term)));

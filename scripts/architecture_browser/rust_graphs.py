@@ -193,6 +193,8 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
 
     types = {"nodes": [], "edges": []}
     calls = {"nodes": [], "edges": []}
+    module_nodes = {}
+    module_imports = []
     type_ids = defaultdict(list)
     callable_ids = defaultdict(list)
     known_types = set()
@@ -220,7 +222,15 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
         local = (*module, *parts)
         return local if local in candidates else parts if parts[0] in packages.values() else ()
 
+    def record_module(module, path, line):
+        package = package_names[module[0]]
+        name = "::".join((package, *module[1:]))
+        module_nodes[module] = {"id": name, "name": name, "package": package,
+                                "path": path, "line": line}
+
     def visit_scope(scope, module, path, owner=(), trait_impl=False, imports=None, entrypoints=()):
+        if not owner:
+            record_module(module, path, scope.start_point[0] + 1)
         aliases = {**(imports or {}), **collect_imports(scope, module)}
         test_only = False
         for item in scope.named_children:
@@ -234,7 +244,16 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
                 continue
             body = field(item, "body")
             name = text(field(item, "name")).removeprefix("r#")
-            if item.type == "mod_item" and name and body:
+            if item.type == "use_declaration" and field(item, "argument"):
+                for _, _, value, line in rust_use_items(field(item, "argument")):
+                    parts = path_parts(value.split(" as ", 1)[0].removesuffix("::self").removesuffix("::*"))
+                    if parts:
+                        target = absolute_path(parts, module, {}, ())
+                        if not target:
+                            target = parts if parts[0] in package_names else (module[0], *parts)
+                        explicit_root = parts[0] in {"crate", "self", "super"} or parts[0] in package_names
+                        module_imports.append((module, target, path, line, explicit_root))
+            elif item.type == "mod_item" and name and body:
                 visit_scope(body, (*module, name), path)
             elif item.type == "impl_item" and body:
                 target = path_parts(text(nominal(field(item, "type"))))
@@ -341,4 +360,15 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
         if skipped:
             node["unresolved_calls"] = skipped
     order_calls(calls)
-    return {"types": types, "calls": calls, "scanned_files": scanned, "partial_files": partial}
+    import_edges = []
+    for source, requested, path, line, explicit_root in module_imports:
+        target = requested
+        while len(target) > 1 and target not in module_nodes:
+            target = target[:-1]
+        if len(target) == 1 and not explicit_root:
+            continue
+        if target in module_nodes and target != source:
+            import_edges.append({"from": module_nodes[source]["id"], "to": module_nodes[target]["id"],
+                                 "path": path, "lines": [line]})
+    modules = {"nodes": list(module_nodes.values()), "edges": import_edges}
+    return {"modules": modules, "types": types, "calls": calls, "scanned_files": scanned, "partial_files": partial}
