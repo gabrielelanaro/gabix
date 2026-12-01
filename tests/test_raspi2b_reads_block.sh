@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B reads block ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
 disk=$(mktemp /tmp/mini-os-raspi2b-block.XXXXXX.img)
 out=$(mktemp /tmp/mini-os-test-raspi2b-block.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}

@@ -55,8 +55,6 @@ NET17's UART trace is preserved in
 - `net18-idle-echo-physical.log`: with explicit channel halt on NAK, both pings and all three UDP messages passed, including one-second idle periods. The watchdog returned the diagnostic build to the loader.
 - `net19-uart-reboot-physical.log`: the persistent `pi2-dev` server accepted `arm_reboot.elf` through its UART user-program loader and returned to `GABIX LOADER READY`. A subsequent kernel upload restored the echo service.
 
-Use `scripts/pi2-echo.py` to send a message to an already-running persistent server.
-
 The halt operation follows the DMA abort mechanism described in Linux's
 [`dwc2_hc_halt`](https://code.googlesource.com/linux/torvalds/linux/+/586b5dfb51b962c1b6c06495715e4c4f76a7fc5a/drivers/usb/dwc2/hcd.c).
 A hardware regression that sends traffic after idle would have caught this

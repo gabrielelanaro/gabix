@@ -41,9 +41,9 @@ through UART reboot/upload. Preserve the working server as the recovery image.
 - [x] Router preparation: authenticated Ethernet management/reboot, persistent buffered logs, DHCP retry/renewal diagnostics; physical outage and reboot checks
 - [ ] Verify the managed Pi on the actual FRITZ!Box LAN after moving the cable
 - [x] USB Wi-Fi: RTL8188CU initialization, WPA2-Personal, DHCP, authenticated management, reconnect, and permanent SD boot verified on the Pi
-- [x] Upload two distinct ARM user executables over authenticated Wi-Fi and read their exit statuses on the same physical Pi boot. [Uploader](../scripts/pi2-wifi-user.py)
-- [x] Keep Wi-Fi responsive during blocking TCP calls from an uploaded ARM user program. [Physical echo check](../tests/test_pi2_wifi_tcp_echo.py)
-- [x] Transfer two V3D frames over one ARM TCP connection and verify every byte during slow reads and retransmission. [Physical frame test](../tests/test_pi2_v3d_frames.py)
+- [x] Upload two distinct ARM user executables over authenticated Wi-Fi and read their exit statuses on the same physical Pi boot. [Uploader](../scripts/pi2/pi2-wifi-user.py)
+- [x] Keep Wi-Fi responsive during blocking TCP calls from an uploaded ARM user program.
+- [x] Transfer two V3D frames over one ARM TCP connection and verify every byte during slow reads and retransmission.
 
 ### Remote GUI on the Pi 2B
 
@@ -53,7 +53,7 @@ Start with the [seven VideoCore IV architecture lessons](lessons/videocore/index
 - [x] Power up V3D on the physical Pi and read back `V3D_IDENT0 = 0x02443356` over Wi-Fi with the existing `gpu_mem=16` configuration.
 - [x] Submit two V3D clears and read back every pixel of each 64 × 64 frame.
 - [x] Bin and render a triangle on V3D. Verify all foreground and background pixels, then change the fragment shader color and draw again.
-- [x] Display the V3D triangle with a hover dot in TigerVNC on the Mac over Wi-Fi. [Physical VNC test](../tests/test_pi2_vnc.py)
+- [x] Display the V3D triangle with a hover dot in TigerVNC on the Mac over Wi-Fi.
 - [x] Drag the triangle from TigerVNC. V3D redraws its translated vertices on each move.
 - [x] Submit three vertices from an uploaded user program and verify two distinct triangle shapes on one Pi boot.
 
@@ -623,7 +623,7 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
 
 ### 2026-11-24 — Map code size and reviewed architecture findings
 
-- Added `scripts/build-architecture-map.py` and its HTML template. The offline treemap opens at `target/architecture-map.html` and drills down to source evidence. Verified recursive totals, tile area, and directory navigation. The next architecture review can extend the six recorded findings. No roadmap checkbox changed.
+- Added `scripts/architecture_browser/build-architecture-map.py` and its HTML template. The offline treemap opens at `target/architecture-map.html` and drills down to source evidence. Verified recursive totals, tile area, and directory navigation. The next architecture review can extend the six recorded findings. No roadmap checkbox changed.
 
 ### 2026-11-24 — Transfer two V3D triangles over one TCP connection
 
@@ -1495,7 +1495,7 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
 
 ### 2026-08-16 — Physical Pi 2 userspace reboot reloads the kernel
 - **Host capture:** Added `--wait-for-reboot` to
-  `scripts/upload-pi2-user.py`. It keeps the UART open after
+  `scripts/pi2/upload-pi2-user.py`. It keeps the UART open after
   `USER UPLOAD OK` until the SD-resident loader prints
   `GABIX LOADER READY`. A pseudo-terminal test covers this completion mode.
 - **Physical reboot:** The 4,560-byte ARM fixture invoked syscall 169 from the
@@ -1578,9 +1578,9 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
 - **Status:** No roadmap checkbox changed. Physical UART boot and kernel upload
   pass. Repeatable physical userspace reload still needs the Stage 6d test.
 - **Next:** Power-cycle once to return from the stalled Stage 6a user handoff,
-  upload Stage 6d with `scripts/upload-pi2-kernel.py --wait-for-user-ready`,
+  upload Stage 6d with `scripts/pi2/upload-pi2-kernel.py --wait-for-user-ready`,
   then upload `stage6-user-fixture.elf` twice with
-  `scripts/upload-pi2-user.py --wait-for-exit`. Record both physical outputs
+  `scripts/pi2/upload-pi2-user.py --wait-for-exit`. Record both physical outputs
   before changing the memory mapping again.
 
 ### 2026-08-15 — UART-loaded userspace and warm program reload
@@ -1602,11 +1602,11 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
   x86-target `core`, `llvm-objcopy`, and `llvm-readobj`).
 - **Next:** Upload the rebuilt `pi2-dev` kernel to the physical Pi, wait for
   `GABIX USER READY`, then send `target/arm_syscall.elf` with
-  `scripts/upload-pi2-user.py`. No SD-card modification is required.
+  `scripts/pi2/upload-pi2-user.py`. No SD-card modification is required.
 
 ### 2026-08-15 — UART kernel upload and userspace reboot lifecycle
 - **Done:** Added paced UART uploads with progress/ETA output via
-  `scripts/upload-pi2-kernel.py --inter-byte-delay-us`, plus a
+  `scripts/pi2/upload-pi2-kernel.py --inter-byte-delay-us`, plus a
   `--wait-for-reboot` mode that keeps the same UART open to capture the
   post-upload loader-ready line; enabled the PL011 receive/transmit FIFOs in
   the Pi 2 loader; added
@@ -1663,7 +1663,7 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
 - **Protection:** Preserved the known-working 2.5 GB smoke image under
   `~/Documents/Gabix-Images`, verified its complete checksum, removed write
   permissions, and applied macOS's user-immutable flag.
-- **Workflow:** Added `scripts/pi2-image-registry.py` to list, resolve, verify,
+- **Workflow:** Added `scripts/pi2/recovery/pi2-image-registry.py` to list, resolve, verify,
   preserve, and record physical outcomes. A passing candidate is copied and
   protected before its tracked status changes.
 - **Current state:** The historical full smoke image and the full loader image
@@ -1742,7 +1742,7 @@ A milestone is a "demo-able" checkpoint. Worth a commit + tag + log entry.
 - **Done:** Diagnosed the physical UART capture confusion: the Pi was sending
   old NOOBS/Raspbian boot output, while `screen` wrote it to its default
   `screenlog.0` instead of the expected temporary path. Added
-  `scripts/monitor-pi2-uart.sh` with explicit start/status/stop commands, one
+  `scripts/pi2/monitor-pi2-uart.sh` with explicit start/status/stop commands, one
   serial-device owner enforcement, unique log directories, and automatic
   single-device discovery. Documented a repeatable baseline sequence for image
   verification, UART capture, power-cycle, boot classification, and monitor
@@ -1948,7 +1948,7 @@ Most recent entries at the top. One entry per work session.
 - **Next:** Lesson 21 should build the driver-facing frame API: skip the 12-byte `virtio_net_hdr` on RX, prepend a zeroed header on TX, recycle RX buffers after parsing, and send/receive the first Ethernet frame.
 
 ### 2026-07-05 (lesson 19) — Networking phase starts with virtio-net discovery
-- **Done:** Implemented Lesson 19's build slice. Added a generic `PciDevice` coordinate type and `find_virtio_device(device_id)` helper, kept the existing virtio-blk transitional fallback for the disk path, attached a modern-only virtio-net PCI card in `scripts/run.sh` and the shared QEMU test helper, and added a boot probe that finds device `0x1041` and prints its BARs. Added `tests/test_virtio_net_probe.sh` to lock the discovery proof.
+- **Done:** Implemented Lesson 19's build slice. Added a generic `PciDevice` coordinate type and `find_virtio_device(device_id)` helper, kept the existing virtio-blk transitional fallback for the disk path, attached a modern-only virtio-net PCI card in `scripts/qemu/x86_64.sh` and the shared QEMU test helper, and added a boot probe that finds device `0x1041` and prints its BARs. Added `tests/test_virtio_net_probe.sh` to lock the discovery proof.
 - **Status:** Roadmap checkboxes unchanged. This starts the Phase 2 networking track described by `lessons/roadmap-networking.html`; the existing Month 4 storage/syscall checklist still reflects the older spine.
 - **Verification:** `cargo check --features test-mode` passed with the existing 51-warning baseline. `./tests/test_virtio_net_probe.sh` passed and confirmed `vendor=1af4 device=1041`, the explicit `virtio-net found` line, and BAR output.
 - **Docs:** Added `tours/tour-6.01-network-stack-overview.html`, linked it from Lesson 19, and linked Lesson 18 forward to Lesson 19.

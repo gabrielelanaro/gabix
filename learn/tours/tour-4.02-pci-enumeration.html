@@ -129,7 +129,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">5.1</span><span class="tour-step-title">Raw disk image + QEMU virtio-blk-pci attach</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>scripts/make-disk.sh</code> (new), <code>scripts/run.sh</code> (new), <code>.gitignore</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>scripts/build/build.sh x86-disk</code> (new), <code>scripts/qemu/x86_64.sh</code> (new), <code>.gitignore</code></div>
 
     <p>
       Pure infrastructure — no kernel code. The disk needs to exist before
@@ -140,7 +140,7 @@
     <h3>Disk image creation script</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">scripts/make-disk.sh</span>
+      <span class="snippet-file">scripts/build/build.sh x86-disk</span>
       <span class="snippet-what">— Full script</span>
     </div>
 <pre><span class="c">#!/bin/sh</span>
@@ -181,7 +181,7 @@ hexdump -C <span class="s">"</span><span class="n">$DISK_IMG</span><span class="
     <h3>QEMU launch script</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">scripts/run.sh</span>
+      <span class="snippet-file">scripts/qemu/x86_64.sh</span>
       <span class="snippet-what">— Full script (boots kernel + attaches virtio-blk)</span>
     </div>
 <pre><span class="c">#!/bin/sh</span>
@@ -191,7 +191,7 @@ DISK_IMG=disk.img
 KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
 
 <span class="k">if</span> [ ! -f <span class="s">"</span><span class="n">$DISK_IMG</span><span class="s">"</span> ]; <span class="k">then</span>
-    <span class="k">echo</span> <span class="s">"Run ./scripts/make-disk.sh first to create </span><span class="n">$DISK_IMG</span><span class="s">"</span> &gt;&amp;<span class="n">2</span>
+    <span class="k">echo</span> <span class="s">"Run ./scripts/build/build.sh x86-disk first to create </span><span class="n">$DISK_IMG</span><span class="s">"</span> &gt;&amp;<span class="n">2</span>
     <span class="k">exit</span> <span class="n">1</span>
 <span class="k">fi</span>
 
@@ -243,7 +243,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
 
     <div class="snippet-meta">
       <span class="snippet-file">.gitignore</span>
-      <span class="snippet-what">— Add disk.img (binary, recreated by make-disk.sh)</span>
+      <span class="snippet-what">— Add disk.img (binary, recreated by build.sh x86-disk)</span>
     </div>
 <pre><span class="c"># Before:</span>
 /target
@@ -256,7 +256,7 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
 
     <p>
       The disk image is a binary blob, not source. The script
-      <code>make-disk.sh</code> reproduces it deterministically, so
+      <code>build.sh x86-disk</code> reproduces it deterministically, so
       there's no reason to commit the binary itself. Same convention as
       the <code>target/</code> build directory.
     </p>
@@ -302,14 +302,14 @@ cargo bootimage <span class="n">2</span>&gt;&amp;<span class="n">1</span> | tail
     <h3>Disk image hex verification</h3>
 
     <p>
-      Running <code>make-disk.sh</code> prints the first 16 bytes for
+      Running <code>build.sh x86-disk</code> prints the first 16 bytes for
       confirmation. The signature <code>"MINIOS_DISK_v0\n"</code> in
       ASCII is <code>4d 49 4e 49 4f 53 5f 44 49 53 4b 5f 76 30 0a</code>,
       followed by a zero:
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-what">— hexdump output from make-disk.sh</span>
+      <span class="snippet-what">— hexdump output from build.sh x86-disk</span>
     </div>
 <pre class="tour-output"><span class="ann">00000000</span>  <span class="ok">4d 49 4e 49 4f 53 5f 44</span>  <span class="ok">49 53 4b 5f 76 30 0a</span> 00  |<span class="ok">MINIOS_DISK_v0</span>.|</pre>
 

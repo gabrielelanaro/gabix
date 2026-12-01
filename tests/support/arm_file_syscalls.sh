@@ -24,8 +24,8 @@ run_arm_file_syscalls() (
             ;;
     esac
 
-    kernel=$(sh scripts/build-arm.sh "$board")
-    sh scripts/make-arm-disk.sh tests/fixtures/arm_file_io.rs "$disk" >/dev/null
+    kernel=$(sh scripts/build/build.sh "$board")
+    sh scripts/build/build.sh arm-disk tests/fixtures/arm_file_io.rs "$disk" >/dev/null
     if [ "$board" = raspi2b ]; then
         set -- python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "${QEMU_SYSTEM_ARM:-qemu-system-arm}" "$@"
     else

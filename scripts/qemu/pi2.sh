@@ -2,7 +2,7 @@
 # Run an ARM kernel as a Raspberry Pi 2B in QEMU.
 #
 # Usage:
-#   ./scripts/run-pi2-qemu.sh [path/to/kernel7.img]
+#   ./scripts/qemu/pi2.sh [path/to/kernel7.img]
 #
 # Environment:
 #   QEMU_SYSTEM_ARM  Override the qemu-system-arm executable.
@@ -10,14 +10,11 @@
 #   QEMU_SERIAL      Serial backend (default: stdio; e.g. file:pi2.serial.log).
 #   QEMU_TIMEOUT     Optional timeout in seconds for automated runs.
 #
-# The current kernel is still x86-64. This runner becomes usable after the
-# ARM port produces an ARMv7 kernel image named kernel7.img.
-
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
-KERNEL=${1:-"$REPO_ROOT/target/armv7a-none-eabihf/debug/kernel7.img"}
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+KERNEL=${1:-$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b)}
 
 if [ -n "${QEMU_SYSTEM_ARM:-}" ]; then
     QEMU="$QEMU_SYSTEM_ARM"

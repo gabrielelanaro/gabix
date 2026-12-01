@@ -3,12 +3,12 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B reads file ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
 disk=$(mktemp /tmp/mini-os-raspi2b-ext2.XXXXXX.img)
 out=$(mktemp /tmp/mini-os-test-raspi2b-file.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}
 
-(cd "$REPO_ROOT" && sh scripts/make-disk.sh tests/fixtures/hello.rs "$disk") >/dev/null
+(cd "$REPO_ROOT" && sh scripts/build/build.sh x86-disk tests/fixtures/hello.rs "$disk") >/dev/null
 
 QEMU_MODULE_DIR=/tmp/gabix-qemu-arm/root/usr/lib/qemu \
 python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "$qemu" \

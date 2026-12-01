@@ -1,4 +1,4 @@
-//! Incremental UART upload decoder; see scripts/upload-pi2-kernel.py for the
+//! Incremental UART upload decoder; see scripts/pi2/upload-pi2-kernel.py for the
 //! matching sender. Wire order: GABIXLOAD, three little-endian u32 header fields
 //! (version, payload byte count, CRC32), then exactly that many payload bytes.
 //! The receiver tracks framing and CRC; callers own storage and timeout timing.

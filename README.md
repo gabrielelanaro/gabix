@@ -7,7 +7,7 @@ behavioral tests, and the Raspberry Pi 2B SD-card image builder.
 Start with the [course map](learn/reference/modules.html) or the
 [learning roadmap](learn/LEARNING.md).
 
-Run `python3 scripts/build-architecture-map.py` to explore
+Run `python3 scripts/architecture_browser/build-architecture-map.py` to explore
 the current directory tree and its placement findings in `target/architecture-map.html`.
 
 ## Where new modules go
@@ -31,7 +31,7 @@ When a module has a directory, put its source inside that directory as
 `dwc2` in `drivers/usb/dwc2.rs`. Inline helper modules
 can stay in the parent file.
 
-`sh scripts/lint.sh` checks module declarations starting at all Cargo target roots and
+`sh scripts/lint/run.sh` checks module declarations starting at all Cargo target roots and
 standalone Rust fixtures and probes. It also reports orphan Rust files anywhere
 under a workspace package’s `src/`. Explicit `#[path]` declarations can reuse
 a matching source file, and literal `include!("file.rs")` inputs are followed. The parser needs
@@ -40,7 +40,7 @@ The default lint also enforces `drivers::<subsystem>::<implementation>`.
 Choose the existing subsystem that describes the device: `usb::dwc2` for the
 Pi USB host, `serial::pl011` for the shared ARM UART, and `virtio::block` for
 a VirtIO disk. Subsystem-level wiring and discovery can live in the parent
-module. Add a new subsystem to `scripts/lint-module-layout.py` when needed.
+module. Add a new subsystem to `scripts/lint/lint-module-layout.py` when needed.
 
 | If the code needs… | Put it here |
 | --- | --- |
@@ -53,7 +53,7 @@ module. Add a new subsystem to `scripts/lint-module-layout.py` when needed.
 
 The Pi A/B bootloader is a separate executable in
 `crates/gabix-arm-pi2/src/bin/ab_bootloader/`. Its `start.S` calls the Rust entry in
-`main.rs`. Build it with `sh scripts/build-arm.sh pi2-ab-bootloader`.
+`main.rs`. Build it with `sh scripts/build/build.sh pi2-ab-bootloader`.
 The recovery image uses the same bootloader. It accepts a UART override, tries the selected SD slot, and listens on UART when SD boot fails.
 
 Both ARM boards wire the shared reset and exception code in `src/main.rs`.
@@ -83,7 +83,7 @@ accepts a reset hook, and [the Pi supplies it](crates/gabix-arm-pi2/src/board/sy
 
 Cargo checks these rules when it builds `gabix-kernel`. The check reads
 `cargo metadata`, including optional, build, development and target-specific
-dependency declarations. Run `python3 scripts/check-cargo-dependencies.py` for the same check without
+dependency declarations. Run `python3 scripts/lint/check-cargo-dependencies.py` for the same check without
 compiling a kernel.
 
 ## Build on macOS
@@ -107,7 +107,7 @@ Build a kernel from the repository root:
 ```sh
 cargo build-x86       # x86-64
 cargo build-arm-virt  # QEMU ARM virt
-sh scripts/build-arm.sh gabix-arm-pi2  # Pi 2B kernel with authenticated Wi-Fi updates
+sh scripts/build/build.sh gabix-arm-pi2  # Pi 2B kernel with authenticated Wi-Fi updates
 ```
 
 The five workspace packages declare no Cargo features. Select a kernel or
@@ -127,14 +127,16 @@ the kernel can stage serial uploads and, on the physical Pi, authenticated Wi-Fi
 uploads. The next ELF starts when the foreground program exits. If init is absent
 or invalid, the upload service remains available for recovery.
 
-Use `sh scripts/build-arm.sh raspi2b` for QEMU. This selects the Pi emulator target
+Use `sh scripts/build/build.sh raspi2b` for QEMU. This selects the Pi emulator target
 and its kernel load address (`0x10000`). The physical Pi uses `armv7a-none-eabihf`
 and loads its kernel at `0x100000`.
+
+Run `sh scripts/build/build.sh --help` to list build targets. The default builds the SD image. Put helpers that assemble or verify build artifacts in `scripts/build/`.
 
 To build and verify a bootable Raspberry Pi 2B SD image, run:
 
 ```sh
-sh scripts/make-pi2-sd-image.sh
+sh scripts/build/build.sh
 ```
 
 Pi firmware starts `pi2-ab-bootloader` from `kernel7.img` at 0x8000. The loader
@@ -142,7 +144,7 @@ starts `gabix-arm-pi2` from the selected SD slot at 0x100000. The kernel accepts
 authenticated updates over Wi-Fi. A fresh image contains that kernel in both
 slots and an ext2 root filesystem. The verifier checks both kernel checksums.
 
-Set `GABIX_WIFI_FIRMWARE` to the RTL8188C TSMC firmware file. The build reads
+The builder caches Pi boot firmware and the RTL8188C Wi-Fi firmware under `target/`. Set `GABIX_WIFI_FIRMWARE` to use a local radio firmware file. The build reads
 the SSID and PMK from `~/.config/gabix/pi2-wifi.json` and the management key
 from `~/.config/gabix/pi2-management.key`. The kernel and SD image embed
 these credentials. The kernel build goes under `target/private-wifi/build/`.
@@ -154,11 +156,11 @@ The builder needs `mkfs.ext2` and `debugfs`. Homebrew installs them under the
 
 ## Run the behavioral tests
 
-Run `sh scripts/lint.sh` to check repository paths, Cargo dependencies, module layout, driver subsystems, Rust visibility, and function order. It runs every check and exits unsuccessfully if any check fails. The behavioral test runner requires this suite to pass before starting the tests.
+Run `sh scripts/lint/run.sh` to check repository paths, Cargo dependencies, module layout, driver subsystems, Rust visibility, and function order. It runs every check and exits unsuccessfully if any check fails. The behavioral test runner requires this suite to pass before starting the tests.
 
-Run `sh scripts/lint.sh --function-order` to check that each Rust caller appears above its same-file callees. It rebuilds the architecture browser’s configured production targets and reports each reversed pair with both declaration lines. Mutually recursive calls within a file have no required order. Tests, code omitted from those builds, and unresolved indirect calls are outside its coverage.
+Run `sh scripts/lint/run.sh --function-order` to check that each Rust caller appears above its same-file callees. It rebuilds the architecture browser’s configured production targets and reports each reversed pair with both declaration lines. Mutually recursive calls within a file have no required order. Tests, code omitted from those builds, and unresolved indirect calls are outside its coverage.
 
-Run `sh scripts/lint.sh --visibility` to find Rust declarations that may expose
+Run `sh scripts/lint/run.sh --visibility` to find Rust declarations that may expose
 more than their workspace callers need. Install `tree-sitter==0.21.3` and
 `tree-sitter-languages==1.10.2` for this check. Add `--json` for the full report
 as structured data.
@@ -180,11 +182,13 @@ DHCP, and UDP echo.
 
 ## Put the image on the Pi
 
-Use Raspberry Pi Imager to write `target/gabix-arm-pi2.img` to an SD card. Then
+On macOS, identify the SD card with `diskutil list external physical`. Run
+`sh scripts/build/build.sh flash /dev/diskN` with its whole-disk number. This builds
+the verified image, prompts for the device name, writes the card, and ejects it.
+Alternatively, write the built image with Raspberry Pi Imager. Then
 connect the Pi 2B Ethernet port to the router. Check the router for the Pi’s
-DHCP lease, ping the assigned address, and use
-[`scripts/pi2-echo.py`](scripts/pi2-echo.py) to check UDP echo. Use
-[`scripts/monitor-pi2-uart.sh`](scripts/monitor-pi2-uart.sh) for the serial log.
+DHCP lease and ping the assigned address. Use
+[`scripts/pi2/monitor-pi2-uart.sh`](scripts/pi2/monitor-pi2-uart.sh) for the serial log.
 
 The physical Pi verification remains separate from QEMU. QEMU verifies the
 ARM and emulated USB/RNDIS paths; the board verifies the DWC2 timing, LAN9512

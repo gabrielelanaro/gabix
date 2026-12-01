@@ -14,8 +14,8 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 run_dir="$repo_root/target/runs/$(date +%Y%m%d-%H%M%S)-sd-write"
 mkdir -p "$run_dir"
 kernel=$(GABIX_ARM_PROFILE=release GABIX_SD_CHECK_WRITE="$layout" \
-    sh "$repo_root/scripts/build-arm.sh" pi2-sd-check | tail -1)
-python3 "$repo_root/scripts/upload-pi2-kernel.py" "$1" "$kernel" \
+    sh "$repo_root/scripts/build/build.sh" pi2-sd-check | tail -1)
+python3 "$repo_root/scripts/pi2/upload-pi2-kernel.py" "$1" "$kernel" \
     --inter-byte-delay-us 500 --retries 1 --wait-for-reboot --reboot-timeout 25 \
     >"$run_dir/uart.log" 2>&1
 if ! grep -Fqx 'SD check: PASS write/read/restore/neighbors' "$run_dir/uart.log"; then

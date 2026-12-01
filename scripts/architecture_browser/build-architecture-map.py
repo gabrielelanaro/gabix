@@ -3,14 +3,17 @@ import argparse
 import json
 from pathlib import Path
 
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from architecture_browser.inventory import (
     INVENTORY_NAME, assemble_tree, extract_inventory, load_inventory, read_audit, write_inventory,
 )
 
 from architecture_browser.render import write_html
 
-ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE = ROOT / "scripts/templates/architecture-map.html"
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATE = ROOT / "scripts/architecture_browser/architecture-map.html"
 
 # One count per reviewed design issue. All anchors must still match in order.
 # Re-review the evidence when either implementation changes.

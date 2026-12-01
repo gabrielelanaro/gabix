@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST ARM virt allocates heap ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" virt | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" virt | tail -1)
 out=$(mktemp /tmp/mini-os-test-arm-virt-heap.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}
 

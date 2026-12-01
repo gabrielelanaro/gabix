@@ -40,7 +40,7 @@ This file is the project's spine. It serves three purposes:
 - `crates/gabix-arm-virt/` — QEMU `virt` kernel and device adapters.
 - `crates/gabix-arm-pi2/` — Raspberry Pi 2B kernel, firmware configuration, and device adapters.
 - `tests/` — external behavioral test drivers and user-space fixture programs.
-- `scripts/make-disk.sh` — builds an ext2 disk and installs a caller-selected program as `/init.elf`.
+- `scripts/build/build.sh x86-disk` — builds an ext2 disk and installs a caller-selected program as `/init.elf`.
 
 ## Test naming
 

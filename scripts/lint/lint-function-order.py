@@ -2,6 +2,9 @@
 from collections import defaultdict
 import sys
 
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from architecture_browser.inventory import ROOT, extract_inventory
 
 

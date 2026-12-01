@@ -18,7 +18,7 @@ INVENTORY_NAME = "project-inventory.json"
 
 
 def read_audit(root):
-    return run_path(str(SCRIPTS / "audit-layout.py"))["build_audit"](root)
+    return run_path(str(Path(__file__).with_name("audit-layout.py")))["build_audit"](root)
 
 
 def assemble_tree(root, audit):

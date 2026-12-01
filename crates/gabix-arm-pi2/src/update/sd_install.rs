@@ -22,7 +22,7 @@ const PHASE_PARTITION_TABLE: u8 = 2;
 const PHASE_LOADER_DATA: u8 = 3;
 const PHASE_LOADER_FILE_SIZE: u8 = 4;
 
-// Same little-endian format emitted by scripts/pi2-install.py::write_package.
+// Same little-endian format emitted by scripts/pi2/recovery/pi2-install.py::write_package.
 mod package_field {
     pub(super) const MAGIC: &[u8; 8] = b"GBXINST1";
     pub(super) const COUNT_OFFSET: usize = 8;

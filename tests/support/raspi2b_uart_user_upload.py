@@ -18,7 +18,7 @@ USER_OUTPUT = b"gabix arm userspace wrote"
 
 
 def load_uploader(repo_root: Path):
-    path = repo_root / "scripts" / "upload-pi2-kernel.py"
+    path = repo_root / "scripts" / "pi2/upload-pi2-kernel.py"
     spec = importlib.util.spec_from_file_location("pi2_uploader", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

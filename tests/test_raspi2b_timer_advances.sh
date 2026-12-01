@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B timer advances ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
 out=$(mktemp /tmp/mini-os-test-raspi2b-timer.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}
 

@@ -7,6 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from architecture_browser.symbols import rust_parser
 
 SUBSYSTEMS = frozenset("debug display firmware gpu interrupt mmc net pci reset rng serial timer usb virtio watchdog wifi".split())
@@ -60,7 +62,7 @@ def check(src, targets, parser, check_names, *, scan_orphans=True):
                 if check_names and folder == directory and name not in SUBSYSTEMS:
                     errors.append(f"{location}: drivers::{name} needs a subsystem. Select an existing "
                                   f"subsystem ({', '.join(sorted(SUBSYSTEMS))}) or add a new subsystem "
-                                  "to SUBSYSTEMS in scripts/lint-module-layout.py.")
+                                  "to SUBSYSTEMS in scripts/lint/lint-module-layout.py.")
                 body = item.child_by_field_name("body")
                 if body:
                     scope(body, folder / name, folder / name)
@@ -97,7 +99,7 @@ def main():
     parser = rust_parser()
     if parser is None:
         sys.exit("Install tree-sitter==0.21.3 and tree-sitter-languages to check module layout.")
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     os.chdir(root)
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--offline", "--no-deps", "--format-version=1"], cwd=root))

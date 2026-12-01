@@ -19,7 +19,7 @@ The loader-only tools and procedure are preserved in Git at revision
 `09587bd`. To verify the archived image with the current tools, run:
 
 ```sh
-python3 scripts/pi2-image-registry.py verify pi2-uart-loader-full-2026-08-15
+python3 scripts/pi2/recovery/pi2-image-registry.py verify pi2-uart-loader-full-2026-08-15
 ```
 
 ## Physical result

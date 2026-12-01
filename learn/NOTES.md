@@ -327,7 +327,7 @@ The Raspberry Pi 2 already had a working UART path. The old NOOBS/Raspbian
 recovery card booted Linux and produced a serial console at 115200 baud. The
 first operational problem was capture hygiene: several terminal monitors and
 screen sessions could compete for the same serial device. We added
-`scripts/monitor-pi2-uart.sh`, which creates a unique log directory, reports the
+`scripts/pi2/monitor-pi2-uart.sh`, which creates a unique log directory, reports the
 log path, rejects a second owner, and keeps exactly one screen session attached
 to `/dev/cu.usbserial-0001`.
 

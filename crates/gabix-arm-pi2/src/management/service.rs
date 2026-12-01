@@ -35,7 +35,7 @@ const ORDER: u32 = 2;
 const IO_ERROR: u32 = 3;
 const CHECKSUM: u32 = 4;
 
-// Version-1 diagnostic payload consumed by scripts/pi2-manage.py.
+// Version-1 diagnostic payload consumed by scripts/pi2/pi2-manage.py.
 // Integers are little-endian. Bytes 38..40 and 168..176 remain reserved/zero.
 mod status_field {
     pub(super) const BYTES: usize = 176;

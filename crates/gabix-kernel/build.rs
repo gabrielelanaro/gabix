@@ -4,7 +4,7 @@ use std::process::Command;
 fn main() {
     let status = Command::new("python3")
         .args([
-            "../../scripts/check-cargo-dependencies.py",
+            "../../scripts/lint/check-cargo-dependencies.py",
             "--build-script",
         ])
         .status()

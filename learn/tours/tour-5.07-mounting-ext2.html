@@ -62,7 +62,7 @@
   <!-- ============================================================ -->
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">14.1</span><span class="tour-step-title">Add files to the disk image</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>scripts/make-disk.sh</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>scripts/build/build.sh x86-disk</code></div>
     <p>debugfs writes files into the ext2 filesystem without mounting. Pipes commands via stdin with an explicit <code>quit</code> to exit cleanly.</p>
 <pre><span class="c"># Two files: hello.txt + secret.txt</span>
 printf 'write %s /hello.txt\nwrite %s /secret.txt\nquit\n' \

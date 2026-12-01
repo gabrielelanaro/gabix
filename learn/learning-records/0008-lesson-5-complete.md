@@ -8,7 +8,7 @@ identifies the virtio-blk specifically, and decodes its BAR layout.
 
 | Step | Commit | What landed |
 |---|---|---|
-| 5.1 | `7ec8c03` | `scripts/make-disk.sh` (raw 1MB image with `MINIOS_DISK_v0\n` signature), `scripts/run.sh` (QEMU launch with virtio-blk-pci attached), `.gitignore` for `/disk.img` |
+| 5.1 | `7ec8c03` | `scripts/make-disk.sh` (raw 1MB image with `MINIOS_DISK_v0\n` signature), `scripts/qemu/x86_64.sh` (QEMU launch with virtio-blk-pci attached), `.gitignore` for `/disk.img` |
 | 5.2 | `aaff31b` | `src/pci.rs`: `CONFIG_ADDRESS`/`CONFIG_DATA` port constants, `make_address` bit-packing helper, `config_read` and `config_write` via `Port::new` + `read`/`write` from `x86_64` crate. Smoke test reads host bridge vendor and asserts it's Intel (0x8086) |
 | 5.3 | `738f033` | `class_name` helper for human-readable class labels, `enumerate()` walks bus 0 × 32 devices × 8 functions, prints vendor/device/class for every present slot |
 | 5.4 | `e05b0de` | `find_virtio_blk()` accepts both transitional (0x1001) and non-transitional (0x1042) device IDs. `print_bars()` decodes all 6 BARs with type info (memory vs I/O, 32-bit vs 64-bit, prefetchable) and correctly handles 64-bit BARs that consume two slots |

@@ -12,7 +12,7 @@ import tomllib
 import warnings
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DECLARATIONS = {
     "const_item", "enum_item", "field_declaration", "function_item", "mod_item",
     "static_item", "struct_item", "trait_item", "type_item", "union_item",

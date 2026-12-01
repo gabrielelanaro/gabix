@@ -12,7 +12,7 @@ import sys
 import time
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MANIFEST = REPO_ROOT / "artifacts" / "pi2-images.json"
 DEFAULT_STORE = Path.home() / "Documents" / "Gabix-Images"
 VALID_STATUSES = {"candidate", "hardware-passed", "hardware-failed"}

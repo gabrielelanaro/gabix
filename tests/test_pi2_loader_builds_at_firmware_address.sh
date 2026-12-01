@@ -3,7 +3,7 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-image=$(sh "$repo_root/scripts/build-arm.sh" pi2-ab-bootloader)
+image=$(sh "$repo_root/scripts/build/build.sh" pi2-ab-bootloader)
 rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 readobj="$rust_sysroot/lib/rustlib/$rust_host/bin/llvm-readobj"

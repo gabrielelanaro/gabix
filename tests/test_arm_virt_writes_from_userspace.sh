@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST ARM virt writes from userspace ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" virt | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" virt | tail -1)
 fixture_elf=$(mktemp /tmp/mini-os-arm-user.XXXXXX.elf)
 fixture_bin=$(mktemp /tmp/mini-os-arm-user.XXXXXX.bin)
 out=$(mktemp /tmp/mini-os-test-arm-virt-user.XXXXXX)

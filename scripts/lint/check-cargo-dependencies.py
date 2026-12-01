@@ -7,7 +7,7 @@ import sys
 
 
 def main():
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     command = [os.environ.get("CARGO", "cargo"), "metadata", "--offline",
                "--format-version", "1", "--no-deps"]
     workspace = json.loads(subprocess.check_output(command, cwd=root))

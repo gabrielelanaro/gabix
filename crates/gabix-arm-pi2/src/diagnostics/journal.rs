@@ -11,7 +11,7 @@ const ROUTINE_FLUSH_INTERVAL_MS: u64 = 1000;
 const SCAN_WATCHDOG_INTERVAL_SECTORS: u64 = 128;
 const SCAN_WATCHDOG_SECONDS: u32 = 15;
 // One little-endian record occupies one SD sector. Bytes 34..36 are reserved.
-// Layout is also consumed by scripts/pi2-manage.py::logs.
+// Layout is also consumed by scripts/pi2/pi2-manage.py::logs.
 mod record_field {
     pub(super) const SEQUENCE: usize = 8;
     pub(super) const BOOT: usize = 16;

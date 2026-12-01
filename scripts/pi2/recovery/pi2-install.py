@@ -20,11 +20,8 @@ import socket
 import struct
 import subprocess
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 START = 4882432
-COUNT = 262144
-NONE = 0xFFFFFFFF
-MAX_KERNEL = 16 * 1024 * 1024
 
 
 def load_module(name, path):
@@ -34,8 +31,13 @@ def load_module(name, path):
     return module
 
 
-client = load_module("sd_client", ROOT / "scripts/pi2-sd-transfer.py")
-fat = load_module("fat", ROOT / "scripts/pi2_fat32.py")
+client = load_module("sd_client", ROOT / "scripts/pi2/pi2-sd-transfer.py")
+fat = load_module("fat", ROOT / "scripts/pi2/recovery/pi2_fat32.py")
+
+
+partition = load_module("pi2_partition", ROOT / "scripts/build/pi2_partition.py")
+COUNT = partition.COUNT
+NONE = partition.NONE
 
 
 class Card:
@@ -60,24 +62,6 @@ class Card:
 
     def close(self):
         self.socket.close()
-
-
-def boot_record(kernel, active=0, pending=NONE, copies=None):
-    if not 0 < len(kernel) <= MAX_KERNEL:
-        raise ValueError("Kernel exceeds the current executable-size limit")
-    record = bytearray(512)
-    record[:8] = b"GABIXBT1"
-    struct.pack_into("<II", record, 8, 1, active)
-    if copies is None:
-        copies = [
-            (2048, 65536, len(kernel), binascii.crc32(kernel)),
-            (67584, 65536, len(kernel), binascii.crc32(kernel)),
-        ]
-    for offset, copy in zip((16, 40), copies):
-        struct.pack_into("<QQII", record, offset, *copy)
-    struct.pack_into("<III", record, 64, pending, 0, NONE)
-    struct.pack_into("<I", record, 508, binascii.crc32(record[:508]))
-    return bytes(record)
 
 
 def partition_mbr(mbr):
@@ -253,7 +237,7 @@ def prepare(args):
     args.output.mkdir(parents=True, exist_ok=True)
     kernel = args.kernel.read_bytes()
     loader = args.loader.read_bytes()
-    record = boot_record(kernel)
+    record = partition.boot_record(kernel)
     # Produce the recovery image before preparing any live-card installation.
     image = args.output / "gabix-pi2-sd-recovery.img"
     make_image(args.source, image, kernel, loader, record)
@@ -316,21 +300,9 @@ def main():
     p = sub.add_parser("create-partition")
     p.add_argument("kernel", type=Path)
     p.add_argument("output", type=Path)
-    p.set_defaults(run=create_partition)
+    p.set_defaults(run=partition.create_partition)
     args = parser.parse_args()
     args.run(args)
-
-
-def create_partition(args):
-    kernel = args.kernel.read_bytes()
-    record = boot_record(kernel)
-    with args.output.open("xb") as output:
-        output.truncate(COUNT * 512)
-        output.write(record)
-        for field in (16, 40):
-            sector = struct.unpack_from("<Q", record, field)[0]
-            output.seek(sector * 512)
-            output.write(kernel)
 
 
 if __name__ == "__main__":

@@ -292,7 +292,7 @@ pub struct UdpPacket {
 
     <section class="tour-step">
       <h2><span class="tour-step-num">25.8</span><span class="tour-step-title">The syscall returns after the kernel echo</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../scripts/make-disk.sh">scripts/make-disk.sh</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../scripts/build/build.sh">scripts/build/build.sh x86-disk</a></div>
       <p><code>sys_net_udp_wait</code> polls for <code>NetRxEvent::Udp</code>, filters for destination port <code>5555</code>, and returns the payload length to <code>/udp_echo.elf</code>. The test waits for the guest marker before sending, so the single QEMU session proves the complete host → guest → host route.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../crates/gabix-x86_64/src/syscall/mod.rs">crates/gabix-x86_64/src/syscall/mod.rs:828–859</a><span class="snippet-what">ring-3 wait, port check, and completion</span></div>
 <pre data-lang="rust">println!("[udp] rx wait: user requested UDP echo on guest port {}",

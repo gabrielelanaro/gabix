@@ -19,7 +19,7 @@ image into a new file with a new registry id and checksum.
 Verify it before use:
 
 ```sh
-python3 scripts/pi2-image-registry.py verify \
+python3 scripts/pi2/recovery/pi2-image-registry.py verify \
   pi2-uart-smoke-working-2026-08-09
 ```
 

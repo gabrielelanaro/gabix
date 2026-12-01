@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B gets DHCP lease ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
 out=$(mktemp /tmp/mini-os-test-raspi2b-dhcp.XXXXXX)
 peer_log="${out}.peer"
 qemu_log="${out}.qemu"

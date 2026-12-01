@@ -3,16 +3,16 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B reloads userspace over UART ==="
-kernel=$(sh "$REPO_ROOT/scripts/build-arm.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
 user_elf=$(mktemp /tmp/mini-os-arm-uart-user.XXXXXX)
 disk=$(mktemp /tmp/gabix-upload-root.XXXXXX)
 out=$(mktemp /tmp/mini-os-test-raspi2b-uart-user.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
 
-sh "$REPO_ROOT/scripts/build-arm-user.sh" \
+sh "$REPO_ROOT/scripts/build/build.sh" arm-user \
     tests/fixtures/arm_syscall.rs "$user_elf" >/dev/null
 
-sh "$REPO_ROOT/scripts/make-arm-disk.sh" tests/fixtures/arm_upload_init.rs "$disk" >/dev/null || exit 1
+sh "$REPO_ROOT/scripts/build/build.sh" arm-disk tests/fixtures/arm_upload_init.rs "$disk" >/dev/null || exit 1
 
 QEMU_MODULE_DIR=${QEMU_MODULE_DIR:-/opt/homebrew/lib/qemu} \
 python3 "$TESTS_DIR/support/raspi2b_uart_user_upload.py" \
