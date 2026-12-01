@@ -83,7 +83,7 @@ accepts a reset hook, and [the Pi supplies it](crates/gabix-arm-pi2/src/board/sy
 
 Cargo checks these rules when it builds `gabix-kernel`. The check reads
 `cargo metadata`, including optional, build, development and target-specific
-dependency declarations. Run `sh scripts/lint.sh` for the same check without
+dependency declarations. Run `python3 scripts/check-cargo-dependencies.py` for the same check without
 compiling a kernel.
 
 ## Build on macOS
@@ -141,10 +141,9 @@ The builder needs `mkfs.ext2` and `debugfs`. Homebrew installs them under the
 
 ## Run the behavioral tests
 
-Run `sh scripts/lint.sh` to check repository paths and Cargo dependencies without building a kernel.
-The test runner starts with the same check.
+Run `sh scripts/lint.sh` to check repository paths, Cargo dependencies, module layout, driver subsystems, Rust visibility, and function order. It runs every check and exits unsuccessfully if any check fails. The behavioral test runner requires this suite to pass before starting the tests.
 
-Run `sh scripts/lint.sh --function-order` to check that each Rust caller appears above its same-file callees. It rebuilds the architecture browser’s configured production targets and reports each reversed pair with both declaration lines. Mutually recursive calls within a file have no required order. Tests, code omitted from those builds, and unresolved indirect calls are outside its coverage. This check runs separately from the fast default lint.
+Run `sh scripts/lint.sh --function-order` to check that each Rust caller appears above its same-file callees. It rebuilds the architecture browser’s configured production targets and reports each reversed pair with both declaration lines. Mutually recursive calls within a file have no required order. Tests, code omitted from those builds, and unresolved indirect calls are outside its coverage.
 
 Run `sh scripts/lint.sh --visibility` to find Rust declarations that may expose
 more than their workspace callers need. Install `tree-sitter==0.21.3` and
