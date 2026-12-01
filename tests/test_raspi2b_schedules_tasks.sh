@@ -8,7 +8,7 @@ out=$(mktemp /tmp/mini-os-test-raspi2b.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}
 
 QEMU_MODULE_DIR=/tmp/gabix-qemu-arm/root/usr/lib/qemu \
-"$TIMEOUT_CMD" "$QEMU_TIMEOUT" "$qemu" \
+python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "$qemu" \
     -M raspi2b \
     -kernel "$kernel" \
     -semihosting-config enable=on,target=native \

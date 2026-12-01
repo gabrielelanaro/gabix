@@ -108,6 +108,9 @@
     @ require eight-byte alignment. r4 preserves the unrounded frame address.
     mov r4, sp
     bic sp, sp, #CALL_STACK_ALIGNMENT_MASK
+    @ r4 points to two saved words, then r0-r12 and LR; SRS saved CPSR
+    @ immediately after the interrupted PC. Pass that CPSR to the board.
+    ldr r0, [r4, #(2 * 4 + 14 * 4 + 4)]
     bl {irq_entry}
     mov sp, r4
     pop {{r0, r1}}

@@ -19,9 +19,9 @@ build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
 
 : "${GABIX_WIFI_FIRMWARE:?Set GABIX_WIFI_FIRMWARE to the chipset firmware file}"
 export GABIX_WIFI_FIRMWARE
-features=pi-hardware
+features=pi-tools
 if [ "${GABIX_WIFI_STAGE:-}" = wpa ]; then
-    features=pi-sd-transfer
+    features=pi-tools,pi-sd-transfer
     . "$script_dir/prepare-pi2-wifi-env.sh"
     build_root="$CARGO_TARGET_DIR"
 fi
@@ -33,7 +33,7 @@ RUSTFLAGS="-C relocation-model=static -C link-arg=-T$repo_root/crates/gabix-armv
         --target armv7a-none-eabihf \
         --bin pi2-wifi-check \
         --release \
-        --features pi-tools --no-default-features \
+        --no-default-features \
         --features "$features"
 
 umask 077

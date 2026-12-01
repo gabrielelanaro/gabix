@@ -12,18 +12,18 @@ const SYSTEM_TIMER_LOW: *const u32 = 0x3f00_3004 as *const u32;
 // Register names follow the controller manual: G* are global core registers,
 // H* are host registers, and HC* configure/status one host channel.
 const GAHBCFG: usize = 0x008; // AHB bus configuration (DMA and IRQ controls).
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const GUSBCFG: usize = 0x00c; // USB physical interface and host/device mode.
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const GRSTCTL: usize = 0x010; // Core reset and FIFO flush requests.
 const GINTSTS: usize = 0x014;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const GRXFSIZ: usize = 0x024;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const GNPTXFSIZ: usize = 0x028;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const GHWCFG3: usize = 0x04c;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const HPTXFSIZ: usize = 0x100;
 const HCFG: usize = 0x400; // Host clock/speed configuration.
 const HPRT: usize = 0x440; // Root-port status, power and reset.
@@ -33,40 +33,40 @@ const HCINT: usize = 0x08; // Latched channel events, acknowledged by writing on
 const HCINTMSK: usize = 0x0c;
 const HCTSIZ: usize = 0x10; // Byte count, packet count and packet identifier.
 const HCDMA: usize = 0x14; // DMA buffer's bus address.
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const PCGCCTL: usize = 0xe00;
 
 const AHB_DMA_ENABLE: u32 = 1 << 5;
 const AHB_GLOBAL_INTERRUPT_ENABLE: u32 = 1;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const AHB_WAIT_AXI_WRITES: u32 = 1 << 4;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const AHB_MAX_BURST_MASK: u32 = 3 << 1;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_PHY_INTERFACE_16_BIT: u32 = 1 << 3;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_ULPI_UTMI_SELECT: u32 = 1 << 4;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_ULPI_FSLS: u32 = 1 << 17;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_ULPI_CLOCK_SUSPEND: u32 = 1 << 19;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_ULPI_EXTERNAL_VBUS: u32 = 1 << 20;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_TERM_SELECT_PULSE: u32 = 1 << 22;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_FORCE_HOST_MODE: u32 = 1 << 29;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const USB_FORCE_DEVICE_MODE: u32 = 1 << 30;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const RESET_CORE_SOFT: u32 = 1 << 0;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const RESET_RX_FIFO: u32 = 1 << 4;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const RESET_TX_FIFO: u32 = 1 << 5;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const RESET_TX_FIFO_ALL: u32 = 0x10 << 6;
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const RESET_AHB_IDLE: u32 = 1 << 31;
 const CURRENT_MODE_HOST: u32 = 1;
 const PORT_POWER: u32 = 1 << 12;
@@ -121,10 +121,10 @@ const DATA_CACHE_LINE_SIZE: usize = 64;
 const ROOT_POWER_SETTLE_US: u32 = 100_000;
 const ROOT_RESET_HOLD_US: u32 = 50_000;
 const ROOT_RESET_RECOVERY_US: u32 = 20_000;
-#[cfg(not(feature = "pi-hardware"))]
+#[cfg(target_vendor = "qemu")]
 const HOST_FS_LS_CLOCK_48_MHZ: u32 = 1;
 
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 mod hardware_setup {
     pub(super) const CONNECTION_TIMEOUT_US: u32 = 1_000_000;
     pub(super) const CORE_RESET_SETTLE_US: u32 = 100_000;
@@ -159,13 +159,13 @@ impl Dwc2 {
     }
 
     pub unsafe fn initialize() -> Option<Self> {
-        #[cfg(feature = "pi-hardware")]
+        #[cfg(not(target_vendor = "qemu"))]
         initialize_hardware()?;
 
         if read32(GINTSTS) & CURRENT_MODE_HOST == 0 {
             return None;
         }
-        #[cfg(not(feature = "pi-hardware"))]
+        #[cfg(target_vendor = "qemu")]
         {
             write32(
                 GAHBCFG,
@@ -175,11 +175,11 @@ impl Dwc2 {
         }
 
         write32(HPRT, port_value() | PORT_POWER);
-        #[cfg(feature = "pi-hardware")]
+        #[cfg(not(target_vendor = "qemu"))]
         wait_for_us(hardware_setup::CONNECTION_TIMEOUT_US, || {
             read32(HPRT) & PORT_CONNECTED != 0
         })?;
-        #[cfg(not(feature = "pi-hardware"))]
+        #[cfg(target_vendor = "qemu")]
         if port_value() & PORT_CONNECTED == 0 {
             return None;
         }
@@ -858,7 +858,7 @@ unsafe fn request_channel_halt() {
 // IN: clean and invalidate before DMA, then invalidate again after completion.
 // Callers must keep the buffer's cache lines free of CPU writes during DMA.
 unsafe fn prepare_dma_buffer(buffer: *const u8, length: usize, direction_in: bool) {
-    #[cfg(feature = "pi-hardware")]
+    #[cfg(not(target_vendor = "qemu"))]
     if length != 0 {
         cache_lines(
             buffer,
@@ -873,13 +873,13 @@ unsafe fn prepare_dma_buffer(buffer: *const u8, length: usize, direction_in: boo
 }
 
 unsafe fn complete_dma_buffer(buffer: *const u8, length: usize, direction_in: bool) {
-    #[cfg(feature = "pi-hardware")]
+    #[cfg(not(target_vendor = "qemu"))]
     if direction_in && length != 0 {
         cache_lines(buffer, length, CacheOperation::Invalidate);
     }
 }
 
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 #[derive(Clone, Copy)]
 enum CacheOperation {
     Clean,
@@ -887,7 +887,7 @@ enum CacheOperation {
     CleanInvalidate,
 }
 
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 unsafe fn cache_lines(buffer: *const u8, length: usize, operation: CacheOperation) {
     // Maintenance works on entire cache lines, including the partial lines
     // at either end of the buffer. Round the start down and the end up.
@@ -925,7 +925,7 @@ unsafe fn port_value() -> u32 {
     read32(HPRT) & !PORT_WRITE_TO_CLEAR
 }
 
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 unsafe fn initialize_hardware() -> Option<()> {
     use hardware_setup::*;
     super::mailbox::power_on_usb()?;
@@ -989,7 +989,7 @@ unsafe fn delay_us(microseconds: u32) {
     }
 }
 
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 unsafe fn wait_for_us(microseconds: u32, mut condition: impl FnMut() -> bool) -> Option<()> {
     let start = core::ptr::read_volatile(SYSTEM_TIMER_LOW);
     while core::ptr::read_volatile(SYSTEM_TIMER_LOW).wrapping_sub(start) < microseconds {
@@ -1002,13 +1002,13 @@ unsafe fn wait_for_us(microseconds: u32, mut condition: impl FnMut() -> bool) ->
 }
 
 fn dma_address(buffer: *const u8) -> u32 {
-    #[cfg(feature = "pi-hardware")]
+    #[cfg(not(target_vendor = "qemu"))]
     {
         // Buffers use identity-mapped low RAM. Preserve its physical offset
         // and select the VideoCore bus alias used by this DMA controller.
         (buffer as u32 & hardware_setup::RAM_ADDRESS_MASK) | hardware_setup::VIDEOCORE_BUS_ALIAS
     }
-    #[cfg(not(feature = "pi-hardware"))]
+    #[cfg(target_vendor = "qemu")]
     {
         buffer as u32
     }

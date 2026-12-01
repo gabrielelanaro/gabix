@@ -117,6 +117,15 @@ Both use the reset code from `gabix-armv7`. The two kernels and the Pi bootloade
 share the polling UART driver in `crates/gabix-armv7/src/drivers/serial/pl011.rs`. The bootloader owns the Pi timer
 and its serial upload deadlines.
 
+The Pi kernel launches `/init.elf` from the mounted root filesystem. While init runs,
+the kernel can stage serial uploads and, on the managed build, authenticated Wi-Fi
+uploads. The next ELF starts when the foreground program exits. If init is absent
+or invalid, the upload service remains available for recovery.
+
+Use `sh scripts/build-arm.sh raspi2b` for QEMU. This selects the Pi emulator target
+and its kernel load address (`0x10000`). The physical Pi uses `armv7a-none-eabihf`
+and loads its kernel at `0x100000`.
+
 To assemble a bootable Raspberry Pi 2B SD image, run:
 
 ```sh

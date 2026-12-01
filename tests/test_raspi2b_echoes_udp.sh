@@ -30,7 +30,7 @@ while [ "$i" -lt 100 ] && [ ! -S "$socket_path" ]; do
 done
 
 QEMU_MODULE_DIR=/tmp/gabix-qemu-arm/root/usr/lib/qemu \
-"$TIMEOUT_CMD" "$QEMU_TIMEOUT" "$qemu" \
+python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "$qemu" \
     -M raspi2b \
     -kernel "$kernel" \
     -netdev stream,id=n0,server=off,addr.type=unix,addr.path="$socket_path" \

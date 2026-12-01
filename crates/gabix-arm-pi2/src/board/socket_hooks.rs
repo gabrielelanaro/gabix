@@ -1,5 +1,5 @@
 //! One passive IPv4 stream for the single foreground ELF. All access runs on
-//! core 0 in foreground/SVC context. IRQ handlers never enter the network stack.
+//! core 0 in supervisor mode. Timer-driven polling only interrupts init in user mode.
 use gabix_kernel::device::FrameDevice;
 use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_IPV4};
 use gabix_kernel::net::ipv4::{Ipv4Header, IPV4_HEADER_LEN};

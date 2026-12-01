@@ -50,6 +50,7 @@ def main() -> int:
     parser.add_argument("kernel", type=Path)
     parser.add_argument("user_elf", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("disk", type=Path)
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -61,6 +62,7 @@ def main() -> int:
             "raspi2b",
             "-kernel",
             str(args.kernel),
+            "-drive", f"file={args.disk},format=raw,if=sd",
             "-display",
             "none",
             "-audio",
@@ -79,24 +81,30 @@ def main() -> int:
     output = bytearray()
     try:
         read_until(process, output, lambda data: USER_READY in data, 10)
+        upload = uploader.build_upload(args.user_elf.read_bytes())
+        process.stdin.write(upload)
+        process.stdin.flush()
+        read_until(process, output, lambda data: USER_OUTPUT in data and data.count(USER_READY) >= 3, 15)
+        assert output.index(b"USER UPLOAD CRC OK") < output.index(b"disk init still running")
+        assert output.index(b"disk init still running") < output.index(USER_UPLOAD_OK)
+        output_at_idle = len(output)
         process.stdin.write(b"GABIXLOAD\x01\x00")
         process.stdin.flush()
         read_until(
             process,
             output,
-            lambda data: USER_UPLOAD_TIMEOUT in data and data.count(USER_READY) >= 2,
+            lambda data: USER_UPLOAD_TIMEOUT in data and USER_READY in data[output_at_idle:],
             4,
         )
-        upload = uploader.build_upload(args.user_elf.read_bytes())
         for run in range(1, 3):
             process.stdin.write(upload)
             process.stdin.flush()
             read_until(
                 process,
                 output,
-                lambda data, run=run: data.count(USER_UPLOAD_OK) >= run
-                and data.count(USER_OUTPUT) >= run
-                and data.count(USER_READY) >= run + 2,
+                lambda data, run=run: data[output_at_idle:].count(USER_UPLOAD_OK) >= run
+                and data[output_at_idle:].count(USER_OUTPUT) >= run
+                and data[output_at_idle:].count(USER_READY) >= run + 1,
                 10,
             )
     finally:

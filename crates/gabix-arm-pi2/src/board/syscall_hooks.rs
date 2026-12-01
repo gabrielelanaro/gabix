@@ -17,7 +17,7 @@ pub const HOOKS: SyscallHooks = SyscallHooks {
 };
 
 unsafe fn exit(frame: &mut UserFrame) -> u32 {
-    #[cfg(feature = "pi-hardware")]
+    #[cfg(not(target_vendor = "qemu"))]
     crate::drivers::watchdog::bcm2835::stop_deadman();
     #[cfg(feature = "pi-sd-transfer")]
     crate::user_program::managed_execution::exited(frame.argument(0));

@@ -8,16 +8,15 @@ const USER_IMAGE_START: u32 = 0x4100_0000;
 const STACK_RESERVED_BYTES: u32 = 0x10_0000;
 pub const USER_STACK_TOP: u32 = 0x47df_f000;
 
-/// Copy ELF load segments into the bootstrap user address range.
-/// Each segment grants user read/write access to every section it touches;
-/// ELF permission flags and entry-point bounds are not enforced here.
-/// A later rejected segment leaves earlier mappings and copies in place.
-///
-/// Safety: the caller must provide exclusive access to the boot table and
-/// destination RAM, ensure the input does not overlap it, and arrange instruction
-/// cache synchronization before entry when required. This helper does not do it.
+/// Validate the complete ARM executable before modifying the foreground mapping.
+/// Safety: the caller must own the bootstrap user range and synchronize the
+/// instruction cache before entering the newly installed program.
 pub unsafe fn load_elf(bytes: &[u8]) -> Option<u32> {
-    load_elf_image(Elf32::parse(bytes)?)
+    let elf = Elf32::parse(bytes)?;
+    if !elf.validate_arm_entry(USER_IMAGE_START..USER_STACK_TOP - STACK_RESERVED_BYTES) {
+        return None;
+    }
+    load_elf_image(elf)
 }
 
 /// Map and copy an ELF image into the bootstrap user address range.

@@ -16,6 +16,7 @@ if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
 fi
 binary=gabix-arm-pi2
 kernel_base=
+target=armv7a-none-eabihf
 case "$platform" in
     virt)
         manifest="$repo_root/crates/gabix-arm-virt/Cargo.toml"
@@ -24,12 +25,9 @@ case "$platform" in
         image_name=kernel-virt.img
         ;;
     raspi2b)
+        target="$repo_root/crates/gabix-arm-pi2/armv7a-raspi2b-qemu.json"
         feature=
         image_name=kernel-raspi2b.img
-        ;;
-    raspi2b-uart-user)
-        feature=pi-uart-user
-        image_name=kernel-raspi2b-uart-user.img
         ;;
     pi2-loader|pi2-uart-loader)
         feature=
@@ -63,12 +61,12 @@ case "$platform" in
         ;;
     pi2-sd-check)
         kernel_base=0x00100000
-        feature=pi-hardware
+        feature=
         binary=pi2-sd-check
         image_name=kernel-pi2-sd-check.img
         ;;
     pi2-dev)
-        feature=pi-hardware,pi-uart-user
+        feature=
         image_name=kernel-pi2-dev.img
         ;;
     *) echo "unknown ARM build target: $platform" >&2; exit 2 ;;
@@ -81,8 +79,10 @@ rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 llvm_objcopy="$rust_sysroot/lib/rustlib/$rust_host/bin/llvm-objcopy"
 build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
-elf="$build_root/armv7a-none-eabihf/$profile/$binary"
-image="$build_root/armv7a-none-eabihf/$profile/$image_name"
+target_name=${target##*/}
+output="$build_root/${target_name%.json}/$profile"
+elf="$output/$binary"
+image="$output/$image_name"
 
 if [ ! -x "$llvm_objcopy" ]; then
     echo "llvm-objcopy was not found in the active Rust toolchain" >&2
@@ -92,7 +92,7 @@ fi
 set -- cargo build \
     --target-dir "$build_root" \
     --manifest-path "$manifest" \
-    --target armv7a-none-eabihf \
+    --target "$target" \
     --bin "$binary" \
     --no-default-features
 if [ "$profile" = "release" ]; then

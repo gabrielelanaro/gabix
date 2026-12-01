@@ -11,7 +11,7 @@ qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}
 (cd "$REPO_ROOT" && sh scripts/make-disk.sh tests/fixtures/hello.rs "$disk") >/dev/null
 
 QEMU_MODULE_DIR=/tmp/gabix-qemu-arm/root/usr/lib/qemu \
-"$TIMEOUT_CMD" "$QEMU_TIMEOUT" "$qemu" \
+python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "$qemu" \
     -M raspi2b \
     -kernel "$kernel" \
     -drive file="$disk",format=raw,if=sd \

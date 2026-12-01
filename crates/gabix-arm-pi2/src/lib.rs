@@ -13,5 +13,4 @@ mod diagnostics;
 mod management;
 #[cfg(feature = "pi-sd-transfer")]
 mod update;
-#[cfg(feature = "pi-uart-user")]
 mod user_program;

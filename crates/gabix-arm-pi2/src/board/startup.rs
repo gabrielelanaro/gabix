@@ -15,17 +15,12 @@ static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
 use gabix_kernel::BootConsole;
 use gabix_armv7::{memory, process, task as scheduler};
-#[cfg(not(feature = "pi-uart-user"))]
 use gabix_armv7::userspace::exec as user;
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use core::alloc::Layout;
 use core::arch::asm;
 use core::panic::PanicInfo;
-#[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
-use gabix_kernel::device::FrameDevice;
 use gabix_kernel::fs::{ext2::Ext2, partition::OffsetBlockDevice};
-#[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
-use gabix_kernel::net::dhcp_client::NetworkEvent;
 use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
 
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
@@ -80,17 +75,15 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
 }
 
 unsafe fn boot_pi(console: &mut Pl011) {
-    #[cfg(not(feature = "pi-uart-user"))]
-    let mut disk_user_entry = None;
     let boxed = alloc::boxed::Box::new(40u32);
     let values = alloc::vec![1u32, 1];
     if *boxed + values.iter().sum::<u32>() == 42 {
         write_line(console, b"gabix raspi2b heap allocated");
     }
-    #[cfg(feature = "pi-hardware")]
+    #[cfg(not(target_vendor = "qemu"))]
     drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if scheduler::boot_checks::task_resumes() {
-        #[cfg(feature = "pi-hardware")]
+        #[cfg(not(target_vendor = "qemu"))]
         release_boot_test_watchdog();
         write_line(console, b"gabix arm scheduler trace 10 20 11 21 12 22");
         write_line(console, b"gabix arm scheduler tasks finished");
@@ -114,10 +107,6 @@ unsafe fn boot_pi(console: &mut Pl011) {
                     write_line(console, b"gabix raspi2b file read");
                 }
             }
-            #[cfg(not(feature = "pi-uart-user"))]
-            if let Some(image) = gabix_armv7::fs::read_boot_file("/init.elf") {
-                disk_user_entry = user::load_elf(&image);
-            }
         }
     }
     drivers::timer::init();
@@ -129,20 +118,22 @@ unsafe fn boot_pi(console: &mut Pl011) {
     verify_process_isolation(console);
     #[cfg(feature = "pi-sd-transfer")]
     flush_diagnostics(true);
-    #[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
     initialize_pi_network(console);
     while drivers::timer::ticks() < 2 {
         asm!("wfi");
     }
     write_line(console, b"gabix raspi2b timer advanced");
-    #[cfg(feature = "pi-uart-user")]
-    crate::user_program::uart_upload::serve_uart_uploads_and_ethernet(console);
-    #[cfg(not(feature = "pi-uart-user"))]
-    if let Some(entry) = disk_user_entry {
-        memory::allow_user_section(entry);
-        memory::allow_user_section(user::USER_STACK_TOP - 1);
-        user::enter(entry, user::USER_STACK_TOP);
+    #[cfg(feature = "pi-sd-transfer")]
+    confirm_sd_boot(console);
+    if let Some(image) = gabix_armv7::fs::read_boot_file("/init.elf") {
+        let entry = user::load_elf(&image);
+        drop(image);
+        if let Some(entry) = entry {
+            crate::user_program::uart_upload::start_init(console, entry);
+        }
+        write_line(console, b"gabix invalid /init.elf");
     }
+    crate::user_program::uart_upload::serve(console);
 }
 
 #[unsafe(naked)]
@@ -159,35 +150,7 @@ pub(crate) extern "C" fn arm_kernel_after_user_trampoline() -> ! {
 extern "C" fn arm_kernel_after_user() -> ! {
     let mut console = Pl011::new(UART_BASE);
     write_line(&mut console, b"gabix raspi2b userspace exited");
-    #[cfg(feature = "pi-uart-user")]
-    crate::user_program::uart_upload::serve_uart_uploads_and_ethernet(&mut console);
-    #[cfg(not(any(feature = "pi-hardware", feature = "pi-uart-user")))]
-    gabix_armv7::semihosting::exit_qemu();
-    #[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
-    let mut next_discover = drivers::timer::ticks();
-    #[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
-    unsafe {
-        loop {
-            let network = &mut *core::ptr::addr_of_mut!(PI_NETWORK);
-            let session = &mut *core::ptr::addr_of_mut!(PI_DHCP);
-            if let (Some(network), Some(session)) = (network.as_mut(), session.as_mut()) {
-                let now = drivers::timer::ticks();
-                if !session.is_configured() && now >= next_discover {
-                    session.send_discover(network);
-                    next_discover = now + AFTER_USER_DISCOVER_INTERVAL_TICKS;
-                }
-                if let Some(frame) = network.receive() {
-                    if matches!(
-                        session.handle_frame(network, frame.bytes()),
-                        NetworkEvent::Configured
-                    ) {
-                        write_line(&mut console, b"gabix raspi2b dhcp configured");
-                    }
-                }
-            }
-            asm!("wfi");
-        }
-    }
+    crate::user_program::uart_upload::serve(&mut console);
 }
 
 pub unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved_status: u32, instruction: u32) -> ! {
@@ -230,10 +193,17 @@ fn allocation_error(_: Layout) -> ! {
     }
 }
 
-pub extern "C" fn arm_irq_entry() {
-        unsafe {
+pub extern "C" fn arm_irq_entry(interrupted_status: u32) {
+    unsafe {
         drivers::timer::handle_interrupt();
         scheduler::preempt_on_timer();
+        if interrupted_status & 0x1f == 0x10 && crate::user_program::uart_upload::init_running() {
+            // Only interrupt userspace. Kernel network and filesystem borrows have
+            // ended here. Nested timer IRQs see supervisor mode and skip service.
+            asm!("cpsie i", "isb");
+            crate::user_program::uart_upload::poll(&mut Pl011::new(UART_BASE));
+            asm!("cpsid i");
+        }
     }
 }
 
@@ -249,7 +219,7 @@ fn panic(_: &PanicInfo) -> ! {
         core::hint::spin_loop();
     }
 }
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(super) fn release_boot_test_watchdog() {
     // A trial kernel still owes boot confirmation. Refresh its reset deadline
     // instead of cancelling recovery when one individual boot check passes.

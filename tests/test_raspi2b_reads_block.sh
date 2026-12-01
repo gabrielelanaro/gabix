@@ -12,7 +12,7 @@ truncate -s 1M "$disk"
 printf 'GABIXPI2' | dd of="$disk" bs=1 seek=512 conv=notrunc 2>/dev/null
 
 QEMU_MODULE_DIR=/tmp/gabix-qemu-arm/root/usr/lib/qemu \
-"$TIMEOUT_CMD" "$QEMU_TIMEOUT" "$qemu" \
+python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "$qemu" \
     -M raspi2b \
     -kernel "$kernel" \
     -drive file="$disk",format=raw,if=sd \

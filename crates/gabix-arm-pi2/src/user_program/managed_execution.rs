@@ -16,7 +16,7 @@ const MAX_IMAGE: usize = super::MAX_USER_ELF_SIZE as usize;
 enum State {
     Idle,
     Receiving,
-    Ready(u32),
+    Ready,
     Running,
     Exited(u32),
 }
@@ -84,8 +84,8 @@ pub fn command(
             let bytes = &image[..upload.size];
             if crc32(bytes) != upload.checksum {
                 Err(CHECKSUM)
-            } else if let Some(entry) = load(bytes) {
-                upload.state = State::Ready(entry);
+            } else if Elf32::parse(bytes).is_some_and(|elf| elf.validate_arm_entry(memory::PROCESS_BASE..memory::PROCESS_END)) {
+                upload.state = State::Ready;
                 Ok(0)
             } else {
                 Err(INVALID)
@@ -96,11 +96,27 @@ pub fn command(
                 reply[..4].copy_from_slice(&code.to_le_bytes());
                 Ok(4)
             }
-            State::Ready(_) | State::Running => Ok(0),
+            State::Ready | State::Running => Ok(0),
             _ => Err(ORDER),
         },
         _ => Err(INVALID),
     })
+}
+
+pub(crate) fn run_pending() {
+    let upload = unsafe { &mut *addr_of_mut!(UPLOAD) };
+    if let State::Ready = upload.state {
+        let bytes = unsafe { &(&*core::ptr::addr_of!(IMAGE))[..upload.size] };
+        let Some(entry) = load(bytes) else {
+            upload.state = State::Exited(u32::MAX);
+            return;
+        };
+        upload.state = State::Running;
+        unsafe {
+            crate::drivers::watchdog::bcm2835::arm_deadman(super::USER_EXECUTION_DEADMAN_SECONDS);
+            super::enter(entry);
+        }
+    }
 }
 
 fn load(bytes: &[u8]) -> Option<u32> {
@@ -111,22 +127,6 @@ fn load(bytes: &[u8]) -> Option<u32> {
         return None;
     }
     unsafe { user::load_elf_image(elf) }
-}
-
-pub(crate) fn run_pending() {
-    let upload = unsafe { &mut *addr_of_mut!(UPLOAD) };
-    if let State::Ready(entry) = upload.state {
-        upload.state = State::Running;
-        unsafe {
-            memory::allow_user_section(user::USER_STACK_TOP - 1);
-            // The user alias is non-cacheable. Finish the copy, then discard
-            // instructions and branch predictions left by the previous image.
-            core::arch::asm!("dsb sy", "mcr p15, 0, {z}, c7, c5, 0",
-                "mcr p15, 0, {z}, c7, c5, 6", "dsb sy", "isb", z = in(reg) 0u32);
-            crate::drivers::watchdog::bcm2835::arm_deadman(super::USER_EXECUTION_DEADMAN_SECONDS);
-            user::enter(entry, user::USER_STACK_TOP);
-        }
-    }
 }
 
 pub fn running() -> bool {

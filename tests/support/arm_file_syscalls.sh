@@ -26,8 +26,13 @@ run_arm_file_syscalls() (
 
     kernel=$(sh scripts/build-arm.sh "$board")
     sh scripts/make-arm-disk.sh tests/fixtures/arm_file_io.rs "$disk" >/dev/null
-    if "$TIMEOUT_CMD" "$QEMU_TIMEOUT" "${QEMU_SYSTEM_ARM:-qemu-system-arm}" \
-        -M "$board" "$@" -kernel "$kernel" \
+    if [ "$board" = raspi2b ]; then
+        set -- python3 "$TESTS_DIR/support/run_until_pi_idle.py" "$QEMU_TIMEOUT" "${QEMU_SYSTEM_ARM:-qemu-system-arm}" "$@"
+    else
+        set -- "$TIMEOUT_CMD" "$QEMU_TIMEOUT" "${QEMU_SYSTEM_ARM:-qemu-system-arm}" "$@"
+    fi
+    if "$@" \
+        -M "$board" -kernel "$kernel" \
         -semihosting-config enable=on,target=native \
         -display none -audio none -serial "file:$serial" -no-reboot && \
         grep -Fqx "[arm-file-io] stdout" "$serial" && \

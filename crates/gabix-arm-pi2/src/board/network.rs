@@ -20,21 +20,16 @@ const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
 const USB_HUB_DEVICE_CLASS: u8 = 9;
 #[cfg(feature = "pi-sd-transfer")]
 const SUPPORTED_WIFI_USB_ID: (u16, u16) = (0x0bda, 0x8176);
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const ETHERNET_SETTLE_MICROS: u32 = 5_000_000;
 // Pi timer ticks are 10 ms. These windows start when device setup completes.
-#[cfg(feature = "pi-hardware")]
+#[cfg(not(target_vendor = "qemu"))]
 const BOOT_NETWORK_WINDOW_TICKS: u64 = 2_000;
-#[cfg(not(feature = "pi-hardware"))]
+#[cfg(target_vendor = "qemu")]
 const BOOT_NETWORK_WINDOW_TICKS: u64 = 200;
-#[cfg(all(feature = "pi-hardware", not(feature = "pi-uart-user")))]
-pub(super) const AFTER_USER_DISCOVER_INTERVAL_TICKS: u64 = 500;
 
-#[cfg(any(feature = "pi-hardware", feature = "pi-uart-user"))]
 pub(super) static mut PI_NETWORK: Option<drivers::net::usb_adapters::UsbEthernet> = None;
-#[cfg(any(feature = "pi-hardware", feature = "pi-uart-user"))]
 pub(super) static mut PI_DHCP: Option<DhcpSession> = None;
-#[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
     if let Some(mut usb) = drivers::usb::dwc2::Dwc2::initialize() {
         if let Some(device) = usb.enumerate_root() {
@@ -77,9 +72,8 @@ pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
     }
 }
 
-#[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::net::usb_adapters::UsbEthernet) {
-    #[cfg(feature = "pi-hardware")]
+    #[cfg(not(target_vendor = "qemu"))]
     if !network.is_wifi() {
         match network.link_up() {
             Some(true) => write_line(console, b"gabix raspi2b ethernet link up"),
@@ -95,23 +89,17 @@ unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::net::usb_a
         }
     }
     let session = poll_pi_boot_network(console, &mut network);
-    #[cfg(any(feature = "pi-hardware", feature = "pi-uart-user"))]
-    {
-        PI_NETWORK = Some(network);
-        PI_DHCP = Some(session);
-    }
-    #[cfg(not(any(feature = "pi-hardware", feature = "pi-uart-user")))]
-    let _ = session;
+    PI_NETWORK = Some(network);
+    PI_DHCP = Some(session);
 }
 
-#[cfg(any(not(feature = "pi-uart-user"), feature = "pi-hardware"))]
 unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::usb_adapters::UsbEthernet) -> DhcpSession {
     // Initial network work is bounded by the timer window below. The
     // persistent service keeps the session even if DHCP is unfinished.
     let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
     #[cfg(not(feature = "pi-sd-transfer"))]
     let mut next_discover = drivers::timer::ticks();
-    #[cfg(all(feature = "pi-hardware", not(feature = "pi-sd-transfer")))]
+    #[cfg(all(not(target_vendor = "qemu"), not(feature = "pi-sd-transfer")))]
     let mut discover_count = 0usize;
     let deadline = drivers::timer::ticks() + BOOT_NETWORK_WINDOW_TICKS;
     while drivers::timer::ticks() < deadline {
@@ -134,7 +122,7 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
             } else {
                 write_line(console, b"gabix raspi2b dhcp tx failed");
             }
-            #[cfg(feature = "pi-hardware")]
+            #[cfg(not(target_vendor = "qemu"))]
             {
                 discover_count += 1;
             }
@@ -142,18 +130,16 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
             boot_trial::refresh();
             next_discover = now + 100;
         }
-        #[cfg(all(feature = "pi-hardware", not(feature = "pi-sd-transfer")))]
+        #[cfg(all(not(target_vendor = "qemu"), not(feature = "pi-sd-transfer")))]
         let poll_receive = discover_count >= 2;
-        #[cfg(feature = "pi-sd-transfer")]
-        let poll_receive = true;
-        #[cfg(not(feature = "pi-hardware"))]
+        #[cfg(any(feature = "pi-sd-transfer", target_vendor = "qemu"))]
         let poll_receive = true;
         if poll_receive {
             if let Some(frame) = network.receive() {
                 match session.handle_frame(network, frame.bytes()) {
                     NetworkEvent::Configured => {
                         write_line(console, b"gabix raspi2b dhcp configured");
-                        #[cfg(feature = "pi-uart-user")]
+                        #[cfg(not(target_vendor = "qemu"))]
                         break;
                     }
                     NetworkEvent::ReplyTransmitted(true) => {
@@ -175,11 +161,10 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
     session
 }
 
-/// Service DHCP and at most one received frame from the UART service's idle loop.
-/// The caller must exclusively own the global network/session/receiver objects;
-/// this function is synchronous and must never run from an IRQ or another task.
+/// Service DHCP and at most one received frame on core zero. The idle loop,
+/// the socket syscall path, and the timer path interrupting init in user mode
+/// each have exclusive access. Interrupts arriving in kernel mode skip polling.
 /// Device polling and SD writes can delay the caller beyond its polling interval.
-#[cfg(feature = "pi-uart-user")]
 pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &mut u64) {
     unsafe {
         let network = &mut *core::ptr::addr_of_mut!(PI_NETWORK);
@@ -269,7 +254,7 @@ const LINK_DOWN: u32 = 1;
 const LINK_UP: u32 = 2;
 #[cfg(feature = "pi-sd-transfer")]
 const LINK_CHECK_INTERVAL_MILLIS: u64 = 2000;
-#[cfg(all(feature = "pi-uart-user", not(feature = "pi-sd-transfer")))]
+#[cfg(not(feature = "pi-sd-transfer"))]
 const DHCP_DISCOVER_INTERVAL_TICKS: u64 = 100; // One second at the Pi timer's 100 Hz.
 #[cfg(feature = "pi-sd-transfer")]
 static mut LINK_STATUS: u32 = LINK_UNKNOWN;
