@@ -1,9 +1,9 @@
 use crate::drivers;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::boot::trial as boot_trial;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::diagnostics::journal as diagnostics;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::management::service as sd_transfer;
 use super::{memory_layout, platform, syscall_hooks as syscall};
 use super::network::*;
@@ -26,7 +26,7 @@ use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
 const LINUX_PARTITION_TYPE: u8 = 0x83;
 pub extern "C" fn start_kernel() {
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     unsafe {
         boot_trial::begin();
     }
@@ -49,7 +49,7 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
         write_line(console, b"gabix raspi2b memory mapped");
     }
     heap::init(&ALLOCATOR);
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     {
         drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
         let receiver = drivers::mmc::sdhci::SdCard::initialize().and_then(|card| {
@@ -88,7 +88,7 @@ unsafe fn boot_pi(console: &mut Pl011) {
         write_line(console, b"gabix arm scheduler trace 10 20 11 21 12 22");
         write_line(console, b"gabix arm scheduler tasks finished");
     }
-    #[cfg(not(feature = "pi-sd-transfer"))]
+    #[cfg(target_vendor = "qemu")]
     if let Some(mut card) = drivers::mmc::sdhci::SdCard::initialize() {
         if let Some(sector) = card.try_read_sector(1) {
             if sector.starts_with(b"GABIXPI2") {
@@ -110,20 +110,20 @@ unsafe fn boot_pi(console: &mut Pl011) {
         }
     }
     drivers::timer::init();
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     flush_diagnostics(true);
     verify_timer_preemption(console);
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     flush_diagnostics(true);
     verify_process_isolation(console);
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     flush_diagnostics(true);
     initialize_pi_network(console);
     while drivers::timer::ticks() < 2 {
         asm!("wfi");
     }
     write_line(console, b"gabix raspi2b timer advanced");
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     confirm_sd_boot(console);
     if let Some(image) = gabix_armv7::fs::read_boot_file("/init.elf") {
         let entry = user::load_elf(&image);
@@ -159,7 +159,7 @@ pub unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved
     })
 }
 
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(crate) fn confirm_sd_boot(console: &mut Pl011) {
     if !boot_trial::is_active() {
         return;
@@ -181,7 +181,7 @@ pub(crate) fn confirm_sd_boot(console: &mut Pl011) {
 }
 
 pub(crate) fn write_line(console: &mut Pl011, line: &[u8]) {
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     diagnostics::line(line);
     console.write_line(line);
 }
@@ -223,7 +223,7 @@ fn panic(_: &PanicInfo) -> ! {
 pub(super) fn release_boot_test_watchdog() {
     // A trial kernel still owes boot confirmation. Refresh its reset deadline
     // instead of cancelling recovery when one individual boot check passes.
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     if boot_trial::is_active() {
         boot_trial::refresh();
         return;
@@ -231,7 +231,7 @@ pub(super) fn release_boot_test_watchdog() {
     drivers::watchdog::bcm2835::stop_deadman();
 }
 
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(crate) fn flush_diagnostics(critical: bool) {
     unsafe {
         if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {

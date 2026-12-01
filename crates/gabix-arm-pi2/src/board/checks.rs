@@ -1,5 +1,5 @@
 use crate::drivers;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::boot::trial as boot_trial;
 use super::startup::{write_line, BOOT_WATCHDOG_SECONDS};
 #[cfg(not(target_vendor = "qemu"))]
@@ -22,7 +22,7 @@ pub(super) unsafe fn verify_process_isolation(console: &mut Pl011) {
         release_boot_test_watchdog();
     } else {
         write_line(console, b"gabix arm process isolation FAILED");
-        #[cfg(feature = "pi-sd-transfer")]
+        #[cfg(not(target_vendor = "qemu"))]
         if boot_trial::is_active() {
             drivers::watchdog::bcm2835::reset();
         }
@@ -39,7 +39,7 @@ pub(super) unsafe fn verify_timer_preemption(console: &mut Pl011) {
         release_boot_test_watchdog();
     } else {
         write_line(console, b"gabix arm preemption check failed");
-        #[cfg(feature = "pi-sd-transfer")]
+        #[cfg(not(target_vendor = "qemu"))]
         if boot_trial::is_active() {
             drivers::watchdog::bcm2835::reset();
         }

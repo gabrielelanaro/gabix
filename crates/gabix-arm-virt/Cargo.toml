@@ -5,4 +5,4 @@ edition = "2021"
 
 [dependencies]
 gabix-armv7 = { path = "../gabix-armv7" }
-gabix-kernel = { path = "../gabix-kernel", features = ["kernel"] }
+gabix-kernel = { path = "../gabix-kernel" }

@@ -1,24 +1,16 @@
 #![no_std]
 
-#[cfg(feature = "kernel")]
 extern crate alloc;
 
-#[cfg(feature = "kernel")]
 pub mod device;
-#[cfg(feature = "kernel")]
 pub mod elf;
-#[cfg(feature = "kernel")]
 pub mod fs;
-#[cfg(feature = "kernel")]
 pub mod io;
-#[cfg(feature = "kernel")]
 pub mod sync;
 pub mod syscall;
 pub mod loader_protocol;
 pub mod boot_record;
-#[cfg(feature = "kernel")]
 pub mod memory;
-#[cfg(feature = "kernel")]
 pub mod net;
 
 /// Byte-oriented console supplied by a platform adapter.
@@ -33,7 +25,6 @@ pub trait BootConsole {
     }
 }
 
-#[cfg(feature = "kernel")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     X86Qemu,
@@ -42,14 +33,12 @@ pub enum Platform {
 }
 
 /// First architecture-neutral kernel operation.
-#[cfg(feature = "kernel")]
 pub fn announce_boot(console: &mut impl BootConsole, platform: Platform) {
     for &byte in platform.boot_message() {
         console.write_byte(byte);
     }
 }
 
-#[cfg(feature = "kernel")]
 impl Platform {
     const fn boot_message(self) -> &'static [u8] {
         match self {

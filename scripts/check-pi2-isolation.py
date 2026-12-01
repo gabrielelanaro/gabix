@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reboot a running UART-enabled Pi kernel and check process isolation on hardware.
 
-Build pi2-dev and target/arm_reboot.elf first. The boot checks take about a minute
+Build the release gabix-arm-pi2 image and target/arm_reboot.elf first. The boot checks take about a minute
 on the Pi because the test programs repeatedly access noncacheable user memory.
 """
 import argparse
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("uart")
-    parser.add_argument("--image", type=Path, default=ROOT / "target/arm-legacy/armv7a-none-eabihf/release/kernel-pi2-dev.img")
+    parser.add_argument("--image", type=Path, default=ROOT / "target/private-wifi/build/armv7a-none-eabihf/release/gabix-arm-pi2.img")
     parser.add_argument("--reboot-elf", type=Path, default=ROOT / "target/arm_reboot.elf")
     args = parser.parse_args()
     for path in (args.image, args.reboot_elf):

@@ -26,7 +26,6 @@ gabix-arm-virt = "armv7a-none-eabihf"
 package = "gabix-arm-pi2"
 bin = "pi2-ab-bootloader"
 target = "armv7a-none-eabihf"
-features = ["pi-tools", "pi-sd-loader"]
 
 [workspace.metadata.architecture-browser.builds.gabix-arm-pi2]
 package = "gabix-arm-pi2"

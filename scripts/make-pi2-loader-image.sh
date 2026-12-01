@@ -10,7 +10,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 source_image=$1
 output_image=${2:-$repo_root/target/gabix-pi2-loader.img}
-kernel=$(sh "$script_dir/build-arm.sh" pi2-uart-loader | tail -1)
+kernel=$(sh "$script_dir/build-arm.sh" pi2-ab-bootloader | tail -1)
 
 python3 "$script_dir/make-pi2-uart-smoke-from-official.py" \
     "$source_image" "$kernel" "$output_image" \

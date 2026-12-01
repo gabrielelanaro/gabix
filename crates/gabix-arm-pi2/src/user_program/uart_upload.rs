@@ -1,5 +1,5 @@
 use super::MAX_USER_ELF_SIZE;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use super::managed_execution as wifi;
 use crate::board::startup::write_line;
 use crate::drivers::timer;
@@ -20,7 +20,7 @@ struct Service {
     last_byte: u64,
     next_poll: u64,
     next_discover: u64,
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     next_watchdog: u64,
 }
 
@@ -31,7 +31,7 @@ static mut SERVICE: Service = Service {
     last_byte: 0,
     next_poll: 0,
     next_discover: 0,
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     next_watchdog: 0,
 };
 
@@ -51,7 +51,7 @@ pub(crate) fn serve(console: &mut Pl011) -> ! {
     write_line(console, b"GABIX USER READY");
     loop {
         poll(console);
-        #[cfg(feature = "pi-sd-transfer")]
+        #[cfg(not(target_vendor = "qemu"))]
         wifi::run_pending();
         // Loading writes to the same virtual addresses as init. Install the
         // staged ELF only from this loop, after the foreground program exits.
@@ -116,7 +116,7 @@ pub(crate) fn poll(console: &mut Pl011) {
             }
         }
     }
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     {
         if now >= service.next_watchdog {
             crate::drivers::watchdog::bcm2835::arm_deadman(15);

@@ -19,7 +19,7 @@ pub(super) fn getpid() -> u64 {
 pub(super) fn exit(exit_code: u64) -> u64 {
     println!("[syscall] sys_exit({})", exit_code);
     crate::task::mark_current_zombie(exit_code as i64);
-    #[cfg(feature = "qemu-exit")]
+    #[cfg(target_vendor = "qemu")]
     if crate::task::current_pid() == crate::process::Pid::ZERO {
         crate::drivers::debug::isa_debug_exit::exit_qemu(if exit_code == 0 {
             crate::drivers::debug::isa_debug_exit::EXIT_SUCCESS

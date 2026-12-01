@@ -17,14 +17,14 @@ mod process;
 mod syscall;
 mod task;
 
-#[cfg(feature = "qemu-exit")]
+#[cfg(target_vendor = "qemu")]
 use crate::drivers::debug::isa_debug_exit as qemu_exit;
 use crate::drivers::{display::vga_text as vga_buffer, serial::uart16550 as serial};
 use bootloader::BootInfo;
 use core::alloc::Layout;
 use core::panic::PanicInfo;
 
-#[cfg(feature = "qemu-exit")]
+#[cfg(target_vendor = "qemu")]
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     unsafe {
@@ -35,7 +35,7 @@ fn panic(info: &PanicInfo) -> ! {
     qemu_exit::exit_qemu(qemu_exit::EXIT_FAILURE);
 }
 
-#[cfg(not(feature = "qemu-exit"))]
+#[cfg(not(target_vendor = "qemu"))]
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     unsafe {

@@ -32,6 +32,9 @@ runner = "bootimage runner"
 # virtual address we asked for.
 rustflags = ["-C", "link-arg=--image-base=0xFFFFFFFF80000000"]
 
+[target.x86_64-gabix-qemu]
+rustflags = ["-C", "link-arg=--image-base=0xFFFFFFFF80000000"]
+
 [target.armv7a-none-eabihf]
 rustflags = ["-C", "relocation-model=static"]
 

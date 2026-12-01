@@ -53,8 +53,8 @@ module. Add a new subsystem to `scripts/lint-module-layout.py` when needed.
 
 The Pi A/B bootloader is a separate executable in
 `crates/gabix-arm-pi2/src/bin/ab_bootloader/`. Its `start.S` calls the Rust entry in
-`main.rs`. Build the SD-slot version with `sh scripts/build-arm.sh pi2-ab-bootloader`.
-The UART recovery image builder selects the UART-only variant of the same binary.
+`main.rs`. Build it with `sh scripts/build-arm.sh pi2-ab-bootloader`.
+The recovery image uses the same bootloader. It accepts a UART override, tries the selected SD slot, and listens on UART when SD boot fails.
 
 Both ARM boards wire the shared reset and exception code in `src/main.rs`.
 Follow `board::startup::start_kernel` for the initialization sequence and
@@ -110,6 +110,11 @@ cargo build-arm-virt  # QEMU ARM virt
 sh scripts/build-arm.sh gabix-arm-pi2  # Pi 2B kernel with authenticated Wi-Fi updates
 ```
 
+The five workspace packages declare no Cargo features. Select a kernel or
+bootloader by binary and target. The x86 test runner selects
+`x86_64-gabix-qemu.json` to report guest exit status to QEMU. The Pi SD,
+loader-trial and Wi-Fi checks are explicit Cargo example targets.
+
 For optimized builds, pass `--release` to Cargo or set `GABIX_ARM_PROFILE=release`
 for the Pi build script. The
 ARM builds select separate board packages, `gabix-arm-virt` and `gabix-arm-pi2`.
@@ -118,7 +123,7 @@ share the polling UART driver in `crates/gabix-armv7/src/drivers/serial/pl011.rs
 and its serial upload deadlines.
 
 The Pi kernel launches `/init.elf` from the mounted root filesystem. While init runs,
-the kernel can stage serial uploads and, on the managed build, authenticated Wi-Fi
+the kernel can stage serial uploads and, on the physical Pi, authenticated Wi-Fi
 uploads. The next ELF starts when the foreground program exits. If init is absent
 or invalid, the upload service remains available for recovery.
 

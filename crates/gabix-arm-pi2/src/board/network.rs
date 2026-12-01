@@ -1,24 +1,24 @@
 use core::arch::asm;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use super::startup::flush_diagnostics;
 use crate::drivers;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::boot::trial as boot_trial;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::diagnostics::journal as diagnostics;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 use crate::management::service as sd_transfer;
 use super::startup::write_line;
 use gabix_kernel::net::dhcp_client as network;
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::device::FrameDevice;
 use network::{DhcpSession, NetworkEvent};
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(super) static mut PI_SD_TRANSFER: Option<sd_transfer::Receiver> = None;
 // Fixed transaction ID used by the boot diagnostics on both platforms.
 const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
 const USB_HUB_DEVICE_CLASS: u8 = 9;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 const SUPPORTED_WIFI_USB_ID: (u16, u16) = (0x0bda, 0x8176);
 #[cfg(not(target_vendor = "qemu"))]
 const ETHERNET_SETTLE_MICROS: u32 = 5_000_000;
@@ -35,7 +35,7 @@ pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
         if let Some(device) = usb.enumerate_root() {
             write_line(console, b"gabix raspi2b usb enumerated");
             let network_device = if device.device_class == USB_HUB_DEVICE_CLASS {
-                #[cfg(feature = "pi-sd-transfer")]
+                #[cfg(not(target_vendor = "qemu"))]
                 {
                     let mut wireless = None;
                     let mut wired = None;
@@ -51,7 +51,7 @@ pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
                     // here, and already discovered devices remain candidates.
                     wireless.or(wired)
                 }
-                #[cfg(not(feature = "pi-sd-transfer"))]
+                #[cfg(target_vendor = "qemu")]
                 usb.enumerate_hub_child(device)
             } else {
                 Some(device)
@@ -97,15 +97,13 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
     // Initial network work is bounded by the timer window below. The
     // persistent service keeps the session even if DHCP is unfinished.
     let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
-    #[cfg(not(feature = "pi-sd-transfer"))]
+    #[cfg(target_vendor = "qemu")]
     let mut next_discover = drivers::timer::ticks();
-    #[cfg(all(not(target_vendor = "qemu"), not(feature = "pi-sd-transfer")))]
-    let mut discover_count = 0usize;
     let deadline = drivers::timer::ticks() + BOOT_NETWORK_WINDOW_TICKS;
     while drivers::timer::ticks() < deadline {
-        #[cfg(not(feature = "pi-sd-transfer"))]
+        #[cfg(target_vendor = "qemu")]
         let now = drivers::timer::ticks();
-        #[cfg(feature = "pi-sd-transfer")]
+        #[cfg(not(target_vendor = "qemu"))]
         {
             let link = network.link_up() != Some(false);
             session.poll(network, drivers::timer::uptime_millis()/1000, link);
@@ -114,7 +112,7 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
             boot_trial::refresh();
             flush_diagnostics(false);
         }
-        #[cfg(not(feature = "pi-sd-transfer"))]
+        #[cfg(target_vendor = "qemu")]
         if !session.is_configured() && now >= next_discover {
             write_line(console, b"gabix raspi2b dhcp discover");
             if session.send_discover(network) {
@@ -122,37 +120,25 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
             } else {
                 write_line(console, b"gabix raspi2b dhcp tx failed");
             }
-            #[cfg(not(target_vendor = "qemu"))]
-            {
-                discover_count += 1;
-            }
-            #[cfg(feature = "pi-sd-transfer")]
-            boot_trial::refresh();
             next_discover = now + 100;
         }
-        #[cfg(all(not(target_vendor = "qemu"), not(feature = "pi-sd-transfer")))]
-        let poll_receive = discover_count >= 2;
-        #[cfg(any(feature = "pi-sd-transfer", target_vendor = "qemu"))]
-        let poll_receive = true;
-        if poll_receive {
-            if let Some(frame) = network.receive() {
-                match session.handle_frame(network, frame.bytes()) {
-                    NetworkEvent::Configured => {
-                        write_line(console, b"gabix raspi2b dhcp configured");
-                        #[cfg(not(target_vendor = "qemu"))]
-                        break;
-                    }
-                    NetworkEvent::ReplyTransmitted(true) => {
-                        write_line(console, b"gabix raspi2b network reply tx ok");
-                    }
-                    NetworkEvent::ReplyTransmitted(false) => {
-                        write_line(console, b"gabix raspi2b network reply tx failed");
-                    }
-                    NetworkEvent::None => {}
+        if let Some(frame) = network.receive() {
+            match session.handle_frame(network, frame.bytes()) {
+                NetworkEvent::Configured => {
+                    write_line(console, b"gabix raspi2b dhcp configured");
+                    #[cfg(not(target_vendor = "qemu"))]
+                    break;
                 }
+                NetworkEvent::ReplyTransmitted(true) => {
+                    write_line(console, b"gabix raspi2b network reply tx ok");
+                }
+                NetworkEvent::ReplyTransmitted(false) => {
+                    write_line(console, b"gabix raspi2b network reply tx failed");
+                }
+                NetworkEvent::None => {}
             }
         }
-        #[cfg(feature = "pi-sd-transfer")]
+        #[cfg(not(target_vendor = "qemu"))]
         if let Some(event) = network.take_wifi_event() {
             diagnostics::event(format_args!("wifi {event:?}"));
         }
@@ -170,9 +156,9 @@ pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_t
         let network = &mut *core::ptr::addr_of_mut!(PI_NETWORK);
         let session = &mut *core::ptr::addr_of_mut!(PI_DHCP);
         if let (Some(network), Some(session)) = (network.as_mut(), session.as_mut()) {
-            #[cfg(not(feature = "pi-sd-transfer"))]
+            #[cfg(target_vendor = "qemu")]
             let current_tick = drivers::timer::ticks();
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             {
                 let now = drivers::timer::uptime_millis();
                 if now >= NEXT_LINK_CHECK_MILLIS {
@@ -208,20 +194,20 @@ pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_t
                     receiver.network_status(&status, LINK_STATUS);
                 }
             }
-            #[cfg(not(feature = "pi-sd-transfer"))]
+            #[cfg(target_vendor = "qemu")]
             if !session.is_configured() && current_tick >= *_next_dhcp_discover_tick {
                 session.send_discover(network);
                 *_next_dhcp_discover_tick = current_tick + DHCP_DISCOVER_INTERVAL_TICKS;
             }
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             crate::board::socket_hooks::flush(network, session.address());
             // Give the update/management protocol first access to this frame.
             // A handled request returns immediately, postponing Wi-Fi event logging
             // until a later call. Other frames go through DHCP/ARP/echo handling.
             if let Some(frame) = network.receive() {
-                #[cfg(feature = "pi-sd-transfer")]
+                #[cfg(not(target_vendor = "qemu"))]
                 crate::board::socket_hooks::receive(session.address(), network.mac_address(), frame.bytes());
-                #[cfg(feature = "pi-sd-transfer")]
+                #[cfg(not(target_vendor = "qemu"))]
                 if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
                     if sd_transfer::handle_frame(session, network, frame.bytes(), receiver) {
                         return;
@@ -234,7 +220,7 @@ pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_t
                     write_line(console, b"gabix raspi2b dhcp configured");
                 }
             }
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             if let Some(event) = network.take_wifi_event() {
                 if matches!(event, drivers::net::wifi_station::Event::State(drivers::net::wifi_station::State::Online)) {
                     session.restart("wifi associated");
@@ -245,22 +231,22 @@ pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_t
     }
 }
 
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 // Numeric values are also exposed by the management status packet.
 const LINK_UNKNOWN: u32 = 0;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 const LINK_DOWN: u32 = 1;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 const LINK_UP: u32 = 2;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 const LINK_CHECK_INTERVAL_MILLIS: u64 = 2000;
-#[cfg(not(feature = "pi-sd-transfer"))]
+#[cfg(target_vendor = "qemu")]
 const DHCP_DISCOVER_INTERVAL_TICKS: u64 = 100; // One second at the Pi timer's 100 Hz.
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 static mut LINK_STATUS: u32 = LINK_UNKNOWN;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 static mut NEXT_LINK_CHECK_MILLIS: u64 = 0;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 fn record_network_progress(status: &network::DhcpStatus) {
     const ATTEMPT_SUMMARY_INTERVAL: u32 = 64;
     const LEASE_INCREASE_THRESHOLD_SECONDS: u64 = 2;

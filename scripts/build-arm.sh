@@ -15,41 +15,33 @@ if [ "$profile" != "debug" ] && [ "$profile" != "release" ]; then
     exit 2
 fi
 binary=gabix-arm-pi2
+kind=bin
 kernel_base=
 target=armv7a-none-eabihf
 case "$platform" in
     virt)
         manifest="$repo_root/crates/gabix-arm-virt/Cargo.toml"
         binary=gabix-arm-virt
-        feature=
         image_name=kernel-virt.img
         ;;
     raspi2b)
         target="$repo_root/crates/gabix-arm-pi2/armv7a-raspi2b-qemu.json"
-        feature=
         image_name=kernel-raspi2b.img
-        ;;
-    pi2-loader|pi2-uart-loader)
-        feature=
-        binary=pi2-ab-bootloader
-        image_name=kernel-pi2-loader.img
         ;;
     pi2-loader-trial)
         GABIX_TRIAL_LOADER=$(sh "$script_dir/build-arm.sh" pi2-ab-bootloader | tail -1)
         export GABIX_TRIAL_LOADER
         kernel_base=0x00100000
-        feature=
+        kind=example
         binary=pi2-loader-trial
         image_name=kernel-pi2-loader-trial.img
         ;;
     pi2-sd-loader|pi2-ab-bootloader)
-        feature=pi-sd-loader
         binary=pi2-ab-bootloader
         image_name=kernel-$platform.img
         ;;
     gabix-arm-pi2)
         binary=gabix-arm-pi2
-        feature=pi-sd-transfer
         image_name=gabix-arm-pi2.img
         . "$script_dir/prepare-pi2-wifi-env.sh"
         GABIX_PI_MANAGEMENT_KEY=${GABIX_PI_MANAGEMENT_KEY:-$HOME/.config/gabix/pi2-management.key}
@@ -61,19 +53,11 @@ case "$platform" in
         ;;
     pi2-sd-check)
         kernel_base=0x00100000
-        feature=
+        kind=example
         binary=pi2-sd-check
         image_name=kernel-pi2-sd-check.img
         ;;
-    pi2-dev)
-        feature=
-        image_name=kernel-pi2-dev.img
-        ;;
     *) echo "unknown ARM build target: $platform" >&2; exit 2 ;;
-esac
-case "$binary" in
-    gabix-arm-virt|gabix-arm-pi2) ;;
-    *) feature=${feature:+$feature,}pi-tools ;;
 esac
 rust_sysroot=$(rustc --print sysroot)
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
@@ -82,6 +66,7 @@ build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
 target_name=${target##*/}
 output="$build_root/${target_name%.json}/$profile"
 elf="$output/$binary"
+if [ "$kind" = example ]; then elf="$output/examples/$binary"; fi
 image="$output/$image_name"
 
 if [ ! -x "$llvm_objcopy" ]; then
@@ -93,13 +78,9 @@ set -- cargo build \
     --target-dir "$build_root" \
     --manifest-path "$manifest" \
     --target "$target" \
-    --bin "$binary" \
-    --no-default-features
+    "--$kind" "$binary"
 if [ "$profile" = "release" ]; then
     set -- "$@" --release
-fi
-if [ -n "$feature" ]; then
-    set -- "$@" --features "$feature"
 fi
 rustflags="-C relocation-model=static"
 if [ -n "$kernel_base" ]; then

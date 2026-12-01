@@ -4,15 +4,11 @@
 use core::arch::asm;
 use core::panic::PanicInfo;
 use gabix_armv7::drivers::serial::pl011::Pl011;
-#[cfg(feature = "pi-sd-loader")]
 #[path = "../../drivers/firmware/mailbox.rs"]
 mod mailbox;
-#[cfg(feature = "pi-sd-loader")]
 #[path = "../../drivers/watchdog/bcm2835.rs"]
 mod bcm2835;
-#[cfg(feature = "pi-sd-loader")]
 use bcm2835 as reset;
-#[cfg(feature = "pi-sd-loader")]
 #[path = "../../drivers/mmc/sdhci.rs"]
 mod sdhci;
 
@@ -36,13 +32,9 @@ mod early_console;
 const SYSTEM_TIMER_LOW: usize = 0x3f00_3004;
 const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
-#[cfg(feature = "pi-sd-loader")]
 const UART_OVERRIDE_WINDOW_MICROSECONDS: u32 = 2_000_000;
-#[cfg(feature = "pi-sd-loader")]
 const BOOT_WATCHDOG_SECONDS: u32 = 15;
-#[cfg(feature = "pi-sd-loader")]
 const SD_SECTOR_BYTES: u32 = 512;
-#[cfg(feature = "pi-sd-loader")]
 const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
 
 #[no_mangle]
@@ -52,15 +44,12 @@ extern "C" fn start_bootloader() -> ! {
     let mut uart = Pl011::new(early_console::UART_BASE);
     let mut receiver = UploadReceiver::new();
     uart.write(b"GABIX LOADER READY\r\n");
-    #[cfg(feature = "pi-sd-loader")]
-    {
-        // Starting a UART upload within this window takes priority over SD boot.
-        if let Some(byte) = read_with_timeout(&mut uart, UART_OVERRIDE_WINDOW_MICROSECONDS) {
-            handle_event(&mut uart, receiver.push(byte));
-        } else {
-            try_sd_boot(&mut uart);
-            uart.write(b"GABIX LOADER READY\r\n");
-        }
+    // Starting a UART upload within this window takes priority over SD boot.
+    if let Some(byte) = read_with_timeout(&mut uart, UART_OVERRIDE_WINDOW_MICROSECONDS) {
+        handle_event(&mut uart, receiver.push(byte));
+    } else {
+        try_sd_boot(&mut uart);
+        uart.write(b"GABIX LOADER READY\r\n");
     }
 
     loop {
@@ -118,7 +107,6 @@ fn handle_event(uart: &mut Pl011, event: UploadEvent) {
     }
 }
 
-#[cfg(feature = "pi-sd-loader")]
 // Read/validate the partition and boot record, then try its selected copies.
 // Record I/O failure returns to UART immediately; an image read/CRC failure
 // advances to the next copy. Confirmation is done later by the running kernel.

@@ -69,43 +69,40 @@ fn check() -> Result<(), rtl8188cu::Error> {
     }
     .map_err(|_| Error::Configuration)?;
     let device = wifi.ok_or(Error::WrongDevice)?;
-    #[cfg(feature = "pi-sd-transfer")]
-    {
+    let stage = option_env!("GABIX_WIFI_STAGE");
+    if stage == Some("wpa") {
         let network = unsafe {
             wifi_ethernet::WifiEthernet::configure(
                 usb,
                 device,
-                env!("GABIX_WIFI_SSID").as_bytes(),
-                include_bytes!(env!("GABIX_WIFI_PMK_FILE")),
+                option_env!("GABIX_WIFI_SSID").unwrap_or("").as_bytes(),
+                include_bytes!(env!("GABIX_WIFI_PMK_FILE"))
+                    .as_slice().try_into().map_err(|_| Error::Configuration)?,
                 include_bytes!(env!("GABIX_WIFI_FIRMWARE")),
             )
         }?;
         return dhcp_check(network);
     }
-    #[cfg(not(feature = "pi-sd-transfer"))]
-    {
-        use rtl8188cu::diagnostics::{run, Checkpoint};
+    use rtl8188cu::diagnostics::{run, Checkpoint};
 
-        let stage = option_env!("GABIX_WIFI_STAGE");
-        let checkpoint = match stage {
-            Some("registers") => Checkpoint::Registers,
-            Some("scan" | "join" | "wpa") => Checkpoint::Receiver,
-            _ => Checkpoint::Firmware,
-        };
-        let firmware = include_bytes!(env!("GABIX_WIFI_FIRMWARE"));
-        let Some(mut radio) = (unsafe { run(usb, device, firmware, checkpoint, &mut Console) })?
-        else {
-            return Ok(());
-        };
+    let checkpoint = match stage {
+        Some("registers") => Checkpoint::Registers,
+        Some("scan" | "join") => Checkpoint::Receiver,
+        _ => Checkpoint::Firmware,
+    };
+    let firmware = include_bytes!(env!("GABIX_WIFI_FIRMWARE"));
+    let Some(mut radio) = (unsafe { run(usb, device, firmware, checkpoint, &mut Console) })?
+    else {
+        return Ok(());
+    };
 
-        let (bssid, channel, capabilities) = passive_scan(&mut radio)?;
-        if matches!(stage, Some("join" | "wpa")) {
-            radio.prepare_station(bssid, channel)?;
-            radio.clear_keys()?;
-            join(&mut radio, bssid, capabilities)?;
-        }
-        Ok(())
+    let (bssid, channel, capabilities) = passive_scan(&mut radio)?;
+    if stage == Some("join") {
+        radio.prepare_station(bssid, channel)?;
+        radio.clear_keys()?;
+        join(&mut radio, bssid, capabilities)?;
     }
+    Ok(())
 }
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
@@ -115,10 +112,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
 }
 
-#[cfg(not(feature = "pi-sd-transfer"))]
 #[repr(align(64))]
 struct ReceiveBuffer([u8; 4096]);
-#[cfg(not(feature = "pi-sd-transfer"))]
 fn passive_scan(radio: &mut rtl8188cu::Rtl8188cu) -> Result<([u8; 6], u8, u16), rtl8188cu::Error> {
     let target = option_env!("GABIX_WIFI_SSID").unwrap_or("");
     let mut buffer = ReceiveBuffer([0; 4096]);
@@ -169,7 +164,6 @@ mod heap {
     static NO_HEAP: NoHeap = NoHeap;
 }
 
-#[cfg(not(feature = "pi-sd-transfer"))]
 fn join(
     radio: &mut rtl8188cu::Rtl8188cu,
     bssid: [u8; 6],
@@ -233,21 +227,15 @@ fn join(
     Ok(())
 }
 
-#[cfg(feature = "pi-sd-transfer")]
 #[path = "../src/drivers/rng/bcm2835.rs"]
 mod bcm2835;
-#[cfg(feature = "pi-sd-transfer")]
 use bcm2835 as random;
 
-#[cfg(feature = "pi-sd-transfer")]
 use gabix_kernel::net::dhcp_client as network;
-#[cfg(feature = "pi-sd-transfer")]
 #[path = "../src/drivers/net/wifi_station.rs"]
 mod wifi_station;
-#[cfg(feature = "pi-sd-transfer")]
 use wifi_station as wifi_ethernet;
 
-#[cfg(feature = "pi-sd-transfer")]
 fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::Error> {
     use gabix_kernel::device::FrameDevice;
     let mut session = network::DhcpSession::new(device.mac_address(), 0x57494649);

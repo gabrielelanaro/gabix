@@ -5,9 +5,9 @@ pub mod net;
 pub mod timer;
 pub mod usb;
 pub(crate) mod watchdog;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub mod gpu;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(crate) mod rng;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub mod wifi;

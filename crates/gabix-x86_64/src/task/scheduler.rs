@@ -124,13 +124,13 @@ pub(crate) fn yield_now() {
                             current_state
                         );
                         drop(sched);
-                        #[cfg(feature = "qemu-exit")]
+                        #[cfg(target_vendor = "qemu")]
                         {
                             // Report a clean idle shutdown through the QEMU
                             // target adapter.
                             crate::drivers::debug::isa_debug_exit::exit_qemu(crate::drivers::debug::isa_debug_exit::EXIT_SUCCESS);
                         }
-                        #[cfg(not(feature = "qemu-exit"))]
+                        #[cfg(not(target_vendor = "qemu"))]
                         {
                             // Interactive mode: halt forever so the user
                             // can read the serial output before killing

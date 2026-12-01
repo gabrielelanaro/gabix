@@ -1,4 +1,4 @@
 use super::firmware::mailbox;
 pub mod sdhci;
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(crate) mod shared_card;

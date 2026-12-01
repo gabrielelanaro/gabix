@@ -14,5 +14,4 @@ pub mod tcp_connection;
 pub mod udp;
 pub mod wifi;
 
-#[cfg(feature = "wifi-security")]
 pub mod wpa2;

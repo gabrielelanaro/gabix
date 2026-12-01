@@ -80,7 +80,6 @@ impl BulkDevice {
         self.endpoints.max_packet_size.into()
     }
 
-    #[cfg(not(feature = "pi-sd-transfer"))]
     pub(crate) fn endpoint_numbers(&self) -> (u8, u8) {
         (
             self.endpoints.input,

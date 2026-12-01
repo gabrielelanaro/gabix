@@ -6,20 +6,20 @@ use super::rndis::RndisEthernet;
 use super::usb::{dwc2::Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice};
 
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 const RTL8188CU_USB_ID: (u16, u16) = (0x0bda, 0x8176);
 const QEMU_RNDIS_USB_ID: (u16, u16) = (0x0525, 0xa4a2);
 
 pub(crate) enum UsbEthernet {
     Lan9512(Lan9512Ethernet),
     Rndis(RndisEthernet),
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     Wifi(super::wifi_station::WifiEthernet),
 }
 
 impl UsbEthernet {
     pub unsafe fn configure(host: Dwc2, device: UsbDevice) -> Option<Self> {
-        #[cfg(feature = "pi-sd-transfer")]
+        #[cfg(not(target_vendor = "qemu"))]
         if (device.vendor_id, device.product_id) == RTL8188CU_USB_ID {
             return super::wifi_station::WifiEthernet::configure(
                 host,
@@ -45,20 +45,20 @@ impl UsbEthernet {
         match self {
             Self::Lan9512(device) => device.link_up(),
             Self::Rndis(_) => None,
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             Self::Wifi(device) => Some(device.link_up()),
         }
     }
 
     pub(crate) fn is_wifi(&self) -> bool {
         match self {
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             Self::Wifi(_) => true,
             _ => false,
         }
     }
 
-    #[cfg(feature = "pi-sd-transfer")]
+    #[cfg(not(target_vendor = "qemu"))]
     pub(crate) fn take_wifi_event(&mut self) -> Option<super::wifi_station::Event> {
         match self {
             Self::Wifi(device) => device.take_event(),
@@ -74,7 +74,7 @@ impl FrameDevice for UsbEthernet {
         match self {
             Self::Lan9512(device) => device.mac_address(),
             Self::Rndis(device) => device.mac_address(),
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             Self::Wifi(device) => device.mac_address(),
         }
     }
@@ -83,7 +83,7 @@ impl FrameDevice for UsbEthernet {
         match self {
             Self::Lan9512(device) => device.transmit(frame),
             Self::Rndis(device) => device.transmit(frame),
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             Self::Wifi(device) => device.transmit(frame),
         }
     }
@@ -92,7 +92,7 @@ impl FrameDevice for UsbEthernet {
         match self {
             Self::Lan9512(device) => device.receive(),
             Self::Rndis(device) => device.receive(),
-            #[cfg(feature = "pi-sd-transfer")]
+            #[cfg(not(target_vendor = "qemu"))]
             Self::Wifi(device) => device.receive(),
         }
     }

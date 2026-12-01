@@ -2,46 +2,38 @@
 name = "gabix-arm-pi2"
 version = "0.1.0"
 edition = "2021"
-# Bare-metal fixtures below are explicit binaries, not hosted test harnesses.
+# Build the bare-metal fixtures explicitly as Cargo examples.
 autotests = false
+default-run = "gabix-arm-pi2"
 
 [[bin]]
 name = "gabix-arm-pi2"
 path = "src/main.rs"
+
 [[bin]]
 name = "pi2-ab-bootloader"
-required-features = ["pi-tools"]
 path = "src/bin/ab_bootloader/main.rs"
 
 [dependencies]
 gabix-armv7 = { path = "../gabix-armv7" }
-gabix-kernel = { path = "../gabix-kernel", default-features = false, features = ["kernel"] }
-hmac = { version = "0.13", default-features = false, optional = true }
-sha2 = { version = "0.11", default-features = false, optional = true }
+gabix-kernel = { path = "../gabix-kernel" }
+hmac = { version = "0.13", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
-[features]
-default = ["pi-sd-transfer"]
-pi-tools = []
-pi-sd-loader = ["gabix-kernel/kernel"]
-pi-sd-transfer = ["gabix-kernel/wifi-security", "dep:hmac", "dep:sha2"]
-
-[[bin]]
+[[example]]
 name = "pi2-sd-check"
-required-features = ["pi-tools"]
 path = "tests/sd_write.rs"
 test = false
 bench = false
 
-[[bin]]
+[[example]]
 name = "pi2-loader-trial"
-required-features = ["pi-tools"]
 path = "tests/loader_trial.rs"
 test = false
 bench = false
 
-[[bin]]
+[[example]]
 name = "pi2-wifi-check"
-required-features = ["pi-tools"]
 path = "tests/wifi.rs"
 test = false
 bench = false

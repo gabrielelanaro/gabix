@@ -19,22 +19,21 @@ build_root=${CARGO_TARGET_DIR:-"$repo_root/target/arm-legacy"}
 
 : "${GABIX_WIFI_FIRMWARE:?Set GABIX_WIFI_FIRMWARE to the chipset firmware file}"
 export GABIX_WIFI_FIRMWARE
-features=pi-tools
 if [ "${GABIX_WIFI_STAGE:-}" = wpa ]; then
-    features=pi-tools,pi-sd-transfer
     . "$script_dir/prepare-pi2-wifi-env.sh"
     build_root="$CARGO_TARGET_DIR"
+else
+    # The unauthenticated radio checks never use a WPA key.
+    export GABIX_WIFI_PMK_FILE=/dev/null
 fi
-elf="$build_root/armv7a-none-eabihf/release/pi2-wifi-check"
+elf="$build_root/armv7a-none-eabihf/release/examples/pi2-wifi-check"
 RUSTFLAGS="-C relocation-model=static -C link-arg=-T$repo_root/crates/gabix-armv7/src/boot/linker.ld -C link-arg=--defsym=KERNEL_BASE=0x00100000" \
     cargo build \
         --target-dir "$build_root" \
         --manifest-path "$repo_root/crates/gabix-arm-pi2/Cargo.toml" \
         --target armv7a-none-eabihf \
-        --bin pi2-wifi-check \
-        --release \
-        --no-default-features \
-        --features "$features"
+        --example pi2-wifi-check \
+        --release
 
 umask 077
 "$llvm_objcopy" -O binary "$elf" "$output"

@@ -31,7 +31,7 @@ else
 fi
 
 DISK_IMG=disk.img
-KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
+KERNEL=target/x86_64-gabix-qemu/debug/bootimage-gabix-x86_64.bin
 
 # Resolve repo root (parent of tests/).
 TESTS_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -41,7 +41,7 @@ build_kernel() {
     echo "[test] building kernel"
     (
         cd "$REPO_ROOT"
-        cargo bootimage --features qemu-exit 2>&1 | tail -3
+        cargo bootimage --target crates/gabix-x86_64/x86_64-gabix-qemu.json 2>&1 | tail -3
     )
 }
 

@@ -1,4 +1,3 @@
-#![cfg(feature = "kernel")]
 
 use gabix_kernel::device::BlockDevice;
 use gabix_kernel::fs::ext2::Ext2;

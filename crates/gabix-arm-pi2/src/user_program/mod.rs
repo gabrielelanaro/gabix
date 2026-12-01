@@ -1,4 +1,4 @@
-#[cfg(feature = "pi-sd-transfer")]
+#[cfg(not(target_vendor = "qemu"))]
 pub(crate) mod managed_execution;
 pub(crate) mod uart_upload;
 pub(super) const MAX_USER_ELF_SIZE: u32 = 512 * 1024;
