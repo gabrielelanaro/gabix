@@ -15,13 +15,6 @@ ROOT_ENTRIES = 512
 ROOT_SECTORS = ROOT_ENTRIES * 32 // SECTOR_SIZE
 
 
-def fat_name(name: str) -> bytes:
-    base, separator, extension = name.upper().partition(".")
-    if len(base) > 8 or len(extension) > 3 or (separator and not extension):
-        raise ValueError(f"{name} is not an 8.3 filename")
-    return base.ljust(8).encode("ascii") + extension.ljust(3).encode("ascii")
-
-
 def create(output: Path, hidden_sectors: int, specifications: list[str]) -> None:
     files: list[tuple[bytes, Path, int]] = []
     for specification in specifications:
@@ -107,6 +100,13 @@ def create(output: Path, hidden_sectors: int, specifications: list[str]) -> None
                     volume.write(chunk)
         volume.flush()
         os.fsync(volume.fileno())
+
+
+def fat_name(name: str) -> bytes:
+    base, separator, extension = name.upper().partition(".")
+    if len(base) > 8 or len(extension) > 3 or (separator and not extension):
+        raise ValueError(f"{name} is not an 8.3 filename")
+    return base.ljust(8).encode("ascii") + extension.ljust(3).encode("ascii")
 
 
 if __name__ == "__main__":

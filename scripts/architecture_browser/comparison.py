@@ -1,13 +1,15 @@
 """Validate plans against the inventory endpoints they reference."""
 
+from __future__ import annotations
+from collections.abc import Iterator
 import re
 
 
 from .inventory import validate_inventory
 
 
-def validate_comparison(comparison):
-    def paths(node):
+def validate_comparison(comparison: dict) -> None:
+    def paths(node: dict) -> Iterator[str]:
         yield node["path"]
         for symbol in (*node.get("exports", []), *node.get("implementations", [])):
             yield f'{node["path"]}/@{symbol["category"]}/{symbol["name"]}'

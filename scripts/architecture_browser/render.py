@@ -1,5 +1,6 @@
 """Bundle the browser and its inventory into a standalone HTML file."""
 
+from __future__ import annotations
 import json
 from pathlib import Path
 import re
@@ -21,14 +22,14 @@ ASSETS = {
 PLACEHOLDER = re.compile(r"<!-- ([A-Z_]+) -->")
 
 
-def render(snapshot):
+def write_html(snapshot: dict, output: Path) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(render(snapshot), encoding="utf-8")
+
+
+def render(snapshot: dict) -> str:
     values = {key: (WEB / asset).read_text(encoding="utf-8") for key, asset in ASSETS.items()}
     # A source path or symbol can contain text that would close the JSON script.
     values["AUDIT_JSON"] = json.dumps(snapshot, separators=(",", ":")).replace("<", "\\u003c")
     page = (WEB / "index.html").read_text(encoding="utf-8")
     return PLACEHOLDER.sub(lambda match: values[match[1]], page)
-
-
-def write_html(snapshot, output):
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(render(snapshot), encoding="utf-8")

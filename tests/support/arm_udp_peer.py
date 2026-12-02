@@ -15,6 +15,31 @@ HOST_IP = bytes([10, 0, 2, 2])
 PAYLOAD = b"gabix-arm-udp"
 
 
+def run(socket_path: Path) -> None:
+    socket_path.unlink(missing_ok=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(socket_path))
+        listener.listen(1)
+        with listener.accept()[0] as connection:
+            receive_frame(connection)
+            discover = receive_dhcp(connection, 1)
+            send_frame(connection, dhcp_frame(reply_payload(discover, 2)))
+            request = receive_dhcp(connection, 3)
+            send_frame(connection, dhcp_frame(reply_payload(request, 5)))
+            request = udp_frame()
+            connection.sendall(struct.pack("!I", len(request)) + request)
+            while True:
+                reply = receive_frame(connection)
+                if reply[:6] == HOST_MAC and reply[12:14] == b"\x08\x00":
+                    verify_reply(reply)
+                    break
+
+
+def receive_frame(connection: socket.socket) -> bytes:
+    length = struct.unpack("!I", receive_exact(connection, 4))[0]
+    return receive_exact(connection, length)
+
+
 def receive_exact(connection: socket.socket, length: int) -> bytes:
     data = bytearray()
     while len(data) < length:
@@ -23,20 +48,6 @@ def receive_exact(connection: socket.socket, length: int) -> bytes:
             raise ConnectionError("QEMU disconnected before sending a frame")
         data.extend(chunk)
     return bytes(data)
-
-
-def receive_frame(connection: socket.socket) -> bytes:
-    length = struct.unpack("!I", receive_exact(connection, 4))[0]
-    return receive_exact(connection, length)
-
-
-def checksum(data: bytes) -> int:
-    if len(data) % 2:
-        data += b"\0"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return (~total) & 0xFFFF
 
 
 def udp_frame() -> bytes:
@@ -69,24 +80,13 @@ def verify_reply(frame: bytes) -> None:
         raise RuntimeError("invalid UDP checksum")
 
 
-def run(socket_path: Path) -> None:
-    socket_path.unlink(missing_ok=True)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind(str(socket_path))
-        listener.listen(1)
-        with listener.accept()[0] as connection:
-            receive_frame(connection)
-            discover = receive_dhcp(connection, 1)
-            send_frame(connection, dhcp_frame(reply_payload(discover, 2)))
-            request = receive_dhcp(connection, 3)
-            send_frame(connection, dhcp_frame(reply_payload(request, 5)))
-            request = udp_frame()
-            connection.sendall(struct.pack("!I", len(request)) + request)
-            while True:
-                reply = receive_frame(connection)
-                if reply[:6] == HOST_MAC and reply[12:14] == b"\x08\x00":
-                    verify_reply(reply)
-                    break
+def checksum(data: bytes | bytearray) -> int:
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return (~total) & 0xFFFF
 
 
 if __name__ == "__main__":

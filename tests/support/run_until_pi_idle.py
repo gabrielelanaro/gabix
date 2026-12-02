@@ -1,11 +1,12 @@
 """Stop a persistent QEMU Pi kernel once its foreground ELF has returned."""
+from __future__ import annotations
 from pathlib import Path
 import subprocess
 import sys
 import time
 
 
-def main():
+def main() -> int:
     timeout, qemu, *args = sys.argv[1:]
     serial = Path(args[args.index("-serial") + 1].removeprefix("file:"))
     with subprocess.Popen([qemu, *args]) as guest:

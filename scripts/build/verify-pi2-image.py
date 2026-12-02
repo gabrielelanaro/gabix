@@ -13,15 +13,6 @@ REQUIRED_BOOT_FILES = {
 }
 
 
-def partition(mbr: bytes, index: int) -> tuple[int, int, int]:
-    entry = 446 + index * 16
-    return (
-        mbr[entry + 4],
-        struct.unpack_from("<I", mbr, entry + 8)[0],
-        struct.unpack_from("<I", mbr, entry + 12)[0],
-    )
-
-
 def verify(image: Path) -> None:
     with image.open("rb") as disk:
         mbr = disk.read(SECTOR_SIZE)
@@ -60,6 +51,15 @@ def verify(image: Path) -> None:
         disk.seek(root_start * SECTOR_SIZE + 1080)
         if disk.read(2) != b"\x53\xef":
             raise ValueError("missing ext2 root filesystem")
+
+
+def partition(mbr: bytes, index: int) -> tuple[int, int, int]:
+    entry = 446 + index * 16
+    return (
+        mbr[entry + 4],
+        struct.unpack_from("<I", mbr, entry + 8)[0],
+        struct.unpack_from("<I", mbr, entry + 12)[0],
+    )
 
 
 if __name__ == "__main__":

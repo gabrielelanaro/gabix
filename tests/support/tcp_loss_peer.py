@@ -11,95 +11,6 @@ SERVER_PORT = 8080
 SERVER_ISN = 0x10203040
 
 
-def checksum(data: bytes) -> int:
-    if len(data) % 2:
-        data += b"\0"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return (~total) & 0xFFFF
-
-
-def send_frame(connection: socket.socket, frame: bytes) -> None:
-    connection.sendall(struct.pack("!I", len(frame)) + frame)
-
-
-def receive_exact(connection: socket.socket, length: int) -> bytes:
-    data = b""
-    while len(data) < length:
-        chunk = connection.recv(length - len(data))
-        if not chunk:
-            raise EOFError("QEMU disconnected")
-        data += chunk
-    return data
-
-
-def receive_frame(connection: socket.socket) -> bytes:
-    length = struct.unpack("!I", receive_exact(connection, 4))[0]
-    if length > 65535:
-        raise RuntimeError(f"invalid Ethernet frame length {length}")
-    return receive_exact(connection, length)
-
-
-def arp_reply(frame: bytes) -> bytes:
-    guest_mac = frame[6:12]
-    arp = frame[14:42]
-    guest_ip = arp[14:18]
-    return (
-        guest_mac
-        + SERVER_MAC
-        + b"\x08\x06"
-        + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2)
-        + SERVER_MAC
-        + SERVER_IP
-        + guest_mac
-        + guest_ip
-    )
-
-
-def tcp_frame(
-    guest_mac: bytes,
-    guest_ip: bytes,
-    guest_port: int,
-    sequence: int,
-    acknowledgment: int,
-    flags: int,
-    payload: bytes = b"",
-) -> bytes:
-    tcp = struct.pack(
-        "!HHIIBBHHH",
-        SERVER_PORT,
-        guest_port,
-        sequence,
-        acknowledgment,
-        5 << 4,
-        flags,
-        4096,
-        0,
-        0,
-    ) + payload
-    pseudo = SERVER_IP + guest_ip + b"\0\x06" + struct.pack("!H", len(tcp))
-    tcp_checksum = checksum(pseudo + tcp)
-    tcp = tcp[:16] + struct.pack("!H", tcp_checksum) + tcp[18:]
-
-    total_length = 20 + len(tcp)
-    ip = struct.pack(
-        "!BBHHHBBH4s4s",
-        0x45,
-        0,
-        total_length,
-        1,
-        0,
-        64,
-        6,
-        0,
-        SERVER_IP,
-        guest_ip,
-    )
-    ip = ip[:10] + struct.pack("!H", checksum(ip)) + ip[12:]
-    return guest_mac + SERVER_MAC + b"\x08\x00" + ip + tcp
-
-
 def run(socket_path: Path) -> None:
     socket_path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
@@ -194,6 +105,95 @@ def run(socket_path: Path) -> None:
                 )
                 print("[peer] retransmission observed", flush=True)
                 return
+
+
+def send_frame(connection: socket.socket, frame: bytes) -> None:
+    connection.sendall(struct.pack("!I", len(frame)) + frame)
+
+
+def receive_frame(connection: socket.socket) -> bytes:
+    length = struct.unpack("!I", receive_exact(connection, 4))[0]
+    if length > 65535:
+        raise RuntimeError(f"invalid Ethernet frame length {length}")
+    return receive_exact(connection, length)
+
+
+def receive_exact(connection: socket.socket, length: int) -> bytes:
+    data = b""
+    while len(data) < length:
+        chunk = connection.recv(length - len(data))
+        if not chunk:
+            raise EOFError("QEMU disconnected")
+        data += chunk
+    return data
+
+
+def arp_reply(frame: bytes) -> bytes:
+    guest_mac = frame[6:12]
+    arp = frame[14:42]
+    guest_ip = arp[14:18]
+    return (
+        guest_mac
+        + SERVER_MAC
+        + b"\x08\x06"
+        + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2)
+        + SERVER_MAC
+        + SERVER_IP
+        + guest_mac
+        + guest_ip
+    )
+
+
+def tcp_frame(
+    guest_mac: bytes,
+    guest_ip: bytes,
+    guest_port: int,
+    sequence: int,
+    acknowledgment: int,
+    flags: int,
+    payload: bytes = b"",
+) -> bytes:
+    tcp = struct.pack(
+        "!HHIIBBHHH",
+        SERVER_PORT,
+        guest_port,
+        sequence,
+        acknowledgment,
+        5 << 4,
+        flags,
+        4096,
+        0,
+        0,
+    ) + payload
+    pseudo = SERVER_IP + guest_ip + b"\0\x06" + struct.pack("!H", len(tcp))
+    tcp_checksum = checksum(pseudo + tcp)
+    tcp = tcp[:16] + struct.pack("!H", tcp_checksum) + tcp[18:]
+
+    total_length = 20 + len(tcp)
+    ip = struct.pack(
+        "!BBHHHBBH4s4s",
+        0x45,
+        0,
+        total_length,
+        1,
+        0,
+        64,
+        6,
+        0,
+        SERVER_IP,
+        guest_ip,
+    )
+    ip = ip[:10] + struct.pack("!H", checksum(ip)) + ip[12:]
+    return guest_mac + SERVER_MAC + b"\x08\x00" + ip + tcp
+
+
+def checksum(data: bytes) -> int:
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return (~total) & 0xFFFF
 
 
 if __name__ == "__main__":

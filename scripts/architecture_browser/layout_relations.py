@@ -1,4 +1,5 @@
 """Layout rules that need evidence from more than one inventoried file."""
+from __future__ import annotations
 from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
@@ -6,13 +7,6 @@ from pathlib import Path
 RULES = {
     "copied-probe-implementation": "Share identical implementation source between a device driver and its standalone probe.",
 }
-
-
-def add_finding(record, rule, reason, destination, evidence):
-    record["status"] = "finding"
-    record["findings"].append(dict(
-        rule=rule, reason=reason, destination=destination, evidence=evidence
-    ))
 
 
 def apply_relations(root: Path, files: list[dict]) -> None:
@@ -43,3 +37,10 @@ def apply_relations(root: Path, files: list[dict]) -> None:
                     add_finding(record, "copied-probe-implementation",
                                 "A standalone probe carries a byte-identical copy of runtime source.",
                                 runtime[0], f"Identical to {', '.join(runtime)} (SHA-256 {digest}).")
+
+
+def add_finding(record: dict, rule: str, reason: str, destination: str, evidence: str) -> None:
+    record["status"] = "finding"
+    record["findings"].append(dict(
+        rule=rule, reason=reason, destination=destination, evidence=evidence
+    ))

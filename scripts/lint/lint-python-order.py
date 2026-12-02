@@ -1,4 +1,6 @@
 """Check direct same-file Python calls; do not guess the type of arbitrary receivers."""
+from __future__ import annotations
+from collections.abc import Iterator
 import ast
 import os
 from pathlib import Path
@@ -12,7 +14,11 @@ from function_order import violations
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def main():
+Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+FunctionIndex = dict[str, tuple[ast.FunctionDef | ast.AsyncFunctionDef, symtable.SymbolTable, str | None]]
+
+
+def main() -> bool:
     paths = [Path(arg) for arg in sys.argv[1:]] or repository_files()
     count = 0
     for path in paths:
@@ -30,13 +36,13 @@ def main():
     return bool(count)
 
 
-def repository_files():
+def repository_files() -> list[Path]:
     paths = subprocess.check_output(['git', 'ls-files', '-z', '--cached', '--others',
                                      '--exclude-standard', '--', '*.py'])
     return sorted({p for raw in paths.split(b'\0') if raw and (p := Path(os.fsdecode(raw))).is_file()})
 
 
-def call_graph(source, path):
+def call_graph(source: str, path: str) -> dict:
     tree = ast.parse(source, path)
     symbols = symtable.symtable(source, path, 'exec')
     functions = {}
@@ -54,7 +60,7 @@ def call_graph(source, path):
     return {'nodes': nodes, 'edges': edges}
 
 
-def collect(parent, table, prefix, owner, functions):
+def collect(parent: ast.AST, table: symtable.SymbolTable, prefix: str, owner: str | None, functions: FunctionIndex) -> None:
     for node in ast.iter_child_nodes(parent):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             name = prefix + node.name
@@ -66,12 +72,12 @@ def collect(parent, table, prefix, owner, functions):
             collect(node, table, prefix, owner, functions)
 
 
-def child_table(parent, definition):
+def child_table(parent: symtable.SymbolTable, definition: Definition) -> symtable.SymbolTable:
     return next(t for t in parent.get_children()
                 if t.get_name() == definition.name and t.get_lineno() == definition.lineno)
 
 
-def direct_calls(node):
+def direct_calls(node: ast.AST) -> Iterator[ast.Call]:
     # Don't attribute calls in a different lexical scope to this function.
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
         return
@@ -81,7 +87,7 @@ def direct_calls(node):
         yield from direct_calls(child)
 
 
-def resolve(expr, scope, caller, owner, classes, functions):
+def resolve(expr: ast.expr, scope: symtable.SymbolTable, caller: str, owner: str | None, classes: set[str], functions: FunctionIndex) -> str | None:
     base = expr.value if isinstance(expr, ast.Attribute) else expr
     if not isinstance(base, ast.Name) or base.id not in scope.get_identifiers():
         return None

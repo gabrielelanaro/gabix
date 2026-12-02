@@ -1,5 +1,6 @@
 """Extract, compare, and preview Git project architecture."""
 
+from __future__ import annotations
 import argparse
 import asyncio
 import json
@@ -11,7 +12,7 @@ from .preview import publish, serve_canvas
 from .render import write_html
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     extract = commands.add_parser("extract", help="Extract the Git-visible tree and Rust graphs as JSON.")

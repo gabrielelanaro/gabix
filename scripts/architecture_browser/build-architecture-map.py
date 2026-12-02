@@ -1,4 +1,5 @@
 """Build the offline gabix architecture map from the current Git working tree."""
+from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
@@ -29,54 +30,7 @@ CHECKS = [
 ]
 
 
-def findings(path, lines):
-    result = []
-    for category, title, reason, owner, anchors in CHECKS:
-        if path != owner:
-            continue
-        evidence = []
-        start = 0
-        for anchor in anchors:
-            index = next((i for i in range(start, len(lines)) if anchor in lines[i]), None)
-            if index is None:
-                break
-            evidence.append([index + 1, lines[index].strip()])
-            start = index + 1
-        else:
-            result.append(dict(category=category, title=title, reason=reason, evidence=evidence))
-    return result
-
-
-def build_map(root, audit):
-    """Add source-backed observations to the legacy architecture map."""
-    tree = assemble_tree(root, audit)
-    behavior_paths = {check[3] for check in CHECKS}
-
-    def add_behavior(node):
-        if "children" in node:
-            count = sum(add_behavior(child) for child in node["children"].values())
-        else:
-            path = node["path"]
-            issues = []
-            if node["kind"] == "file" and path in behavior_paths:
-                issues = findings(path, (root / path).read_text(errors="replace").splitlines())
-            node["behavior"] = issues
-            count = len(issues)
-        node["behavior_count"] = count
-        return count
-
-    add_behavior(tree)
-    return {"root": tree, "rules": audit["rules"]}
-
-
-def render_html(data, template, output):
-    # Escaping '<' keeps data from ending the HTML script element.
-    payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(template.read_text().replace("<!-- AUDIT_JSON -->", payload, 1), encoding="utf-8")
-
-
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--canvas", action="store_true", help="Build the interactive directory canvas.")
     source = parser.add_mutually_exclusive_group()
@@ -111,6 +65,53 @@ def main():
         root = data["root"]
         print(f"{output.resolve()}: {len(audit['directories']):,} directories, {root['files']:,} files, "
               f"{root['findings']:,} layout findings, {root['behavior_count']} behavioral observations")
+
+
+def build_map(root: Path, audit: dict) -> dict:
+    """Add source-backed observations to the legacy architecture map."""
+    tree = assemble_tree(root, audit)
+    behavior_paths = {check[3] for check in CHECKS}
+
+    def add_behavior(node: dict) -> int:
+        if "children" in node:
+            count = sum(add_behavior(child) for child in node["children"].values())
+        else:
+            path = node["path"]
+            issues = []
+            if node["kind"] == "file" and path in behavior_paths:
+                issues = findings(path, (root / path).read_text(errors="replace").splitlines())
+            node["behavior"] = issues
+            count = len(issues)
+        node["behavior_count"] = count
+        return count
+
+    add_behavior(tree)
+    return {"root": tree, "rules": audit["rules"]}
+
+
+def findings(path: str, lines: list[str]) -> list[dict]:
+    result = []
+    for category, title, reason, owner, anchors in CHECKS:
+        if path != owner:
+            continue
+        evidence = []
+        start = 0
+        for anchor in anchors:
+            index = next((i for i in range(start, len(lines)) if anchor in lines[i]), None)
+            if index is None:
+                break
+            evidence.append([index + 1, lines[index].strip()])
+            start = index + 1
+        else:
+            result.append(dict(category=category, title=title, reason=reason, evidence=evidence))
+    return result
+
+
+def render_html(data: dict, template: Path, output: Path) -> None:
+    # Escaping '<' keeps data from ending the HTML script element.
+    payload = json.dumps(data, ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(template.read_text().replace("<!-- AUDIT_JSON -->", payload, 1), encoding="utf-8")
 
 
 if __name__ == "__main__":

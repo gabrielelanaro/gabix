@@ -18,6 +18,78 @@ MAX_KERNEL_SIZE = 16 * 1024 * 1024
 READY = b"GABIX LOADER READY"
 
 
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("uart", help="serial device, for example /dev/cu.usbserial-0001")
+    parser.add_argument("kernel")
+    parser.add_argument("--ready-timeout", type=float, default=30.0)
+    parser.add_argument("--result-timeout", type=float, default=10.0)
+    parser.add_argument("--chunk-size", type=int, default=4096)
+    parser.add_argument(
+        "--inter-byte-delay-us",
+        type=int,
+        default=0,
+        help="microseconds to wait between bytes; 500 is proven for the current Pi 2 debug loader",
+    )
+    parser.add_argument("--retries", type=int, default=3)
+    parser.add_argument("--wait-ready", action="store_true")
+    completion = parser.add_mutually_exclusive_group()
+    completion.add_argument(
+        "--wait-for-reboot",
+        action="store_true",
+        help="keep the UART open after UPLOAD OK and require a new loader-ready line",
+    )
+    completion.add_argument(
+        "--wait-for-user-ready",
+        action="store_true",
+        help="keep the UART open after UPLOAD OK and require the kernel user loader",
+    )
+    parser.add_argument("--reboot-timeout", type=float, default=15.0)
+    parser.add_argument("--user-ready-timeout", type=float, default=30.0)
+    args = parser.parse_args()
+    validate_transfer_options(
+        args.chunk_size, args.retries, args.inter_byte_delay_us
+    )
+
+    kernel = open(args.kernel, "rb").read()
+    upload = build_upload(kernel)
+    fd = open_uart(args.uart)
+    try:
+        if args.wait_ready:
+            print(f"waiting for loader on {args.uart}...", file=sys.stderr)
+            wait_for(fd, READY, args.ready_timeout)
+        for attempt in range(1, args.retries + 1):
+            print(
+                f"sending {len(kernel)}-byte kernel (attempt {attempt}/{args.retries})",
+                file=sys.stderr,
+            )
+            write_all(
+                fd,
+                upload,
+                args.chunk_size,
+                args.inter_byte_delay_us,
+            )
+            uploaded, result = wait_for_result(fd, args.result_timeout)
+            if uploaded:
+                if args.wait_for_reboot and not wait_for_reboot(
+                    fd, result, args.reboot_timeout
+                ):
+                    raise TimeoutError("timed out waiting for loader after reboot")
+                if args.wait_for_user_ready and not wait_for_marker_after(
+                    fd,
+                    result,
+                    after_marker=b"UPLOAD OK",
+                    marker=b"GABIX USER READY",
+                    timeout=args.user_ready_timeout,
+                ):
+                    raise TimeoutError("timed out waiting for kernel user loader")
+                return 0
+            print("loader rejected the upload; retrying complete image", file=sys.stderr)
+        return 1
+    finally:
+        os.close(fd)
+
+
 def build_upload(kernel: bytes) -> bytes:
     if not kernel or len(kernel) > MAX_KERNEL_SIZE:
         raise ValueError(f"kernel size must be 1..{MAX_KERNEL_SIZE} bytes")
@@ -93,6 +165,16 @@ def wait_for_result(
     raise TimeoutError("timed out waiting for upload result")
 
 
+def wait_for_reboot(fd: int, initial: bytes, timeout: float) -> bool:
+    return wait_for_marker_after(
+        fd,
+        initial,
+        after_marker=b"UPLOAD OK",
+        marker=b"GABIX LOADER READY",
+        timeout=timeout,
+    )
+
+
 def wait_for_marker_after(
     fd: int,
     initial: bytes,
@@ -120,16 +202,6 @@ def wait_for_marker_after(
             if len(received) > 8192:
                 del received[:-4096]
     return False
-
-
-def wait_for_reboot(fd: int, initial: bytes, timeout: float) -> bool:
-    return wait_for_marker_after(
-        fd,
-        initial,
-        after_marker=b"UPLOAD OK",
-        marker=b"GABIX LOADER READY",
-        timeout=timeout,
-    )
 
 
 def write_all(
@@ -169,78 +241,6 @@ def write_all(
     # tcdrain indefinitely after a large paced transfer.
     if not paced:
         termios.tcdrain(fd)
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("uart", help="serial device, for example /dev/cu.usbserial-0001")
-    parser.add_argument("kernel")
-    parser.add_argument("--ready-timeout", type=float, default=30.0)
-    parser.add_argument("--result-timeout", type=float, default=10.0)
-    parser.add_argument("--chunk-size", type=int, default=4096)
-    parser.add_argument(
-        "--inter-byte-delay-us",
-        type=int,
-        default=0,
-        help="microseconds to wait between bytes; 500 is proven for the current Pi 2 debug loader",
-    )
-    parser.add_argument("--retries", type=int, default=3)
-    parser.add_argument("--wait-ready", action="store_true")
-    completion = parser.add_mutually_exclusive_group()
-    completion.add_argument(
-        "--wait-for-reboot",
-        action="store_true",
-        help="keep the UART open after UPLOAD OK and require a new loader-ready line",
-    )
-    completion.add_argument(
-        "--wait-for-user-ready",
-        action="store_true",
-        help="keep the UART open after UPLOAD OK and require the kernel user loader",
-    )
-    parser.add_argument("--reboot-timeout", type=float, default=15.0)
-    parser.add_argument("--user-ready-timeout", type=float, default=30.0)
-    args = parser.parse_args()
-    validate_transfer_options(
-        args.chunk_size, args.retries, args.inter_byte_delay_us
-    )
-
-    kernel = open(args.kernel, "rb").read()
-    upload = build_upload(kernel)
-    fd = open_uart(args.uart)
-    try:
-        if args.wait_ready:
-            print(f"waiting for loader on {args.uart}...", file=sys.stderr)
-            wait_for(fd, READY, args.ready_timeout)
-        for attempt in range(1, args.retries + 1):
-            print(
-                f"sending {len(kernel)}-byte kernel (attempt {attempt}/{args.retries})",
-                file=sys.stderr,
-            )
-            write_all(
-                fd,
-                upload,
-                args.chunk_size,
-                args.inter_byte_delay_us,
-            )
-            uploaded, result = wait_for_result(fd, args.result_timeout)
-            if uploaded:
-                if args.wait_for_reboot and not wait_for_reboot(
-                    fd, result, args.reboot_timeout
-                ):
-                    raise TimeoutError("timed out waiting for loader after reboot")
-                if args.wait_for_user_ready and not wait_for_marker_after(
-                    fd,
-                    result,
-                    after_marker=b"UPLOAD OK",
-                    marker=b"GABIX USER READY",
-                    timeout=args.user_ready_timeout,
-                ):
-                    raise TimeoutError("timed out waiting for kernel user loader")
-                return 0
-            print("loader rejected the upload; retrying complete image", file=sys.stderr)
-        return 1
-    finally:
-        os.close(fd)
 
 
 if __name__ == "__main__":

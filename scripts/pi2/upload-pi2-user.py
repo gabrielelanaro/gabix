@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Upload one userspace ELF to a running Gabix Pi 2 development kernel."""
 
+from __future__ import annotations
+from types import ModuleType
 import argparse
 import importlib.util
 import os
@@ -13,14 +15,6 @@ USER_READY = b"GABIX USER READY"
 LOADER_READY = b"GABIX LOADER READY"
 USER_UPLOAD_OK = b"USER UPLOAD OK"
 USER_UPLOAD_FAILED = b"USER UPLOAD FAILED"
-
-
-def load_transport():
-    path = Path(__file__).with_name("upload-pi2-kernel.py")
-    spec = importlib.util.spec_from_file_location("pi2_uart_transport", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def main() -> int:
@@ -91,6 +85,16 @@ def main() -> int:
         return 1
     finally:
         os.close(fd)
+
+
+def load_transport() -> ModuleType:
+    path = Path(__file__).with_name("upload-pi2-kernel.py")
+    spec = importlib.util.spec_from_file_location("pi2_uart_transport", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("Cannot load the Pi management helper")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 if __name__ == "__main__":

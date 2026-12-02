@@ -7,16 +7,19 @@ SECTOR_SIZE = 512
 FAT32_EOF = 0x0FFFFFF8
 
 
-def fat_chain(fat: bytes, start: int) -> list[int]:
-    clusters: list[int] = []
-    cluster = start
-    while 2 <= cluster < FAT32_EOF and cluster not in clusters:
-        clusters.append(cluster)
-        next_cluster = struct.unpack_from("<I", fat, cluster * 4)[0] & 0x0FFFFFFF
-        if next_cluster >= FAT32_EOF:
-            return clusters
-        cluster = next_cluster
-    raise ValueError("broken FAT32 cluster chain")
+def read_file(image: mmap.mmap, short_name: bytes) -> bytes:
+    _, data_offset, cluster_size, size, clusters = locate_file(image, short_name)
+    contents = bytearray()
+    for cluster in clusters:
+        start = data_offset + (cluster - 2) * cluster_size
+        contents.extend(image[start : start + cluster_size])
+        if len(contents) >= size:
+            break
+    if len(contents) < size:
+        raise ValueError(
+            f"{short_name.decode('ascii', errors='replace')} is truncated"
+        )
+    return bytes(contents[:size])
 
 
 def locate_file(
@@ -79,16 +82,13 @@ def locate_file(
     )
 
 
-def read_file(image: mmap.mmap, short_name: bytes) -> bytes:
-    _, data_offset, cluster_size, size, clusters = locate_file(image, short_name)
-    contents = bytearray()
-    for cluster in clusters:
-        start = data_offset + (cluster - 2) * cluster_size
-        contents.extend(image[start : start + cluster_size])
-        if len(contents) >= size:
-            break
-    if len(contents) < size:
-        raise ValueError(
-            f"{short_name.decode('ascii', errors='replace')} is truncated"
-        )
-    return bytes(contents[:size])
+def fat_chain(fat: bytes, start: int) -> list[int]:
+    clusters: list[int] = []
+    cluster = start
+    while 2 <= cluster < FAT32_EOF and cluster not in clusters:
+        clusters.append(cluster)
+        next_cluster = struct.unpack_from("<I", fat, cluster * 4)[0] & 0x0FFFFFFF
+        if next_cluster >= FAT32_EOF:
+            return clusters
+        cluster = next_cluster
+    raise ValueError("broken FAT32 cluster chain")

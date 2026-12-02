@@ -1,5 +1,11 @@
 """Flag Rust declarations whose workspace callers need less than public visibility."""
 
+from __future__ import annotations
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tree_sitter import Node, Parser
 import argparse
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -28,34 +34,67 @@ class Module:
     inline: tuple[str, ...]
     package: Path | None
 
-    def can_access_private(self, declaration):
+    def can_access_private(self, declaration: Module) -> bool:
         return (self.path == declaration.path
                 and self.inline[:len(declaration.inline)] == declaration.inline)
 
 
-def text(node):
-    return node.text.decode("utf-8").removeprefix("r#")
+def main() -> bool:
+    cli = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Matches Rust identifiers conservatively across Git-visible source and tests. "
+               "The report is workspace-scoped and does not measure downstream public compatibility.",
+    )
+    cli.add_argument("--root", type=Path, default=ROOT)
+    cli.add_argument("--json", action="store_true", help="Report machine-readable findings.")
+    args = cli.parse_args()
+    try:
+        from tree_sitter_languages import get_parser
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            parser = get_parser("rust")
+        result = lint(args.root.resolve(), parser)
+    except ImportError:
+        cli.error("install tree-sitter==0.21.3 and tree-sitter-languages==1.10.2")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        cli.error(str(error))
+    findings = result["findings"]
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        for finding in findings:
+            print("{path}:{line}: {name}: use {suggested_visibility}".format(**finding))
+        counts = result["counts"]
+        print(f"{len(findings)} findings across {result['rust_files']} Rust files "
+              f"({counts.get('private', 0)} private, {counts.get('pub(crate)', 0)} pub(crate)).")
+        for path in result["partial_files"]:
+            print(f"{path}: declarations skipped after a parser error")
+    return bool(findings)
 
 
-def exported(node):
-    sibling = node.prev_named_sibling
-    while sibling and sibling.type in {"attribute_item", "line_comment", "block_comment"}:
-        if sibling.type == "attribute_item":
-            names = {text(child) for child in identifiers(sibling)}
-            if names & EXPORTED_ATTRIBUTES:
-                return True
-        sibling = sibling.prev_named_sibling
-    return False
+def lint(root: Path, parser: Parser) -> dict:
+    declarations, uses, public_types, reexports, parsed, partial = inventory(root, parser)
+    findings = []
+    for name, kind, module, line in declarations:
+        if name in reexports or kind in TYPE_DECLARATIONS and name in public_types:
+            continue
+        references = uses[name]
+        if any(scope.package != module.package for scope in references):
+            continue
+        visibility = "private" if all(scope.can_access_private(module) for scope in references) else "pub(crate)"
+        findings.append({
+            "path": module.path.as_posix(), "line": line, "name": "::".join((*module.inline, name)),
+            "kind": kind, "suggested_visibility": visibility,
+        })
+    return {
+        "rust_files": parsed, "public_declarations": len(declarations),
+        "partial_files": partial,
+        "counts": dict(Counter(item["suggested_visibility"] for item in findings)), "findings": findings,
+    }
 
 
-def identifiers(node):
-    if node.type in IDENTIFIERS:
-        yield node
-    for child in node.named_children:
-        yield from identifiers(child)
-
-
-def inventory(root, parser):
+def inventory(root: Path, parser: Parser) -> tuple[list[tuple[str, str, Module, int]], dict[str, set[Module]], set[str], set[str], int, list[str]]:
     manifest = tomllib.loads((root / "Cargo.toml").read_text())
     packages = [
         path.relative_to(root) for member in manifest["workspace"]["members"]
@@ -129,59 +168,26 @@ def inventory(root, parser):
     return declarations, uses, public_types, reexports, parsed, partial
 
 
-def lint(root, parser):
-    declarations, uses, public_types, reexports, parsed, partial = inventory(root, parser)
-    findings = []
-    for name, kind, module, line in declarations:
-        if name in reexports or kind in TYPE_DECLARATIONS and name in public_types:
-            continue
-        references = uses[name]
-        if any(scope.package != module.package for scope in references):
-            continue
-        visibility = "private" if all(scope.can_access_private(module) for scope in references) else "pub(crate)"
-        findings.append({
-            "path": module.path.as_posix(), "line": line, "name": "::".join((*module.inline, name)),
-            "kind": kind, "suggested_visibility": visibility,
-        })
-    return {
-        "rust_files": parsed, "public_declarations": len(declarations),
-        "partial_files": partial,
-        "counts": dict(Counter(item["suggested_visibility"] for item in findings)), "findings": findings,
-    }
+def text(node: Node) -> str:
+    return node.text.decode("utf-8").removeprefix("r#")
 
 
-def main():
-    cli = argparse.ArgumentParser(
-        description=__doc__,
-        epilog="Matches Rust identifiers conservatively across Git-visible source and tests. "
-               "The report is workspace-scoped and does not measure downstream public compatibility.",
-    )
-    cli.add_argument("--root", type=Path, default=ROOT)
-    cli.add_argument("--json", action="store_true", help="Report machine-readable findings.")
-    args = cli.parse_args()
-    try:
-        from tree_sitter_languages import get_parser
+def exported(node: Node) -> bool:
+    sibling = node.prev_named_sibling
+    while sibling and sibling.type in {"attribute_item", "line_comment", "block_comment"}:
+        if sibling.type == "attribute_item":
+            names = {text(child) for child in identifiers(sibling)}
+            if names & EXPORTED_ATTRIBUTES:
+                return True
+        sibling = sibling.prev_named_sibling
+    return False
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            parser = get_parser("rust")
-        result = lint(args.root.resolve(), parser)
-    except ImportError:
-        cli.error("install tree-sitter==0.21.3 and tree-sitter-languages==1.10.2")
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        cli.error(str(error))
-    findings = result["findings"]
-    if args.json:
-        print(json.dumps(result, indent=2))
-    else:
-        for finding in findings:
-            print("{path}:{line}: {name}: use {suggested_visibility}".format(**finding))
-        counts = result["counts"]
-        print(f"{len(findings)} findings across {result['rust_files']} Rust files "
-              f"({counts.get('private', 0)} private, {counts.get('pub(crate)', 0)} pub(crate)).")
-        for path in result["partial_files"]:
-            print(f"{path}: declarations skipped after a parser error")
-    return bool(findings)
+
+def identifiers(node: Node) -> Iterator[Node]:
+    if node.type in IDENTIFIERS:
+        yield node
+    for child in node.named_children:
+        yield from identifiers(child)
 
 
 if __name__ == "__main__":

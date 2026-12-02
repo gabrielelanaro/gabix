@@ -2,6 +2,7 @@
 
 import argparse
 import binascii
+from collections.abc import Sequence
 from pathlib import Path
 import struct
 
@@ -10,7 +11,20 @@ NONE = 0xFFFFFFFF
 MAX_KERNEL = 16 * 1024 * 1024
 
 
-def boot_record(kernel, active=0, pending=NONE, copies=None):
+def create_partition(kernel_path: Path, output_path: Path) -> None:
+    kernel = kernel_path.read_bytes()
+    record = boot_record(kernel)
+    with output_path.open("xb") as output:
+        output.truncate(COUNT * 512)
+        output.write(record)
+        for field in (16, 40):
+            sector = struct.unpack_from("<Q", record, field)[0]
+            output.seek(sector * 512)
+            output.write(kernel)
+
+
+def boot_record(kernel: bytes, active: int = 0, pending: int = NONE,
+                copies: Sequence[tuple[int, int, int, int]] | None = None) -> bytes:
     if not 0 < len(kernel) <= MAX_KERNEL:
         raise ValueError("Kernel exceeds the current executable-size limit")
     record = bytearray(512)
@@ -28,20 +42,9 @@ def boot_record(kernel, active=0, pending=NONE, copies=None):
     return bytes(record)
 
 
-def create_partition(args):
-    kernel = args.kernel.read_bytes()
-    record = boot_record(kernel)
-    with args.output.open("xb") as output:
-        output.truncate(COUNT * 512)
-        output.write(record)
-        for field in (16, 40):
-            sector = struct.unpack_from("<Q", record, field)[0]
-            output.seek(sector * 512)
-            output.write(kernel)
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("kernel", type=Path)
     parser.add_argument("output", type=Path)
-    create_partition(parser.parse_args())
+    args = parser.parse_args()
+    create_partition(args.kernel, args.output)

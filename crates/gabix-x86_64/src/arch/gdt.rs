@@ -97,6 +97,6 @@ pub(crate) fn set_rsp0(rsp: u64) {
     // CPU only on the next ring transition, which is after this function
     // returns. Mutating the static here is safe.
     unsafe {
-        (*(&raw mut TSS)).privilege_stack_table[0] = VirtAddr::new(rsp);
+        (*core::ptr::addr_of_mut!(TSS)).privilege_stack_table[0] = VirtAddr::new(rsp);
     }
 }

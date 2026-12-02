@@ -13,6 +13,39 @@ SERVER_IP = bytes([10, 0, 2, 2])
 LEASE_IP = bytes([10, 0, 2, 15])
 
 
+def run(socket_path: Path) -> None:
+    socket_path.unlink(missing_ok=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(str(socket_path))
+        listener.listen(1)
+        with listener.accept()[0] as connection:
+            discover = receive_dhcp(connection, 1)
+            send_frame(connection, udp_frame(reply_payload(discover, 2)))
+            request = receive_dhcp(connection, 3)
+            send_frame(connection, udp_frame(reply_payload(request, 5)))
+            while connection.recv(4096):
+                pass
+
+
+def receive_dhcp(connection: socket.socket, expected_type: int) -> bytes:
+    while True:
+        frame = receive_frame(connection)
+        if len(frame) < 42 or frame[12:14] != b"\x08\x00" or frame[23] != 17:
+            continue
+        ip_length = struct.unpack("!H", frame[16:18])[0]
+        udp = frame[34 : 14 + ip_length]
+        if len(udp) < 8 or udp[:4] != struct.pack("!HH", 68, 67):
+            continue
+        payload = udp[8:]
+        if dhcp_message_type(payload) == expected_type:
+            return payload
+
+
+def receive_frame(connection: socket.socket) -> bytes:
+    length = struct.unpack("!I", receive_exact(connection, 4))[0]
+    return receive_exact(connection, length)
+
+
 def receive_exact(connection: socket.socket, length: int) -> bytes:
     data = bytearray()
     while len(data) < length:
@@ -21,20 +54,6 @@ def receive_exact(connection: socket.socket, length: int) -> bytes:
             raise ConnectionError("QEMU disconnected during DHCP exchange")
         data.extend(chunk)
     return bytes(data)
-
-
-def receive_frame(connection: socket.socket) -> bytes:
-    length = struct.unpack("!I", receive_exact(connection, 4))[0]
-    return receive_exact(connection, length)
-
-
-def checksum(data: bytes) -> int:
-    if len(data) % 2:
-        data += b"\0"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return (~total) & 0xFFFF
 
 
 def dhcp_message_type(payload: bytes) -> int | None:
@@ -57,20 +76,6 @@ def dhcp_message_type(payload: bytes) -> int | None:
         if code == 53 and length == 1:
             return value[0]
     return None
-
-
-def receive_dhcp(connection: socket.socket, expected_type: int) -> bytes:
-    while True:
-        frame = receive_frame(connection)
-        if len(frame) < 42 or frame[12:14] != b"\x08\x00" or frame[23] != 17:
-            continue
-        ip_length = struct.unpack("!H", frame[16:18])[0]
-        udp = frame[34 : 14 + ip_length]
-        if len(udp) < 8 or udp[:4] != struct.pack("!HH", 68, 67):
-            continue
-        payload = udp[8:]
-        if dhcp_message_type(payload) == expected_type:
-            return payload
 
 
 def reply_payload(request: bytes, message_type: int) -> bytes:
@@ -121,22 +126,17 @@ def udp_frame(payload: bytes) -> bytes:
     return bytes([255] * 6) + SERVER_MAC + b"\x08\x00" + ip + udp
 
 
+def checksum(data: bytes | bytearray) -> int:
+    if len(data) % 2:
+        data += b"\0"
+    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total & 0xFFFF) + (total >> 16)
+    return (~total) & 0xFFFF
+
+
 def send_frame(connection: socket.socket, frame: bytes) -> None:
     connection.sendall(struct.pack("!I", len(frame)) + frame)
-
-
-def run(socket_path: Path) -> None:
-    socket_path.unlink(missing_ok=True)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind(str(socket_path))
-        listener.listen(1)
-        with listener.accept()[0] as connection:
-            discover = receive_dhcp(connection, 1)
-            send_frame(connection, udp_frame(reply_payload(discover, 2)))
-            request = receive_dhcp(connection, 3)
-            send_frame(connection, udp_frame(reply_payload(request, 5)))
-            while connection.recv(4096):
-                pass
 
 
 if __name__ == "__main__":

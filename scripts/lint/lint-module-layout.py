@@ -1,4 +1,9 @@
 """Check file-backed Rust modules in every workspace target."""
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tree_sitter import Node, Parser
 import argparse
 import json
 import re
@@ -14,13 +19,44 @@ from architecture_browser.symbols import rust_parser
 SUBSYSTEMS = frozenset("debug display firmware gpu interrupt mmc net pci reset rng serial timer usb virtio watchdog wifi".split())
 
 
-def check(src, targets, parser, check_names, *, scan_orphans=True):
+def main() -> None:
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--subsystems", action="store_true")
+    options = args.parse_args()
+    parser = rust_parser()
+    if parser is None:
+        sys.exit("Install tree-sitter==0.21.3 and tree-sitter-languages to check module layout.")
+    root = Path(__file__).resolve().parents[2]
+    os.chdir(root)
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--offline", "--no-deps", "--format-version=1"], cwd=root))
+    errors = []
+    source_roots = []
+    cargo_targets = set()
+    for package in metadata["packages"]:
+        src = Path(package["manifest_path"]).parent.relative_to(root) / "src"
+        targets = [Path(t["src_path"]).relative_to(root) for t in package["targets"]]
+        source_roots.append(src)
+        cargo_targets.update(targets)
+        errors.extend(check(src, targets, parser, options.subsystems))
+    # Standalone rustc fixtures and probes have no Cargo target declarations.
+    files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others",
+                                     "--exclude-standard", "--", "*.rs"])
+    standalone = [Path(os.fsdecode(name)) for name in files.split(b"\0") if name]
+    standalone = [p for p in standalone if p.is_file() and p not in cargo_targets
+                  and not any(p.is_relative_to(src) for src in source_roots)]
+    errors.extend(check(Path("."), standalone, parser, False, scan_orphans=False))
+    if errors:
+        sys.exit("\n".join(dict.fromkeys(errors)))
+
+
+def check(src: Path, targets: list[Path], parser: Parser, check_names: bool, *, scan_orphans: bool=True) -> list[str]:
     directory = src / "drivers"
     errors = []
     visited = set()
     contexts = set()
 
-    def visit(path, children):
+    def visit(path: Path, children: Path) -> None:
         path = Path(os.path.normpath(path))
         key = path, children
         if key in contexts:
@@ -33,7 +69,7 @@ def check(src, targets, parser, check_names, *, scan_orphans=True):
         visited.add(path)
         root = parser.parse(path.read_bytes()).root_node
 
-        def scope(node, folder, attribute_base):
+        def scope(node: Node, folder: Path, attribute_base: Path) -> None:
             override = None
             for item in node.named_children:
                 if item.type in {"line_comment", "block_comment"}:
@@ -57,7 +93,11 @@ def check(src, targets, parser, check_names, *, scan_orphans=True):
                     if item.named_child_count:
                         scope(item, folder, attribute_base)
                     continue
-                name = item.child_by_field_name("name").text.decode().removeprefix("r#")
+                identifier = item.child_by_field_name("name")
+                if identifier is None:
+                    errors.append(f"{path}:{item.start_point[0] + 1}: missing module name")
+                    continue
+                name = identifier.text.decode().removeprefix("r#")
                 location = f"{path}:{item.start_point[0] + 1}"
                 if check_names and folder == directory and name not in SUBSYSTEMS:
                     errors.append(f"{location}: drivers::{name} needs a subsystem. Select an existing "
@@ -90,37 +130,6 @@ def check(src, targets, parser, check_names, *, scan_orphans=True):
         for path in sorted(set(src.rglob("*.rs")) - visited):
             errors.append(f"{path}: file has no matching module declaration in its parent")
     return errors
-
-
-def main():
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--subsystems", action="store_true")
-    options = args.parse_args()
-    parser = rust_parser()
-    if parser is None:
-        sys.exit("Install tree-sitter==0.21.3 and tree-sitter-languages to check module layout.")
-    root = Path(__file__).resolve().parents[2]
-    os.chdir(root)
-    metadata = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--offline", "--no-deps", "--format-version=1"], cwd=root))
-    errors = []
-    source_roots = []
-    cargo_targets = set()
-    for package in metadata["packages"]:
-        src = Path(package["manifest_path"]).parent.relative_to(root) / "src"
-        targets = [Path(t["src_path"]).relative_to(root) for t in package["targets"]]
-        source_roots.append(src)
-        cargo_targets.update(targets)
-        errors.extend(check(src, targets, parser, options.subsystems))
-    # Standalone rustc fixtures and probes have no Cargo target declarations.
-    files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others",
-                                     "--exclude-standard", "--", "*.rs"])
-    standalone = [Path(os.fsdecode(name)) for name in files.split(b"\0") if name]
-    standalone = [p for p in standalone if p.is_file() and p not in cargo_targets
-                  and not any(p.is_relative_to(src) for src in source_roots)]
-    errors.extend(check(Path("."), standalone, parser, False, scan_orphans=False))
-    if errors:
-        sys.exit("\n".join(dict.fromkeys(errors)))
 
 
 if __name__ == "__main__":

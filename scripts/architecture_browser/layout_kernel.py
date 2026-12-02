@@ -1,5 +1,6 @@
 """Placement policy for gabix kernel packages. All outputs describe proposed ownership."""
 
+from __future__ import annotations
 import json
 import posixpath
 import re
@@ -35,7 +36,7 @@ _driver_consumers = {}
 _manifest_errors = {}
 
 
-def prepare(root: Path, paths: list[str]):
+def prepare(root: Path, paths: list[str]) -> None:
     """Read manifest ownership and literal include edges from this checkout."""
     global _root_x86_package
     _probe_sources.clear()
@@ -46,19 +47,19 @@ def prepare(root: Path, paths: list[str]):
     _manifest_errors.clear()
     files = set(paths)
 
-    def read(path):
-        file = root / path
-        if (path not in files or file.is_symlink() or not file.is_file()
-                or not file.resolve().is_relative_to(root.resolve())):
-            return ""
-        return file.read_text(errors="replace")
-
-    def parse_manifest(path):
+    def parse_manifest(path: str) -> dict:
         try:
             return tomllib.loads(read(path))
         except tomllib.TOMLDecodeError as error:
             _manifest_errors[path] = str(error)
             return {}
+
+    def read(path: str) -> str:
+        file = root / path
+        if (path not in files or file.is_symlink() or not file.is_file()
+                or not file.resolve().is_relative_to(root.resolve())):
+            return ""
+        return file.read_text(errors="replace")
 
     manifest = parse_manifest("Cargo.toml")
     _root_x86_package = "package" in manifest and "x86_64" in manifest.get("dependencies", {})
@@ -102,49 +103,7 @@ def prepare(root: Path, paths: list[str]):
                 _driver_consumers.setdefault(module, set()).add(path)
 
 
-def result(owner, destination, status="covered", findings=None):
-    return dict(owner=owner, destination=destination, status=status, findings=findings or [])
-
-
-def finding(owner, destination, rule, reason, evidence, line=None):
-    issue = dict(rule=rule, reason=reason, evidence=evidence, destination=destination)
-    if line:
-        issue["line"] = line
-    return result(owner, destination, "finding", [issue])
-
-
-def first_line(source, pattern):
-    return next((n for n, text in enumerate(source.splitlines(), 1) if re.search(pattern, text)), None)
-
-
-def core_dependency_edges(path, source):
-    """Report ordinary Cargo path dependencies, including target-qualified sections."""
-    try:
-        manifest = tomllib.loads(source)
-    except tomllib.TOMLDecodeError:
-        return result("Shared kernel manifest requires TOML review", path, "review")
-    sections = [("", manifest)]
-    sections.extend((f"target.{selector}.", table) for selector, table in manifest.get("target", {}).items())
-    findings = []
-    for prefix, table in sections:
-        for group in ("dependencies", "build-dependencies"):
-            for alias, declaration in table.get(group, {}).items():
-                if not isinstance(declaration, dict) or not isinstance(declaration.get("path"), str):
-                    continue
-                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), declaration["path"]))
-                if resolved not in {package.rstrip("/") for package in (*ARM_PACKAGES, X86)} and not (
-                    resolved == "." and _root_x86_package
-                ):
-                    continue
-                findings.append(dict(rule="kernel.core-target-dependency", destination=path,
-                                     reason="Shared kernel code declares a dependency on target-owned code. Move its portable contract into the shared crate and implement the adapter in the target.",
-                                     evidence=f'[{prefix}{group}] {alias}: path={declaration["path"]!r} resolves to {resolved}/Cargo.toml'))
-    if findings:
-        return result("shared kernel package", path, "finding", findings)
-    return result("shared kernel package", path)
-
-
-def classify(path: str, source: str):
+def classify(path: str, source: str) -> dict | None:
     if path in _manifest_errors:
         return result(f"Package manifest requires TOML review ({_manifest_errors[path]})", path, "review")
     if path == "Cargo.toml" and _root_x86_package:
@@ -250,3 +209,45 @@ def classify(path: str, source: str):
                 break
         return result(owner, path)
     return None
+
+
+def finding(owner: str, destination: str, rule: str, reason: str, evidence: str, line: int | None=None) -> dict:
+    issue: dict[str, str | int] = dict(rule=rule, reason=reason, evidence=evidence, destination=destination)
+    if line:
+        issue["line"] = line
+    return result(owner, destination, "finding", [issue])
+
+
+def first_line(source: str, pattern: str) -> int | None:
+    return next((n for n, text in enumerate(source.splitlines(), 1) if re.search(pattern, text)), None)
+
+
+def core_dependency_edges(path: str, source: str) -> dict:
+    """Report ordinary Cargo path dependencies, including target-qualified sections."""
+    try:
+        manifest = tomllib.loads(source)
+    except tomllib.TOMLDecodeError:
+        return result("Shared kernel manifest requires TOML review", path, "review")
+    sections = [("", manifest)]
+    sections.extend((f"target.{selector}.", table) for selector, table in manifest.get("target", {}).items())
+    findings = []
+    for prefix, table in sections:
+        for group in ("dependencies", "build-dependencies"):
+            for alias, declaration in table.get(group, {}).items():
+                if not isinstance(declaration, dict) or not isinstance(declaration.get("path"), str):
+                    continue
+                resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), declaration["path"]))
+                if resolved not in {package.rstrip("/") for package in (*ARM_PACKAGES, X86)} and not (
+                    resolved == "." and _root_x86_package
+                ):
+                    continue
+                findings.append(dict(rule="kernel.core-target-dependency", destination=path,
+                                     reason="Shared kernel code declares a dependency on target-owned code. Move its portable contract into the shared crate and implement the adapter in the target.",
+                                     evidence=f'[{prefix}{group}] {alias}: path={declaration["path"]!r} resolves to {resolved}/Cargo.toml'))
+    if findings:
+        return result("shared kernel package", path, "finding", findings)
+    return result("shared kernel package", path)
+
+
+def result(owner: str, destination: str, status: str="covered", findings: list[dict] | None=None) -> dict:
+    return dict(owner=owner, destination=destination, status=status, findings=findings or [])

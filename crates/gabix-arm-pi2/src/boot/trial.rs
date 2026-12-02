@@ -73,7 +73,7 @@ pub(crate) struct KernelTarget {
 }
 
 impl KernelTarget {
-    pub fn select(card: &mut SharedCard, length: u32) -> Option<Self> {
+    pub(crate) fn select(card: &mut SharedCard, length: u32) -> Option<Self> {
         let (record_sector, record) = read_partition_record(card, None)?;
         let (index, offset) = record.inactive_target(length)?;
         Some(Self {

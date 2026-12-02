@@ -1,8 +1,9 @@
 """Shared caller-before-callee rule for same-file Rust and Python calls."""
+from __future__ import annotations
 from collections import defaultdict
 
 
-def violations(graph):
+def violations(graph: dict) -> list[tuple[str, int, str, int, str]]:
     nodes = {node['id']: node for node in graph['nodes'] if 'line' in node}
     calls = defaultdict(set)
     for edge in graph['edges']:
@@ -20,7 +21,7 @@ def violations(graph):
     return sorted(findings)
 
 
-def reaches(calls, start, goal):
+def reaches(calls: dict[str, set[str]], start: str, goal: str) -> bool:
     pending = [start]
     seen = set()
     while pending:

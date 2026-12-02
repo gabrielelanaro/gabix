@@ -129,7 +129,7 @@ fn load(bytes: &[u8]) -> Option<u32> {
     unsafe { user::load_elf_image(elf) }
 }
 
-pub fn running() -> bool {
+pub(crate) fn running() -> bool {
     unsafe { matches!((*core::ptr::addr_of!(UPLOAD)).state, State::Running) }
 }
 

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Upload ARM user executables into RAM and report each exit status over Wi-Fi."""
+from __future__ import annotations
+import socket
+from typing import Protocol
 import argparse
 import binascii
 import importlib.util
@@ -11,6 +14,8 @@ import struct
 import time
 
 spec = importlib.util.spec_from_file_location("management", Path(__file__).with_name("pi2-manage.py"))
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the Pi management helper")
 management = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(management)
 
@@ -18,30 +23,11 @@ BEGIN, WRITE, START, RESULT = range(24, 28)
 MAX_IMAGE = 512 * 1024
 
 
-def start(pi, path):
-    image = path.read_bytes()
-    if not image.startswith(b"\x7fELF") or len(image) > MAX_IMAGE:
-        raise ValueError("Expected an ARM ELF executable of at most 512 KiB")
-    session = secrets.randbelow(0xffffffff) + 1
-    exchange = management.client.exchange
-    exchange(pi.connection, session, BEGIN, len(image), binascii.crc32(image))
-    for offset in range(0, len(image), 512):
-        exchange(pi.connection, session, WRITE, offset, payload=image[offset:offset + 512])
-    exchange(pi.connection, session, START)
-    return session
+class PiConnection(Protocol):
+    connection: socket.socket
 
 
-def wait_for_exit(pi, session, timeout=15):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = management.client.exchange(pi.connection, session, RESULT)
-        if result:
-            return struct.unpack("<I", result)[0]
-        time.sleep(0.05)
-    raise TimeoutError(f"No exit status from user session {session}")
-
-
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path, nargs="+")
     parser.add_argument("--address", default="gabix-pi2.local")
@@ -68,6 +54,29 @@ def main():
                               "kernel_crc32": status["kernel_crc32"], "exit": code}), flush=True)
     finally:
         pi.connection.close()
+
+
+def start(pi: PiConnection, path: Path) -> int:
+    image = path.read_bytes()
+    if not image.startswith(b"\x7fELF") or len(image) > MAX_IMAGE:
+        raise ValueError("Expected an ARM ELF executable of at most 512 KiB")
+    session = secrets.randbelow(0xffffffff) + 1
+    exchange = management.client.exchange
+    exchange(pi.connection, session, BEGIN, len(image), binascii.crc32(image))
+    for offset in range(0, len(image), 512):
+        exchange(pi.connection, session, WRITE, offset, payload=image[offset:offset + 512])
+    exchange(pi.connection, session, START)
+    return session
+
+
+def wait_for_exit(pi: PiConnection, session: int, timeout: float=15) -> int:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = management.client.exchange(pi.connection, session, RESULT)
+        if result:
+            return struct.unpack("<I", result)[0]
+        time.sleep(0.05)
+    raise TimeoutError(f"No exit status from user session {session}")
 
 
 if __name__ == "__main__":

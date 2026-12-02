@@ -2,7 +2,7 @@
 
 pub mod boot;
 pub mod context;
-pub mod gdt;
+pub(crate) mod gdt;
 pub mod interrupts;
 pub mod paging;
 pub mod syscall;

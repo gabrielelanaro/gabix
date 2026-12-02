@@ -14,13 +14,4 @@ The build also requires your Wi-Fi configuration in `~/.config/gabix/pi2-wifi.js
 
 ## Lint
 
-Run `sh scripts/lint/run.sh` for the full suite, `--python` for Python only, or `--function-order` for both languages’ layout checks. Python files are type-checked with `ty` (installed directly or via `uvx`). Rust layout uses the rustc call graph; Python layout checks direct calls to same-file functions and methods. Put callers above callees; mutual recursion is exempt.
-
-For an isolated environment with the optional parser and browser dependencies:
-
-```sh
-uv venv --python 3.11 .venv
-. .venv/bin/activate
-uv pip install ty==1.0.0 tree-sitter==0.21.3 tree-sitter-languages==1.10.2 websockets==15.0.1
-sh scripts/lint/run.sh
-```
+Run `sh scripts/lint/run.sh`.

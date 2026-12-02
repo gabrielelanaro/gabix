@@ -6,16 +6,6 @@ import sys
 from pathlib import Path
 
 
-def receive_exact(connection: socket.socket, length: int) -> bytes:
-    data = b""
-    while len(data) < length:
-        chunk = connection.recv(length - len(data))
-        if not chunk:
-            raise EOFError("QEMU disconnected")
-        data += chunk
-    return data
-
-
 def run(socket_path: Path) -> None:
     socket_path.unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
@@ -31,6 +21,16 @@ def run(socket_path: Path) -> None:
             ):
                 raise RuntimeError(f"unexpected Ethernet frame: {frame[:32].hex()}")
             print("[peer] ARM Ethernet frame received")
+
+
+def receive_exact(connection: socket.socket, length: int) -> bytes:
+    data = b""
+    while len(data) < length:
+        chunk = connection.recv(length - len(data))
+        if not chunk:
+            raise EOFError("QEMU disconnected")
+        data += chunk
+    return data
 
 
 if __name__ == "__main__":

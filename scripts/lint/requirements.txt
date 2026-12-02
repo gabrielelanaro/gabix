@@ -1,0 +1,5 @@
+ruff==0.17.6
+ty==1.0.0
+tree-sitter==0.21.3
+tree-sitter-languages==1.10.2
+websockets==15.0.1

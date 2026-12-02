@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Read Pi status/logs or reboot through authenticated UDP management."""
 
+from __future__ import annotations
+from collections.abc import Iterator
 import argparse
 import binascii
 import importlib.util
@@ -13,22 +15,41 @@ import struct
 spec = importlib.util.spec_from_file_location(
     "transfer", Path(__file__).with_name("pi2-sd-transfer.py")
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the Pi management helper")
 client = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client)
 
 
 class Pi:
-    def __init__(self, address):
+    def __init__(self, address: str) -> None:
         self.connection = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.connection.connect((address, 5556))
         self.session = secrets.randbelow(0xFFFFFFFF) + 1
 
-    def request(self, operation, argument=0, value=0):
-        return client.exchange(
-            self.connection, self.session, operation, argument, value
-        )
+    def logs(self, limit: int=128) -> Iterator[dict]:
+        status = self.status()
+        first = max(status["oldest_log"], status["newest_log"] - limit + 1)
+        for sequence in range(first, status["newest_log"] + 1):
+            b = self.request(12, sequence & 0xFFFFFFFF, sequence >> 32)
+            if (
+                len(b) != 512
+                or b[:8] != b"GBXLOG01"
+                or binascii.crc32(b[:508]) != struct.unpack_from("<I", b, 508)[0]
+            ):
+                raise ValueError(f"Invalid log record {sequence}")
+            number, boot, milliseconds = struct.unpack_from("<QQQ", b, 8)
+            length = struct.unpack_from("<H", b, 32)[0]
+            if number != sequence or length > 468:
+                raise ValueError("Log record bounds mismatch")
+            yield {
+                "sequence": number,
+                "boot": boot,
+                "uptime_ms": milliseconds,
+                "text": b[40 : 40 + length].decode("utf-8", errors="replace"),
+            }
 
-    def status(self):
+    def status(self) -> dict:
         b = self.request(11)
         if len(b) != 176 or struct.unpack_from("<I", b)[0] != 1:
             raise ValueError("Unknown status format")
@@ -97,33 +118,16 @@ class Pi:
             result["pending_copy"] = None
         return result
 
-    def logs(self, limit=128):
-        status = self.status()
-        first = max(status["oldest_log"], status["newest_log"] - limit + 1)
-        for sequence in range(first, status["newest_log"] + 1):
-            b = self.request(12, sequence & 0xFFFFFFFF, sequence >> 32)
-            if (
-                len(b) != 512
-                or b[:8] != b"GBXLOG01"
-                or binascii.crc32(b[:508]) != struct.unpack_from("<I", b, 508)[0]
-            ):
-                raise ValueError(f"Invalid log record {sequence}")
-            number, boot, milliseconds = struct.unpack_from("<QQQ", b, 8)
-            length = struct.unpack_from("<H", b, 32)[0]
-            if number != sequence or length > 468:
-                raise ValueError("Log record bounds mismatch")
-            yield {
-                "sequence": number,
-                "boot": boot,
-                "uptime_ms": milliseconds,
-                "text": b[40 : 40 + length].decode("utf-8", errors="replace"),
-            }
+    def request(self, operation: int, argument: int=0, value: int=0) -> bytes:
+        return client.exchange(
+            self.connection, self.session, operation, argument, value
+        )
 
-    def close(self):
+    def close(self) -> None:
         self.connection.close()
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["status", "logs", "reboot"])
     p.add_argument("--address", default="10.0.2.15")

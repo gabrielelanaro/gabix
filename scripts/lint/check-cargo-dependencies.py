@@ -1,4 +1,5 @@
 """Check every workspace dependency declaration reported by Cargo."""
+from __future__ import annotations
 import json
 import os
 from pathlib import Path
@@ -6,7 +7,7 @@ import subprocess
 import sys
 
 
-def main():
+def main() -> None:
     root = Path(__file__).resolve().parents[2]
     command = [os.environ.get("CARGO", "cargo"), "metadata", "--offline",
                "--format-version", "1", "--no-deps"]

@@ -1,5 +1,11 @@
 """Serve or publish a browser snapshot over loopback."""
 
+from __future__ import annotations
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from websockets.asyncio.server import ServerConnection
+    from websockets.http11 import Request, Response
 import asyncio
 import json
 from http import HTTPStatus
@@ -12,13 +18,15 @@ HOST = "127.0.0.1"
 MAX_MESSAGE = 16 * 1024 * 1024
 
 
-async def serve_canvas(comparison, port):
+async def serve_canvas(comparison: dict, port: int) -> None:
     from websockets.asyncio.server import broadcast, serve
+
+    from websockets.typing import Origin
 
     origin = f"http://{HOST}:{port}"
     viewers = set()
 
-    def route(connection, request):
+    def route(connection: ServerConnection, request: Request) -> Response | None:
         if request.headers.get("Host") != f"{HOST}:{port}":
             return connection.respond(HTTPStatus.BAD_REQUEST, "Use the loopback address.\n")
         if request.path == "/":
@@ -33,8 +41,10 @@ async def serve_canvas(comparison, port):
             return None
         return connection.respond(HTTPStatus.NOT_FOUND, "Unknown route.\n")
 
-    async def handle(connection):
+    async def handle(connection: ServerConnection) -> None:
         nonlocal comparison
+        if connection.request is None:
+            raise RuntimeError("No WebSocket handshake request")
         if connection.request.path == "/events":
             viewers.add(connection)
             try:
@@ -54,12 +64,12 @@ async def serve_canvas(comparison, port):
         broadcast(viewers, json.dumps(comparison))
         await connection.send('{"published":true}')
 
-    async with serve(handle, HOST, port, origins=[origin, None], process_request=route, max_size=MAX_MESSAGE):
+    async with serve(handle, HOST, port, origins=[Origin(origin), None], process_request=route, max_size=MAX_MESSAGE):
         print(origin, flush=True)
         await asyncio.Future()
 
 
-async def publish(comparison, port):
+async def publish(comparison: dict, port: int) -> None:
     from websockets.asyncio.client import connect
 
     async with connect(f"ws://{HOST}:{port}/publish", proxy=None) as connection:

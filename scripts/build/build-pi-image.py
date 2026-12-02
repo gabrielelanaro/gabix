@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 import shutil
@@ -28,7 +29,7 @@ class WifiConfiguration:
     pmk: bytes = field(repr=False)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', nargs='?', type=Path, default=TARGET / 'gabix-arm-pi2.img')
     output = parser.parse_args().output.absolute()
@@ -47,7 +48,7 @@ def main():
     print(output)
 
 
-def build():
+def build() -> Path:
     wifi_config = load_wifi_configuration()
     management_key = load_management_key()
     boot_config = check_file(BOARD / 'boot/config.txt')
@@ -73,11 +74,15 @@ def load_wifi_configuration() -> WifiConfiguration:
         pmk = configured_path('GABIX_WIFI_PMK_FILE', '.').read_bytes()
         ssid = os.environ.get('GABIX_WIFI_SSID', '')
     else:
-        config = json.loads((Path.home() / '.config/gabix/pi2-wifi.json').read_text())
-        ssid = config['ssid']
+        config: object = json.loads((Path.home() / '.config/gabix/pi2-wifi.json').read_text())
+        if not isinstance(config, dict):
+            raise ValueError('Wi-Fi configuration must be a JSON object')
+        ssid, pmk_hex = config.get('ssid'), config.get('pmk_hex')
+        if not isinstance(ssid, str) or not isinstance(pmk_hex, str):
+            raise ValueError('Wi-Fi configuration requires string ssid and pmk_hex fields')
         if os.environ.get('GABIX_WIFI_SSID', ssid) != ssid:
             raise ValueError('GABIX_WIFI_SSID does not match Wi-Fi configuration')
-        pmk = bytes.fromhex(config['pmk_hex'])
+        pmk = bytes.fromhex(pmk_hex)
     if not 1 <= len(ssid.encode()) <= 32 or '\n' in ssid:
         raise ValueError('Invalid Wi-Fi SSID')
     if len(pmk) != 32:
@@ -92,26 +97,26 @@ def load_management_key() -> Path:
     return key
 
 
-def download_bootcode_bin():
+def download_bootcode_bin() -> Path:
     return download_pi_firmware('bootcode.bin')
 
 
-def download_start_elf():
+def download_start_elf() -> Path:
     return download_pi_firmware('start.elf')
 
 
-def download_fixup_dat():
+def download_fixup_dat() -> Path:
     return download_pi_firmware('fixup.dat')
 
 
-def download_pi_firmware(name):
+def download_pi_firmware(name: str) -> Path:
     if os.environ.get('PI_FIRMWARE_DIR'):
         return check_file(configured_path('PI_FIRMWARE_DIR', '.') / name)
     return download(f'https://raw.githubusercontent.com/raspberrypi/firmware/{FIRMWARE_REV}/boot/{name}',
                     TARGET / f'pi-firmware-{FIRMWARE_REV}' / name)
 
 
-def download_wifi_firmware():
+def download_wifi_firmware() -> Path:
     if os.environ.get('GABIX_WIFI_FIRMWARE'):
         return check_file(configured_path('GABIX_WIFI_FIRMWARE', '.'))
     name = 'rtl8192cufw_TMSC.bin'
@@ -120,8 +125,8 @@ def download_wifi_firmware():
                     'c083f2db36ef33d0ffffc979aba1d40f55fa9dc38dce50f26e0108a21c080286')
 
 
-def download(url, destination, sha256=None):
-    def validate(path):
+def download(url: str, destination: Path, sha256: str | None = None) -> Path:
+    def validate(path: Path) -> None:
         check_file(path)
         if sha256 and hashlib.sha256(path.read_bytes()).hexdigest() != sha256:
             raise ValueError(f'Firmware checksum mismatch: {path}')
@@ -141,11 +146,11 @@ def download(url, destination, sha256=None):
     return destination
 
 
-def build_pi_bootloader():
+def build_pi_bootloader() -> Path:
     return compile_pi('pi2-ab-bootloader', configured_path('CARGO_TARGET_DIR', TARGET / 'arm-legacy'), os.environ)
 
 
-def build_pi_kernel(wifi_firmware, wifi_config: WifiConfiguration, management_key: Path):
+def build_pi_kernel(wifi_firmware: Path, wifi_config: WifiConfiguration, management_key: Path) -> Path:
     private = configured_path('GABIX_PRIVATE_BUILD_DIR', TARGET / 'private-wifi')
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
     private.chmod(0o700)
@@ -156,7 +161,7 @@ def build_pi_kernel(wifi_firmware, wifi_config: WifiConfiguration, management_ke
     return compile_pi('gabix-arm-pi2', private / 'build', env)
 
 
-def compile_pi(binary, build_dir, env):
+def compile_pi(binary: str, build_dir: Path, env: Mapping[str, str]) -> Path:
     profile = env.get('GABIX_ARM_PROFILE') or 'debug'
     if profile not in ('debug', 'release'):
         raise ValueError('GABIX_ARM_PROFILE must be debug or release')
@@ -174,7 +179,7 @@ def compile_pi(binary, build_dir, env):
     return image
 
 
-def create_boot_fs(bootloader, boot_config, *firmware_files):
+def create_boot_fs(bootloader: Path, boot_config: Path, *firmware_files: Path) -> Path:
     boot = Path('boot.fat32')
     with boot.open('xb') as f:
         f.truncate(64 * 1024**2)
@@ -185,7 +190,7 @@ def create_boot_fs(bootloader, boot_config, *firmware_files):
     return boot
 
 
-def create_root_fs():
+def create_root_fs() -> Path:
     root = Path('root.ext2')
     with root.open('xb') as f:
         f.truncate(1024**2)
@@ -197,28 +202,28 @@ def create_root_fs():
     return root
 
 
-def create_kernel_slots(kernel):
+def create_kernel_slots(kernel: Path) -> Path:
     slots = Path('slots.img')
     run_helper('pi2_partition.py', kernel, slots)
     return slots
 
 
-def create_sd_image(boot_fs, root_fs, kernel_slots):
+def create_sd_image(boot_fs: Path, root_fs: Path, kernel_slots: Path) -> Path:
     image = Path('sd.img')
     run_helper('assemble-mbr.py', image, f'0x0c:16384:{boot_fs}', f'0x83:147456:{root_fs}',
                f'0xda:4882432:{kernel_slots}')
     return image
 
 
-def run_helper(script, *args):
+def run_helper(script: str, *args: str | Path) -> None:
     subprocess.run([sys.executable, SCRIPTS / script, *args], check=True)
 
 
-def configured_path(name, default):
+def configured_path(name: str, default: str | Path) -> Path:
     return INVOCATION / Path(os.environ.get(name) or default).expanduser()
 
 
-def check_file(path):
+def check_file(path: Path) -> Path:
     if not path.is_file() or not path.stat().st_size:
         raise ValueError(f'Missing or empty input: {path}')
     return path

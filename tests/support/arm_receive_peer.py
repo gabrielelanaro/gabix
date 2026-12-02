@@ -6,16 +6,6 @@ import sys
 from pathlib import Path
 
 
-def receive_exact(connection: socket.socket, length: int) -> bytes:
-    data = bytearray()
-    while len(data) < length:
-        chunk = connection.recv(length - len(data))
-        if not chunk:
-            raise ConnectionError("QEMU disconnected before sending a frame")
-        data.extend(chunk)
-    return bytes(data)
-
-
 def run(socket_path: Path) -> None:
     socket_path.unlink(missing_ok=True)
     frame = (
@@ -33,6 +23,16 @@ def run(socket_path: Path) -> None:
             connection.sendall(struct.pack("!I", len(frame)) + frame)
             while connection.recv(4096):
                 pass
+
+
+def receive_exact(connection: socket.socket, length: int) -> bytes:
+    data = bytearray()
+    while len(data) < length:
+        chunk = connection.recv(length - len(data))
+        if not chunk:
+            raise ConnectionError("QEMU disconnected before sending a frame")
+        data.extend(chunk)
+    return bytes(data)
 
 
 if __name__ == "__main__":

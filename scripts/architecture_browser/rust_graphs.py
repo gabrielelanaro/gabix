@@ -1,5 +1,11 @@
 """Extract Rust type and direct-call graphs for the Architecture Browser."""
 
+from __future__ import annotations
+from collections.abc import Callable, Collection, Iterable, Iterator
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tree_sitter import Node
 from collections import defaultdict, deque
 from pathlib import Path
 import re
@@ -12,160 +18,11 @@ PATH = re.compile(r"(?:r#)?\w+(?:::(?:r#)?\w+)*")
 TYPE_LABELS = {"Struct", "Enum", "Union", "Trait", "Type alias"}
 
 
-def entrypoint_names(syntax):
-    names = {"main", "_start"}
-    for item in syntax.named_children:
-        if item.type == "expression_statement" and item.named_child_count == 1:
-            item = item.named_children[0]
-        if item.type != "macro_invocation":
-            continue
-        macro = text(field(item, "macro")).split("::")[-1]
-        if macro == "entry_point":
-            match = re.search(r"!\s*\(\s*(\w+)\s*[,)]", text(item))
-        elif macro == "global_asm":
-            # Gabix's boot assembly names the Rust handoff separately from the interrupt handlers.
-            match = re.search(r"\brust_entry\s*=\s*sym\s+(\w+)\b", text(item))
-        else:
-            continue
-        if match:
-            names.add(match[1])
-    return names
+Parts = tuple[str, ...]
+Aliases = dict[str, Parts]
 
 
-def order_calls(graph):
-    """Visit callers outward from the executable entry points by shortest call distance."""
-    outgoing = defaultdict(set)
-    incoming = set()
-    for edge in graph["edges"]:
-        outgoing[edge["from"]].add(edge["to"])
-        incoming.add(edge["to"])
-    nodes = {node["id"]: node for node in graph["nodes"]}
-
-    def key(node_id):
-        node = nodes[node_id]
-        return node["package"], node["name"].casefold(), node["path"], node["line"]
-
-    ordered = []
-    visited = set()
-
-    def traverse(roots):
-        queue = deque(sorted(roots, key=key))
-        visited.update(queue)
-        while queue:
-            node_id = queue.popleft()
-            ordered.append(nodes[node_id])
-            children = sorted(outgoing[node_id] - visited, key=key)
-            visited.update(children)
-            queue.extend(children)
-
-    traverse(node_id for node_id, node in nodes.items() if node.get("entrypoint"))
-    traverse(nodes.keys() - incoming - visited)
-    ordered.extend(nodes[node_id] for node_id in sorted(nodes.keys() - visited, key=key))
-    graph["nodes"] = ordered
-
-
-def text(node):
-    return node.text.decode() if node else ""
-
-
-def field(node, name):
-    return node.child_by_field_name(name)
-
-
-def path_parts(value):
-    value = "".join(value.split())
-    if PATH.fullmatch(value):
-        return tuple(part.removeprefix("r#") for part in value.split("::"))
-    return ()
-
-
-def nominal(node):
-    return field(node, "type") if node and node.type == "generic_type" else node
-
-
-def absolute_path(parts, module, aliases, owner):
-    first, *rest = parts
-    if first == "Self":
-        return (*owner, *rest) if owner else ()
-    if first == "crate":
-        return (module[0], *rest)
-    if first == "self":
-        return (*module, *rest)
-    if first == "super":
-        hops = 1
-        while hops - 1 < len(rest) and rest[hops - 1] == "super":
-            hops += 1
-        return (*module[:-hops], *rest[hops - 1:]) if hops < len(module) else ()
-    if first in aliases:
-        return (*aliases[first], *rest) if aliases[first] else ()
-    return ()
-
-
-def collect_imports(scope, module):
-    choices = defaultdict(set)
-    for item in scope.named_children:
-        if item.type != "use_declaration":
-            continue
-        argument = field(item, "argument")
-        if argument is not None:
-            for alias, label, value, _ in rust_use_items(argument):
-                if label == "Glob re-export":
-                    continue
-                parts = path_parts(value.split(" as ", 1)[0].removesuffix("::self"))
-                if parts:
-                    choices[alias.removeprefix("r#")].add(absolute_path(parts, module, {}, ()) or parts)
-    return {alias: next(iter(paths)) if len(paths) == 1 else () for alias, paths in choices.items()}
-
-
-def calls_in(body, module, aliases):
-    stack = [body]
-    while stack:
-        item = stack.pop()
-        if item is not body:
-            if item.type in {"function_item", "closure_expression", "async_block", "const_block", "macro_invocation"}:
-                continue
-            if item.type == "block":
-                local = collect_imports(item, module)
-                if local:
-                    yield from calls_in(item, module, {**aliases, **local})
-                    continue
-        if item.type == "call_expression":
-            function = field(item, "function")
-            if function is not None and function.type == "generic_function":
-                function = field(function, "function")
-            parts = path_parts(text(function)) if function is not None and function.type in {
-                "identifier", "scoped_identifier"
-            } else ()
-            row, column = item.start_point
-            yield parts, aliases, row + 1, column + 1
-        stack.extend(reversed(item.named_children))
-
-
-def local_bindings(function, body):
-    """Conservatively exclude names that could be shadowed by local bindings."""
-    names = set()
-    stack = [field(function, "parameters"), body]
-    while stack:
-        item = stack.pop()
-        if item is None:
-            continue
-        if item.type == "function_item":
-            names.add(text(field(item, "name")))
-            continue
-        pattern = field(item, "pattern")
-        if pattern:
-            pending = [pattern]
-            while pending:
-                part = pending.pop()
-                if part.type in {"identifier", "shorthand_field_identifier"}:
-                    names.add(text(part).removeprefix("r#"))
-                else:
-                    pending.extend(part.named_children)
-        stack.extend(item.named_children)
-    return names
-
-
-def graph_inventory(inventory, read, *, resolve_syntax=True):
+def graph_inventory(inventory: dict, read: Callable[[str], bytes], *, resolve_syntax: bool=True) -> dict | None:
     """Build a graph payload using only files from the supplied inventory snapshot."""
     parser = rust_parser()
     if parser is None:
@@ -203,32 +60,9 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
     partial = []
     scanned = 0
 
-    def module_for(path):
-        source = Path(path)
-        for directory, package in packages.items():
-            if source.is_relative_to(directory):
-                parts = source.relative_to(directory).with_suffix("").parts
-                if parts[-1] in {"main", "lib", "mod"}:
-                    parts = parts[:-1]
-                return (package, *parts)
-        return ()
+    sources = []
 
-    def target_for(parts, module, aliases, owner, candidates):
-        if not parts:
-            return ()
-        absolute = absolute_path(parts, module, aliases, owner)
-        if absolute or parts[0] in aliases:
-            return absolute
-        local = (*module, *parts)
-        return local if local in candidates else parts if parts[0] in packages.values() else ()
-
-    def record_module(module, path, line):
-        package = package_names[module[0]]
-        name = "::".join((package, *module[1:]))
-        module_nodes[module] = {"id": name, "name": name, "package": package,
-                                "path": path, "line": line}
-
-    def visit_scope(scope, module, path, owner=(), trait_impl=False, imports=None, entrypoints=()):
+    def visit_scope(scope: Node, module: Parts, path: str, owner: Parts=(), trait_impl: bool=False, imports: Aliases | None=None, entrypoints: Collection[str]=()) -> None:
         if not owner:
             record_module(module, path, scope.start_point[0] + 1)
         aliases = {**(imports or {}), **collect_imports(scope, module)}
@@ -294,9 +128,22 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
                 call_sites.append((node, module, owner, local_bindings(item, body),
                                    list(calls_in(body, module, body_aliases))))
 
-    sources = []
+    def target_for(parts: Parts, module: Parts, aliases: Aliases, owner: Parts, candidates: Collection[Parts]) -> Parts:
+        if not parts:
+            return ()
+        absolute = absolute_path(parts, module, aliases, owner)
+        if absolute or parts[0] in aliases:
+            return absolute
+        local = (*module, *parts)
+        return local if local in candidates else parts if parts[0] in packages.values() else ()
 
-    def collect(node):
+    def record_module(module: Parts, path: str, line: int) -> None:
+        package = package_names[module[0]]
+        name = "::".join((package, *module[1:]))
+        module_nodes[module] = {"id": name, "name": name, "package": package,
+                                "path": path, "line": line}
+
+    def collect(node: dict) -> None:
         path = node["path"]
         if "children" in node:
             for child in node["children"].values():
@@ -321,6 +168,16 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
                 "members": [member["signature"] for member in members],
                 "compact": [member.get("compact", member["name"].rsplit("::", 1)[-1]) for member in members],
             })
+
+    def module_for(path: str) -> Parts:
+        source = Path(path)
+        for directory, package in packages.items():
+            if source.is_relative_to(directory):
+                parts = source.relative_to(directory).with_suffix("").parts
+                if parts[-1] in {"main", "lib", "mod"}:
+                    parts = parts[:-1]
+                return (package, *parts)
+        return ()
 
     collect(inventory["root"])
     for node, module in sources:
@@ -372,3 +229,156 @@ def graph_inventory(inventory, read, *, resolve_syntax=True):
                                  "path": path, "lines": [line]})
     modules = {"nodes": list(module_nodes.values()), "edges": import_edges}
     return {"modules": modules, "types": types, "calls": calls, "scanned_files": scanned, "partial_files": partial}
+
+
+def entrypoint_names(syntax: Node) -> set[str]:
+    names = {"main", "_start"}
+    for item in syntax.named_children:
+        if item.type == "expression_statement" and item.named_child_count == 1:
+            item = item.named_children[0]
+        if item.type != "macro_invocation":
+            continue
+        macro = text(field(item, "macro")).split("::")[-1]
+        if macro == "entry_point":
+            match = re.search(r"!\s*\(\s*(\w+)\s*[,)]", text(item))
+        elif macro == "global_asm":
+            # Gabix's boot assembly names the Rust handoff separately from the interrupt handlers.
+            match = re.search(r"\brust_entry\s*=\s*sym\s+(\w+)\b", text(item))
+        else:
+            continue
+        if match:
+            names.add(match[1])
+    return names
+
+
+def order_calls(graph: dict) -> None:
+    """Visit callers outward from the executable entry points by shortest call distance."""
+    outgoing = defaultdict(set)
+    incoming = set()
+    for edge in graph["edges"]:
+        outgoing[edge["from"]].add(edge["to"])
+        incoming.add(edge["to"])
+    nodes = {node["id"]: node for node in graph["nodes"]}
+
+    def key(node_id: str) -> tuple[str, str, str, int]:
+        node = nodes[node_id]
+        return node["package"], node["name"].casefold(), node["path"], node["line"]
+
+    ordered = []
+    visited = set()
+
+    def traverse(roots: Iterable[str]) -> None:
+        queue = deque(sorted(roots, key=key))
+        visited.update(queue)
+        while queue:
+            node_id = queue.popleft()
+            ordered.append(nodes[node_id])
+            children = sorted(outgoing[node_id] - visited, key=key)
+            visited.update(children)
+            queue.extend(children)
+
+    traverse(node_id for node_id, node in nodes.items() if node.get("entrypoint"))
+    traverse(nodes.keys() - incoming - visited)
+    ordered.extend(nodes[node_id] for node_id in sorted(nodes.keys() - visited, key=key))
+    graph["nodes"] = ordered
+
+
+def nominal(node: Node | None) -> Node | None:
+    return field(node, "type") if node and node.type == "generic_type" else node
+
+
+def calls_in(body: Node, module: Parts, aliases: Aliases) -> Iterator[tuple[Parts, Aliases, int, int]]:
+    stack = [body]
+    while stack:
+        item = stack.pop()
+        if item is not body:
+            if item.type in {"function_item", "closure_expression", "async_block", "const_block", "macro_invocation"}:
+                continue
+            if item.type == "block":
+                local = collect_imports(item, module)
+                if local:
+                    yield from calls_in(item, module, {**aliases, **local})
+                    continue
+        if item.type == "call_expression":
+            function = field(item, "function")
+            if function is not None and function.type == "generic_function":
+                function = field(function, "function")
+            parts = path_parts(text(function)) if function is not None and function.type in {
+                "identifier", "scoped_identifier"
+            } else ()
+            row, column = item.start_point
+            yield parts, aliases, row + 1, column + 1
+        stack.extend(reversed(item.named_children))
+
+
+def collect_imports(scope: Node, module: Parts) -> Aliases:
+    choices = defaultdict(set)
+    for item in scope.named_children:
+        if item.type != "use_declaration":
+            continue
+        argument = field(item, "argument")
+        if argument is not None:
+            for alias, label, value, _ in rust_use_items(argument):
+                if label == "Glob re-export":
+                    continue
+                parts = path_parts(value.split(" as ", 1)[0].removesuffix("::self"))
+                if parts:
+                    choices[alias.removeprefix("r#")].add(absolute_path(parts, module, {}, ()) or parts)
+    return {alias: next(iter(paths)) if len(paths) == 1 else () for alias, paths in choices.items()}
+
+
+def path_parts(value: str) -> Parts:
+    value = "".join(value.split())
+    if PATH.fullmatch(value):
+        return tuple(part.removeprefix("r#") for part in value.split("::"))
+    return ()
+
+
+def absolute_path(parts: Parts, module: Parts, aliases: Aliases, owner: Parts) -> Parts:
+    first, *rest = parts
+    if first == "Self":
+        return (*owner, *rest) if owner else ()
+    if first == "crate":
+        return (module[0], *rest)
+    if first == "self":
+        return (*module, *rest)
+    if first == "super":
+        hops = 1
+        while hops - 1 < len(rest) and rest[hops - 1] == "super":
+            hops += 1
+        return (*module[:-hops], *rest[hops - 1:]) if hops < len(module) else ()
+    if first in aliases:
+        return (*aliases[first], *rest) if aliases[first] else ()
+    return ()
+
+
+def local_bindings(function: Node, body: Node) -> set[str]:
+    """Conservatively exclude names that could be shadowed by local bindings."""
+    names = set()
+    stack = [field(function, "parameters"), body]
+    while stack:
+        item = stack.pop()
+        if item is None:
+            continue
+        if item.type == "function_item":
+            names.add(text(field(item, "name")))
+            continue
+        pattern = field(item, "pattern")
+        if pattern:
+            pending = [pattern]
+            while pending:
+                part = pending.pop()
+                if part.type in {"identifier", "shorthand_field_identifier"}:
+                    names.add(text(part).removeprefix("r#"))
+                else:
+                    pending.extend(part.named_children)
+        stack.extend(item.named_children)
+    return names
+
+
+def text(node: Node | None) -> str:
+    return node.text.decode() if node else ""
+
+
+def field(node: Node, name: str) -> Node | None:
+    return node.child_by_field_name(name)

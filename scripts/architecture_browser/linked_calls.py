@@ -1,19 +1,23 @@
 """Read entry addresses and direct control transfers from linked kernel images."""
+from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 import re
 import subprocess
 
 
-def llvm_tools():
+def llvm_tools() -> Path:
     sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
     version = subprocess.check_output(["rustc", "-vV"], text=True)
-    host = re.search(r"^host: (.+)$", version, re.M)[1]
+    match = re.search(r"^host: (.+)$", version, re.M)
+    if not match:
+        raise ValueError("rustc did not report a host triple")
+    host = match[1]
     return Path(sysroot) / "lib/rustlib" / host / "bin"
 
 
-def inspect_image(image, tools, symbols, closure_owners, nodes, binary, edges, external):
-    def run(tool, *args):
+def inspect_image(image: Path, tools: Path, symbols: dict[str, str], closure_owners: dict[str, str], nodes: list[dict], binary: str, edges: dict[tuple[str, str], set[tuple[int, int]]], external: dict[str, set[str]]) -> dict:
+    def run(tool: str, *args: str) -> str:
         return subprocess.check_output([tools / tool, *args, image], text=True)
 
     header = run("llvm-objdump", "-f")
