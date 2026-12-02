@@ -1,6 +1,5 @@
 """Serve or publish a browser snapshot over loopback."""
 
-from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,7 +25,7 @@ async def serve_canvas(comparison: dict, port: int) -> None:
     origin = f"http://{HOST}:{port}"
     viewers = set()
 
-    def route(connection: ServerConnection, request: Request) -> Response | None:
+    def route(connection: 'ServerConnection', request: 'Request') -> 'Response | None':
         if request.headers.get("Host") != f"{HOST}:{port}":
             return connection.respond(HTTPStatus.BAD_REQUEST, "Use the loopback address.\n")
         if request.path == "/":
@@ -41,7 +40,7 @@ async def serve_canvas(comparison: dict, port: int) -> None:
             return None
         return connection.respond(HTTPStatus.NOT_FOUND, "Unknown route.\n")
 
-    async def handle(connection: ServerConnection) -> None:
+    async def handle(connection: 'ServerConnection') -> None:
         nonlocal comparison
         if connection.request is None:
             raise RuntimeError("No WebSocket handshake request")

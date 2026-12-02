@@ -1,5 +1,4 @@
 """Resolve direct calls by joining rustc LLVM symbols to Rust declaration sites."""
-from __future__ import annotations
 from collections import defaultdict
 from contextlib import nullcontext
 import filecmp

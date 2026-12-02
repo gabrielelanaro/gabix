@@ -1,6 +1,5 @@
 """Placement policy for gabix kernel packages. All outputs describe proposed ownership."""
 
-from __future__ import annotations
 import json
 import posixpath
 import re

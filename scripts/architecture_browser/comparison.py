@@ -1,6 +1,5 @@
 """Validate plans against the inventory endpoints they reference."""
 
-from __future__ import annotations
 from collections.abc import Iterator
 import re
 

@@ -1,5 +1,4 @@
 """Read entry addresses and direct control transfers from linked kernel images."""
-from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 import re

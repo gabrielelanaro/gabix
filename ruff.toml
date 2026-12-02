@@ -2,4 +2,7 @@ target-version = "py311"
 
 [lint]
 # Require annotated parameters and returns; reject explicit Any in signatures.
-select = ["ANN"]
+select = ["ANN", "TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"__future__.annotations" = { msg = "Use native annotations; quote individual forward references when needed." }

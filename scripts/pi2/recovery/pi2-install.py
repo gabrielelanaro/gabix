@@ -6,7 +6,6 @@ apply changes only sectors approved by the kernel's installer. Keep the storage
 and loader packages separate: test the candidate loader in RAM between them.
 """
 
-from __future__ import annotations
 from collections.abc import Callable
 from types import ModuleType
 import argparse

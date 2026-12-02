@@ -1,5 +1,4 @@
 """Layout rules that need evidence from more than one inventoried file."""
-from __future__ import annotations
 from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path

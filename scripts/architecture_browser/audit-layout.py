@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Inventory project paths and evaluate placement rules without modifying the tree."""
-from __future__ import annotations
 import argparse
 from typing import NotRequired, TypedDict
 from collections import Counter

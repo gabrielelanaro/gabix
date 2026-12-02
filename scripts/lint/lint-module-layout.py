@@ -1,5 +1,4 @@
 """Check file-backed Rust modules in every workspace target."""
-from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -50,7 +49,7 @@ def main() -> None:
         sys.exit("\n".join(dict.fromkeys(errors)))
 
 
-def check(src: Path, targets: list[Path], parser: Parser, check_names: bool, *, scan_orphans: bool=True) -> list[str]:
+def check(src: Path, targets: list[Path], parser: 'Parser', check_names: bool, *, scan_orphans: bool=True) -> list[str]:
     directory = src / "drivers"
     errors = []
     visited = set()
@@ -69,7 +68,7 @@ def check(src: Path, targets: list[Path], parser: Parser, check_names: bool, *, 
         visited.add(path)
         root = parser.parse(path.read_bytes()).root_node
 
-        def scope(node: Node, folder: Path, attribute_base: Path) -> None:
+        def scope(node: 'Node', folder: Path, attribute_base: Path) -> None:
             override = None
             for item in node.named_children:
                 if item.type in {"line_comment", "block_comment"}:

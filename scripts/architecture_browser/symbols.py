@@ -1,6 +1,5 @@
 """Inventory the statically visible interface of each source file."""
 
-from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -91,7 +90,7 @@ def add_symbols(root: Path, tree: dict) -> dict:
     }
 
 
-def rust_parser() -> Parser | None:
+def rust_parser() -> 'Parser | None':
     try:
         from tree_sitter_languages import get_parser
     except ImportError:
@@ -102,7 +101,7 @@ def rust_parser() -> Parser | None:
         return get_parser("rust")
 
 
-def rust_exports(source: bytes, parser: Parser, source_path: Path | None=None) -> tuple[list[dict], list[dict], bool]:
+def rust_exports(source: bytes, parser: 'Parser', source_path: Path | None=None) -> tuple[list[dict], list[dict], bool]:
     root = parser.parse(source).root_node
     exports = []
     implementations = []
@@ -111,7 +110,7 @@ def rust_exports(source: bytes, parser: Parser, source_path: Path | None=None) -
         module_dir = (source_path.parent if source_path.name in {"lib.rs", "main.rs", "mod.rs"}
                       else source_path.with_suffix(""))
 
-    def visit(scope: Node, directory: Path | None, prefix: str="", visible: bool=True) -> None:
+    def visit(scope: 'Node', directory: Path | None, prefix: str="", visible: bool=True) -> None:
         public_types = {
             name.text for node in scope.named_children
             if node.type in {"struct_item", "enum_item", "union_item", "type_item"}
@@ -178,7 +177,7 @@ def rust_exports(source: bytes, parser: Parser, source_path: Path | None=None) -
                             label = "Method" if RUST_DECLARATIONS[member.type][0] == "functions" else None
                             add(member, prefix + name.text.decode() + "::", label)
 
-    def add(node: Node, prefix: str, label: str | None=None) -> dict | None:
+    def add(node: 'Node', prefix: str, label: str | None=None) -> dict | None:
         name = node.child_by_field_name("name")
         if not name or name.is_missing:
             return
@@ -198,7 +197,7 @@ def rust_exports(source: bytes, parser: Parser, source_path: Path | None=None) -
     return exports, implementations, root.has_error
 
 
-def rust_member_shape(node: Node, name: str, category: str) -> str:
+def rust_member_shape(node: 'Node', name: str, category: str) -> str:
     if category == "functions":
         return name + rust_callable_shape(node)
     annotation = rust_type_text(node.child_by_field_name("type"))
@@ -216,7 +215,7 @@ def rust_member_shape(node: Node, name: str, category: str) -> str:
     return name
 
 
-def rust_callable_shape(node: Node) -> str:
+def rust_callable_shape(node: 'Node') -> str:
     parameters = node.child_by_field_name("parameters")
     types = []
     for parameter in parameters.named_children if parameters else ():
@@ -236,16 +235,16 @@ def rust_callable_shape(node: Node) -> str:
     return "(" + ", ".join(types) + ")" + (" → " + result if result else "")
 
 
-def rust_type_text(node: Node | None) -> str:
+def rust_type_text(node: 'Node | None') -> str:
     return " ".join(node.text.decode().split()) if node is not None else ""
 
 
-def rust_public(node: Node) -> bool:
+def rust_public(node: 'Node') -> bool:
     return any(child.type == "visibility_modifier" and child.text == b"pub"
                for child in node.named_children)
 
 
-def rust_exported_macro(node: Node) -> bool:
+def rust_exported_macro(node: 'Node') -> bool:
     sibling = node.prev_named_sibling
     while sibling and sibling.type in {"attribute_item", "line_comment", "block_comment"}:
         if sibling.type == "attribute_item":
@@ -257,7 +256,7 @@ def rust_exported_macro(node: Node) -> bool:
     return False
 
 
-def rust_module_files(node: Node, directory: Path, source_path: Path, in_inline_module: bool) -> list[str]:
+def rust_module_files(node: 'Node', directory: Path, source_path: Path, in_inline_module: bool) -> list[str]:
     identifier = node.child_by_field_name("name")
     if identifier is None:
         return []
@@ -277,7 +276,7 @@ def rust_module_files(node: Node, directory: Path, source_path: Path, in_inline_
     return [(directory / (name + ".rs")).as_posix(), (directory / name / "mod.rs").as_posix()]
 
 
-def rust_use_items(node: Node | None, prefix: str="") -> Iterator[tuple[str, str, str, int]]:
+def rust_use_items(node: 'Node | None', prefix: str="") -> Iterator[tuple[str, str, str, int]]:
     if node is None:
         return
     if node.type == "scoped_use_list":

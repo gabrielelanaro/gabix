@@ -1,5 +1,4 @@
 """Stop a persistent QEMU Pi kernel once its foreground ELF has returned."""
-from __future__ import annotations
 from pathlib import Path
 import subprocess
 import sys

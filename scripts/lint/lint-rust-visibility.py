@@ -1,6 +1,5 @@
 """Flag Rust declarations whose workspace callers need less than public visibility."""
 
-from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -34,7 +33,7 @@ class Module:
     inline: tuple[str, ...]
     package: Path | None
 
-    def can_access_private(self, declaration: Module) -> bool:
+    def can_access_private(self, declaration: 'Module') -> bool:
         return (self.path == declaration.path
                 and self.inline[:len(declaration.inline)] == declaration.inline)
 
@@ -73,7 +72,7 @@ def main() -> bool:
     return bool(findings)
 
 
-def lint(root: Path, parser: Parser) -> dict:
+def lint(root: Path, parser: 'Parser') -> dict:
     declarations, uses, public_types, reexports, parsed, partial = inventory(root, parser)
     findings = []
     for name, kind, module, line in declarations:
@@ -94,7 +93,7 @@ def lint(root: Path, parser: Parser) -> dict:
     }
 
 
-def inventory(root: Path, parser: Parser) -> tuple[list[tuple[str, str, Module, int]], dict[str, set[Module]], set[str], set[str], int, list[str]]:
+def inventory(root: Path, parser: 'Parser') -> tuple[list[tuple[str, str, Module, int]], dict[str, set[Module]], set[str], set[str], int, list[str]]:
     manifest = tomllib.loads((root / "Cargo.toml").read_text())
     packages = [
         path.relative_to(root) for member in manifest["workspace"]["members"]
@@ -168,11 +167,11 @@ def inventory(root: Path, parser: Parser) -> tuple[list[tuple[str, str, Module, 
     return declarations, uses, public_types, reexports, parsed, partial
 
 
-def text(node: Node) -> str:
+def text(node: 'Node') -> str:
     return node.text.decode("utf-8").removeprefix("r#")
 
 
-def exported(node: Node) -> bool:
+def exported(node: 'Node') -> bool:
     sibling = node.prev_named_sibling
     while sibling and sibling.type in {"attribute_item", "line_comment", "block_comment"}:
         if sibling.type == "attribute_item":
@@ -183,7 +182,7 @@ def exported(node: Node) -> bool:
     return False
 
 
-def identifiers(node: Node) -> Iterator[Node]:
+def identifiers(node: 'Node') -> 'Iterator[Node]':
     if node.type in IDENTIFIERS:
         yield node
     for child in node.named_children:

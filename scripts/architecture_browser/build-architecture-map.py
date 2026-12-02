@@ -1,5 +1,4 @@
 """Build the offline gabix architecture map from the current Git working tree."""
-from __future__ import annotations
 import argparse
 import json
 from pathlib import Path

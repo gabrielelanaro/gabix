@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Upload ARM user executables into RAM and report each exit status over Wi-Fi."""
-from __future__ import annotations
 import socket
 from typing import Protocol
 import argparse

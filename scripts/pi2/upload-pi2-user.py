@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Upload one userspace ELF to a running Gabix Pi 2 development kernel."""
 
-from __future__ import annotations
 from types import ModuleType
 import argparse
 import importlib.util

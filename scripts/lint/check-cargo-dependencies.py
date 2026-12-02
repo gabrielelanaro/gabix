@@ -1,5 +1,4 @@
 """Check every workspace dependency declaration reported by Cargo."""
-from __future__ import annotations
 import json
 import os
 from pathlib import Path

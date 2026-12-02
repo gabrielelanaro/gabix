@@ -1,6 +1,5 @@
 """Extract Rust type and direct-call graphs for the Architecture Browser."""
 
-from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Iterator
 from typing import TYPE_CHECKING
 
@@ -62,7 +61,7 @@ def graph_inventory(inventory: dict, read: Callable[[str], bytes], *, resolve_sy
 
     sources = []
 
-    def visit_scope(scope: Node, module: Parts, path: str, owner: Parts=(), trait_impl: bool=False, imports: Aliases | None=None, entrypoints: Collection[str]=()) -> None:
+    def visit_scope(scope: 'Node', module: Parts, path: str, owner: Parts=(), trait_impl: bool=False, imports: Aliases | None=None, entrypoints: Collection[str]=()) -> None:
         if not owner:
             record_module(module, path, scope.start_point[0] + 1)
         aliases = {**(imports or {}), **collect_imports(scope, module)}
@@ -231,7 +230,7 @@ def graph_inventory(inventory: dict, read: Callable[[str], bytes], *, resolve_sy
     return {"modules": modules, "types": types, "calls": calls, "scanned_files": scanned, "partial_files": partial}
 
 
-def entrypoint_names(syntax: Node) -> set[str]:
+def entrypoint_names(syntax: 'Node') -> set[str]:
     names = {"main", "_start"}
     for item in syntax.named_children:
         if item.type == "expression_statement" and item.named_child_count == 1:
@@ -283,11 +282,11 @@ def order_calls(graph: dict) -> None:
     graph["nodes"] = ordered
 
 
-def nominal(node: Node | None) -> Node | None:
+def nominal(node: 'Node | None') -> 'Node | None':
     return field(node, "type") if node and node.type == "generic_type" else node
 
 
-def calls_in(body: Node, module: Parts, aliases: Aliases) -> Iterator[tuple[Parts, Aliases, int, int]]:
+def calls_in(body: 'Node', module: Parts, aliases: Aliases) -> Iterator[tuple[Parts, Aliases, int, int]]:
     stack = [body]
     while stack:
         item = stack.pop()
@@ -311,7 +310,7 @@ def calls_in(body: Node, module: Parts, aliases: Aliases) -> Iterator[tuple[Part
         stack.extend(reversed(item.named_children))
 
 
-def collect_imports(scope: Node, module: Parts) -> Aliases:
+def collect_imports(scope: 'Node', module: Parts) -> Aliases:
     choices = defaultdict(set)
     for item in scope.named_children:
         if item.type != "use_declaration":
@@ -352,7 +351,7 @@ def absolute_path(parts: Parts, module: Parts, aliases: Aliases, owner: Parts) -
     return ()
 
 
-def local_bindings(function: Node, body: Node) -> set[str]:
+def local_bindings(function: 'Node', body: 'Node') -> set[str]:
     """Conservatively exclude names that could be shadowed by local bindings."""
     names = set()
     stack = [field(function, "parameters"), body]
@@ -376,9 +375,9 @@ def local_bindings(function: Node, body: Node) -> set[str]:
     return names
 
 
-def text(node: Node | None) -> str:
+def text(node: 'Node | None') -> str:
     return node.text.decode() if node else ""
 
 
-def field(node: Node, name: str) -> Node | None:
+def field(node: 'Node', name: str) -> 'Node | None':
     return node.child_by_field_name(name)

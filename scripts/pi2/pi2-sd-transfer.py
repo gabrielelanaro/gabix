@@ -6,7 +6,6 @@ Default uploads store a staging file. --kernel writes the inactive kernel copy
 and marks it for a trial boot after whole-image verification.
 """
 
-from __future__ import annotations
 import argparse
 import binascii
 import hashlib

@@ -1,6 +1,5 @@
 """Extract a reusable inventory of the Git-visible tree and public interfaces."""
 
-from __future__ import annotations
 import json
 import tomllib
 

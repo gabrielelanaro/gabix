@@ -1,5 +1,4 @@
 """Check caller-before-callee ordering using the architecture browser's rustc graph."""
-from __future__ import annotations
 
 import fcntl
 import hashlib

@@ -1,6 +1,5 @@
 """Bundle the browser and its inventory into a standalone HTML file."""
 
-from __future__ import annotations
 import json
 from pathlib import Path
 import re

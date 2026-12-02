@@ -1,6 +1,5 @@
 """Extract, compare, and preview Git project architecture."""
 
-from __future__ import annotations
 import argparse
 import asyncio
 import json

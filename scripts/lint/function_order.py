@@ -1,5 +1,4 @@
 """Shared caller-before-callee rule for same-file Rust and Python calls."""
-from __future__ import annotations
 from collections import defaultdict
 
 

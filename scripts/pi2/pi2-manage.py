@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Read Pi status/logs or reboot through authenticated UDP management."""
 
-from __future__ import annotations
 from collections.abc import Iterator
 import argparse
 import binascii

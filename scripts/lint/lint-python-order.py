@@ -1,5 +1,4 @@
 """Check direct same-file Python calls; do not guess the type of arbitrary receivers."""
-from __future__ import annotations
 from collections.abc import Iterator
 import ast
 import os
