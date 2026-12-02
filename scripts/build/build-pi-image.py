@@ -2,23 +2,34 @@
 """Build a clean Gabix Pi 2 SD image. Never mount or write a device."""
 
 import argparse
+import binascii
 import hashlib
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 import shutil
+import struct
 import subprocess
-import sys
 import tempfile
 
-SCRIPTS = Path(__file__).resolve().parent
-ROOT = SCRIPTS.parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / 'target'
 BOARD = ROOT / 'crates/gabix-arm-pi2'
 FIRMWARE_REV = '8881141ab778862ce3750d5854c43f0ebb567494'
 ARM = 'armv7a-none-eabihf'
+SECTOR_SIZE = 512
+BOOT_START = 16384
+ROOT_START = 147456
+KERNEL_START = 4882432
+KERNEL_SECTORS = 262144
+NO_SLOT = 0xFFFFFFFF
+MAX_KERNEL = 16 * 1024 * 1024
+REQUIRED_BOOT_FILES = {
+    "bootcode.bin", "start.elf", "fixup.dat", "start_cd.elf", "fixup_cd.dat",
+    "kernel7.img", "config.txt",
+}
 # Resolve user-supplied paths relative to the invocation, not the scratch directory.
 INVOCATION = Path.cwd()
 
@@ -41,7 +52,7 @@ def main() -> None:
         os.chdir(scratch)
         try:
             image = build()
-            run_helper('verify-pi2-image.py', image)
+            verify_image(image)
             image.replace(output)
         finally:
             os.chdir(INVOCATION)
@@ -183,7 +194,7 @@ def create_boot_fs(bootloader: Path, boot_config: Path, *firmware_files: Path) -
     boot = Path('boot.fat32')
     with boot.open('xb') as f:
         f.truncate(64 * 1024**2)
-    subprocess.run(['mformat', '-i', boot, '-F', '-c', '1', '-H', '16384', '-v', 'BOOTFS', '::'], check=True)
+    subprocess.run(['mformat', '-i', boot, '-F', '-c', '1', '-H', str(BOOT_START), '-v', 'BOOTFS', '::'], check=True)
     subprocess.run(['mcopy', '-i', boot, *firmware_files, '::'], check=True)
     subprocess.run(['mcopy', '-i', boot, bootloader, '::kernel7.img'], check=True)
     subprocess.run(['mcopy', '-i', boot, boot_config, '::config.txt'], check=True)
@@ -202,21 +213,115 @@ def create_root_fs() -> Path:
     return root
 
 
-def create_kernel_slots(kernel: Path) -> Path:
-    slots = Path('slots.img')
-    run_helper('pi2_partition.py', kernel, slots)
+def create_kernel_slots(kernel: Path, slots: Path = Path('slots.img')) -> Path:
+    payload = kernel.read_bytes()
+    record = boot_record(payload)
+    with slots.open('xb') as output:
+        output.truncate(KERNEL_SECTORS * SECTOR_SIZE)
+        output.write(record)
+        for field in (16, 40):
+            sector = struct.unpack_from('<Q', record, field)[0]
+            output.seek(sector * SECTOR_SIZE)
+            output.write(payload)
     return slots
+
+
+def boot_record(kernel: bytes, active: int = 0, pending: int = NO_SLOT,
+                copies: Sequence[tuple[int, int, int, int]] | None = None) -> bytes:
+    if not 0 < len(kernel) <= MAX_KERNEL:
+        raise ValueError("Kernel exceeds the current executable-size limit")
+    record = bytearray(512)
+    record[:8] = b"GABIXBT1"
+    struct.pack_into("<II", record, 8, 1, active)
+    if copies is None:
+        copies = [
+            (2048, 65536, len(kernel), binascii.crc32(kernel)),
+            (67584, 65536, len(kernel), binascii.crc32(kernel)),
+        ]
+    for offset, copy in zip((16, 40), copies):
+        struct.pack_into("<QQII", record, offset, *copy)
+    struct.pack_into("<III", record, 64, pending, 0, NO_SLOT)
+    struct.pack_into("<I", record, 508, binascii.crc32(record[:508]))
+    return bytes(record)
 
 
 def create_sd_image(boot_fs: Path, root_fs: Path, kernel_slots: Path) -> Path:
     image = Path('sd.img')
-    run_helper('assemble-mbr.py', image, f'0x0c:16384:{boot_fs}', f'0x83:147456:{root_fs}',
-               f'0xda:4882432:{kernel_slots}')
+    partitions = [(0x0c, BOOT_START, boot_fs), (0x83, ROOT_START, root_fs), (0xda, KERNEL_START, kernel_slots)]
+    mbr = create_mbr([(kind, start, payload.stat().st_size) for kind, start, payload in partitions])
+    with image.open('xb') as disk:
+        disk.write(mbr)
+        for _, start, payload in partitions:
+            disk.seek(start * SECTOR_SIZE)
+            with payload.open('rb') as source:
+                shutil.copyfileobj(source, disk, 1024 * 1024)
+        disk.flush()
+        os.fsync(disk.fileno())
     return image
 
 
-def run_helper(script: str, *args: str | Path) -> None:
-    subprocess.run([sys.executable, SCRIPTS / script, *args], check=True)
+def create_mbr(partitions: Sequence[tuple[int, int, int]]) -> bytes:
+    """Encode (partition type, first sector, size in bytes) entries into one MBR sector."""
+    if not 1 <= len(partitions) <= 4:
+        raise ValueError('An MBR needs one to four partition entries')
+    mbr = bytearray(SECTOR_SIZE)
+    for index, (kind, start, size) in enumerate(partitions):
+        entry = 446 + index * 16
+        mbr[entry] = 0x80 if index == 0 else 0
+        mbr[entry + 4] = kind
+        sectors = (size + SECTOR_SIZE - 1) // SECTOR_SIZE
+        struct.pack_into('<II', mbr, entry + 8, start, sectors)
+    mbr[510:512] = b'\x55\xaa'
+    return bytes(mbr)
+
+
+def verify_image(image: Path) -> None:
+    with image.open("rb") as disk:
+        mbr = disk.read(SECTOR_SIZE)
+        if mbr[510:512] != b"\x55\xaa":
+            raise ValueError("missing MBR signature")
+        boot_type, boot_start, boot_count = partition(mbr, 0)
+        root_type, root_start, root_count = partition(mbr, 1)
+        if (boot_type, boot_start, boot_count) != (0x0C, BOOT_START, 131072) or (root_type, root_start, root_count) != (0x83, ROOT_START, 2048):
+            raise ValueError("unexpected boot or root partition")
+
+        disk.seek(boot_start * SECTOR_SIZE)
+        boot = disk.read(SECTOR_SIZE)
+        if boot[82:90] != b"FAT32   " or boot[510:512] != b"\x55\xaa":
+            raise ValueError("missing FAT32 boot sector")
+        volume = f"{image}@@{boot_start * SECTOR_SIZE}"
+        for name in REQUIRED_BOOT_FILES:
+            if not subprocess.check_output(["mtype", "-i", volume, f"::{name}"]):
+                raise ValueError(f"empty boot file: {name}")
+
+        kind, start, count = partition(mbr, 2)
+        if (kind, start, count) != (0xda, KERNEL_START, KERNEL_SECTORS):
+            raise ValueError("missing A/B kernel partition")
+        disk.seek(start * SECTOR_SIZE)
+        record = disk.read(SECTOR_SIZE)
+        if record[:8] != b"GABIXBT1" or binascii.crc32(record[:508]) != int.from_bytes(record[508:], "little"):
+            raise ValueError("invalid boot record")
+        for field in (16, 40):
+            sector, capacity, size, crc = struct.unpack_from("<QQII", record, field)
+            if sector + capacity > count or not 0 < size <= min(capacity * SECTOR_SIZE, 16 << 20):
+                raise ValueError("invalid kernel slot bounds")
+            disk.seek((start + sector) * SECTOR_SIZE)
+            payload = disk.read(size)
+            if len(payload) != size or binascii.crc32(payload) != crc:
+                raise ValueError("invalid kernel slot contents")
+
+        disk.seek(root_start * SECTOR_SIZE + 1080)
+        if disk.read(2) != b"\x53\xef":
+            raise ValueError("missing ext2 root filesystem")
+
+
+def partition(mbr: bytes, index: int) -> tuple[int, int, int]:
+    entry = 446 + index * 16
+    return (
+        mbr[entry + 4],
+        struct.unpack_from("<I", mbr, entry + 8)[0],
+        struct.unpack_from("<I", mbr, entry + 12)[0],
+    )
 
 
 def configured_path(name: str, default: str | Path) -> Path:

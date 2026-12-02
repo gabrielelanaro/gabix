@@ -1,5 +1,4 @@
-# Internal build helpers shared by the SD image builder and tests.
-# The caller supplies repo_root and script_dir.
+# Internal helpers for test builds. The caller supplies repo_root and support_dir.
 
 # Publish a download only after curl and any checksum check succeed.
 cache_file() (
@@ -61,7 +60,7 @@ arm_kernel() (
             binary=gabix-arm-pi2
             image_name=gabix-arm-pi2.img
             radio_firmware
-            . "$script_dir/prepare-pi2-wifi-env.sh"
+            . "$support_dir/prepare-pi2-wifi-env.sh"
             GABIX_PI_MANAGEMENT_KEY=${GABIX_PI_MANAGEMENT_KEY:-$HOME/.config/gabix/pi2-management.key}
             export GABIX_PI_MANAGEMENT_KEY
             if [ ! -f "$GABIX_PI_MANAGEMENT_KEY" ]; then

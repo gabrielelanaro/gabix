@@ -15,9 +15,9 @@ printf 'test cut-down fixup\n' >"$firmware/fixup_cd.dat"
 
 pi2_test_dir=$temporary
 . "$REPO_ROOT/tests/pi2-build-inputs.sh"
-PI_FIRMWARE_DIR="$firmware" python3 "$REPO_ROOT/scripts/build/build-pi-image.py" "$image" >/dev/null
-
-if python3 "$REPO_ROOT/scripts/build/verify-pi2-image.py" "$image" >/dev/null; then
+if PI_FIRMWARE_DIR="$firmware" python3 "$REPO_ROOT/scripts/build/build-pi-image.py" "$image" >/dev/null &&
+    mtype -i "$image@@8388608" ::bootcode.bin >"$temporary/bootcode.readback" &&
+    cmp "$temporary/bootcode.readback" "$firmware/bootcode.bin"; then
     echo "[pi2-sd-image] PASS"
     rm -rf "$temporary"
     exit 0

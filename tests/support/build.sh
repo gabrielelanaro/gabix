@@ -4,8 +4,7 @@ set -eu
 
 support_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$support_dir/../.." && pwd)
-script_dir="$repo_root/scripts/build"
-. "$script_dir/image-components.sh"
+. "$support_dir/image-components.sh"
 . "$support_dir/disk-build.sh"
 
 [ "$#" -gt 0 ] || { echo "Expected a test build target" >&2; exit 2; }

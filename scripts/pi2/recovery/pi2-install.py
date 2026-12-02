@@ -43,9 +43,9 @@ client = load_module("sd_client", ROOT / "scripts/pi2/pi2-sd-transfer.py")
 fat = load_module("fat", ROOT / "scripts/pi2/recovery/pi2_fat32.py")
 
 
-partition = load_module("pi2_partition", ROOT / "scripts/build/pi2_partition.py")
-COUNT = partition.COUNT
-NONE = partition.NONE
+image_builder = load_module("image_builder", ROOT / "scripts/build/build-pi-image.py")
+COUNT = image_builder.KERNEL_SECTORS
+NONE = image_builder.NO_SLOT
 
 
 class Card:
@@ -76,7 +76,7 @@ def prepare(args: argparse.Namespace) -> None:
     args.output.mkdir(parents=True, exist_ok=True)
     kernel = args.kernel.read_bytes()
     loader = args.loader.read_bytes()
-    record = partition.boot_record(kernel)
+    record = image_builder.boot_record(kernel)
     # Produce the recovery image before preparing any live-card installation.
     image = args.output / "gabix-pi2-sd-recovery.img"
     make_image(args.source, image, kernel, loader, record)
@@ -308,7 +308,7 @@ def main() -> None:
     p = sub.add_parser("create-partition")
     p.add_argument("kernel", type=Path)
     p.add_argument("output", type=Path)
-    p.set_defaults(run=lambda args: partition.create_partition(args.kernel, args.output))
+    p.set_defaults(run=lambda args: image_builder.create_kernel_slots(args.kernel, args.output))
     args = parser.parse_args()
     args.run(args)
 
