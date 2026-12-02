@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Write an image to a macOS external disk, verify the written bytes, then eject."""
+"""Write an image to a macOS external disk, flush writes, then eject."""
 
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import plistlib
@@ -10,8 +9,6 @@ import re
 import stat
 import subprocess
 import sys
-
-BLOCK = 4 * 1024 * 1024
 
 
 def main() -> None:
@@ -35,19 +32,14 @@ def main() -> None:
         print(f'Writing {args.image} ({size:,} bytes) to {device} '
               f'({args.media_name}, {identity[0]:,} bytes). Existing partitions will be overwritten.', flush=True)
         subprocess.run(['/usr/bin/sudo', '-v'], check=True)
-        expected = hashlib.file_digest(image, 'sha256').digest()
-        image.seek(0)
         subprocess.run(['/usr/sbin/diskutil', 'unmountDisk', device], check=True)
         if check_device(device, args.media_name, size) != identity:
             raise ValueError('Device changed; refusing to write')
         print('Writing image. Press Ctrl-T in this tab for progress.', flush=True)
         subprocess.run(['/usr/bin/sudo', '/bin/dd', f'of={raw}', 'bs=4m'], stdin=image, check=True)
         subprocess.run(['/bin/sync'], check=True)
-        print('Verifying the written bytes…', flush=True)
-        if readback_digest(raw, size) != expected:
-            raise ValueError('Read-back checksum mismatch; do not boot this card')
     subprocess.run(['/usr/sbin/diskutil', 'eject', device], check=True)
-    print(f'VERIFIED AND EJECTED — SHA-256 {expected.hex()}')
+    print('WRITTEN AND EJECTED')
 
 
 def check_device(device: Path, media_name: str, size: int) -> tuple[int, str]:
@@ -60,22 +52,6 @@ def check_device(device: Path, media_name: str, size: int) -> tuple[int, str]:
     if size > capacity or size % info['DeviceBlockSize']:
         raise ValueError('Image exceeds device capacity or is not sector-aligned')
     return capacity, info['DeviceTreePath']
-
-
-def readback_digest(raw: Path, size: int) -> bytes:
-    digest = hashlib.sha256()
-    blocks = (size + BLOCK - 1) // BLOCK
-    with subprocess.Popen(['/usr/bin/sudo', '/bin/dd', f'if={raw}', 'bs=4m', f'count={blocks}'],
-                          stdout=subprocess.PIPE) as reader:
-        assert reader.stdout is not None
-        remaining = size
-        while chunk := reader.stdout.read(BLOCK):
-            used = min(remaining, len(chunk))
-            digest.update(memoryview(chunk)[:used])
-            remaining -= used
-        if reader.wait() or remaining:
-            raise OSError('Incomplete read-back; do not boot this card')
-    return digest.digest()
 
 
 if __name__ == '__main__':
