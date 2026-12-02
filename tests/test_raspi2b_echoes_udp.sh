@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B echoes UDP ==="
-kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/tests/support/build.sh" raspi2b | tail -1)
 out=$(mktemp /tmp/mini-os-test-raspi2b-udp.XXXXXX)
 peer_log="${out}.peer"
 qemu_log="${out}.qemu"

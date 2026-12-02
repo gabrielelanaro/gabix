@@ -150,7 +150,7 @@
         <td>Starts the TX/RX proof from user space.</td>
       </tr>
       <tr>
-        <td><code>scripts/build/build.sh x86-disk</code></td>
+        <td><code>tests/support/build.sh x86-disk</code></td>
         <td>Adds <code>/net_smoke.elf</code> to the ext2 disk image.</td>
         <td>Makes the fixture available to <code>exec_elf</code>.</td>
       </tr>
@@ -525,7 +525,7 @@ virtio::install_net_device(net);</pre>
 
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">23.10</span><span class="tour-step-title">Let a user program request TX and RX</span></h2>
-    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/syscall/mod.rs</code>, <code>tests/fixtures/net_smoke.rs</code>, <code>scripts/build/build.sh x86-disk</code></div>
+    <div class="tour-files"><strong>Files:</strong> <code>crates/gabix-x86_64/src/syscall/mod.rs</code>, <code>tests/fixtures/net_smoke.rs</code>, <code>tests/support/build.sh x86-disk</code></div>
     <p>
       The network smoke fixture is a normal ring-3 ELF on the ext2
       disk. It prints a marker, calls a TX syscall, prints another

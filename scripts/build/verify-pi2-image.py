@@ -2,16 +2,14 @@
 
 import binascii
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
 SECTOR_SIZE = 512
 REQUIRED_BOOT_FILES = {
-    b"BOOTCODEBIN",
-    b"START   ELF",
-    b"FIXUP   DAT",
-    b"KERNEL7 IMG",
-    b"CONFIG  TXT",
+    "bootcode.bin", "start.elf", "fixup.dat", "start_cd.elf", "fixup_cd.dat",
+    "kernel7.img", "config.txt",
 }
 
 
@@ -29,29 +27,19 @@ def verify(image: Path) -> None:
         mbr = disk.read(SECTOR_SIZE)
         if mbr[510:512] != b"\x55\xaa":
             raise ValueError("missing MBR signature")
-        boot_type, boot_start, _ = partition(mbr, 0)
-        root_type, root_start, _ = partition(mbr, 1)
-        if boot_type != 0x0E or root_type != 0x83:
-            raise ValueError("unexpected partition types")
+        boot_type, boot_start, boot_count = partition(mbr, 0)
+        root_type, root_start, root_count = partition(mbr, 1)
+        if (boot_type, boot_start, boot_count) != (0x0C, 16384, 131072) or (root_type, root_start, root_count) != (0x83, 147456, 2048):
+            raise ValueError("unexpected boot or root partition")
 
         disk.seek(boot_start * SECTOR_SIZE)
         boot = disk.read(SECTOR_SIZE)
-        bytes_per_sector = struct.unpack_from("<H", boot, 11)[0]
-        reserved = struct.unpack_from("<H", boot, 14)[0]
-        fats = boot[16]
-        root_entries = struct.unpack_from("<H", boot, 17)[0]
-        fat_sectors = struct.unpack_from("<H", boot, 22)[0]
-        root_sector = boot_start + reserved + fats * fat_sectors
-        disk.seek(root_sector * bytes_per_sector)
-        directory = disk.read(root_entries * 32)
-        names = {
-            directory[offset : offset + 11]
-            for offset in range(0, len(directory), 32)
-            if directory[offset] not in (0, 0xE5)
-        }
-        missing = REQUIRED_BOOT_FILES - names
-        if missing:
-            raise ValueError(f"missing boot files: {sorted(missing)}")
+        if boot[82:90] != b"FAT32   " or boot[510:512] != b"\x55\xaa":
+            raise ValueError("missing FAT32 boot sector")
+        volume = f"{image}@@{boot_start * SECTOR_SIZE}"
+        for name in REQUIRED_BOOT_FILES:
+            if not subprocess.check_output(["mtype", "-i", volume, f"::{name}"]):
+                raise ValueError(f"empty boot file: {name}")
 
         kind, start, count = partition(mbr, 2)
         if (kind, start, count) != (0xda, 4882432, 262144):

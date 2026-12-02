@@ -17,12 +17,12 @@ DISK_IMG=disk.img
 KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
 
 if [ ! -f "$DISK_IMG" ]; then
-    echo "Run ./scripts/build/build.sh x86-disk first to create $DISK_IMG" >&2
+    echo "Run ./tests/support/build.sh x86-disk first to create $DISK_IMG" >&2
     exit 1
 fi
 
 # Build the bootimage fresh
-sh scripts/build/build.sh x86_64
+sh tests/support/build.sh x86_64
 
 # Launch QEMU with both drives plus the Lesson 19 virtio-net card.
 #   - First -drive: the kernel bootimage (bootloader sees this as the boot disk)

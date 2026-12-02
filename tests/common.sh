@@ -41,14 +41,14 @@ build_kernel() {
     echo "[test] building kernel"
     (
         cd "$REPO_ROOT"
-        sh scripts/build/build.sh x86_64 --target crates/gabix-x86_64/x86_64-gabix-qemu.json 2>&1 | tail -3
+        sh tests/support/build.sh x86_64 --target crates/gabix-x86_64/x86_64-gabix-qemu.json 2>&1 | tail -3
     )
 }
 
 prepare_test_disk() {
     fixture=$1
     echo "[test] installing $fixture as /init.elf"
-    (cd "$REPO_ROOT" && sh scripts/build/build.sh x86-disk "$fixture" "$DISK_IMG") >/dev/null
+    (cd "$REPO_ROOT" && sh tests/support/build.sh x86-disk "$fixture" "$DISK_IMG") >/dev/null
 }
 
 # Boot QEMU with isa-debug-exit. Captures serial + QEMU's own stderr to $1.
@@ -69,7 +69,7 @@ boot_qemu_with_netdev() {
     qemu_log="${out_log}.qemu"
 
     if [ ! -f "$REPO_ROOT/$DISK_IMG" ]; then
-        echo "[test] missing $DISK_IMG — run ./scripts/build/build.sh x86-disk first" >&2
+        echo "[test] missing $DISK_IMG — run ./tests/support/build.sh x86-disk first" >&2
         return 1
     fi
 

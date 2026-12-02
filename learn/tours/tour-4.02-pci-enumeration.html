@@ -129,7 +129,7 @@
     <h2 class="tour-step-h2">
       <span class="tour-step-num">5.1</span><span class="tour-step-title">Raw disk image + QEMU virtio-blk-pci attach</span>
     </h2>
-    <div class="tour-files"><strong>Files touched:</strong> <code>scripts/build/build.sh x86-disk</code> (new), <code>scripts/qemu/x86_64.sh</code> (new), <code>.gitignore</code></div>
+    <div class="tour-files"><strong>Files touched:</strong> <code>tests/support/build.sh x86-disk</code> (new), <code>scripts/qemu/x86_64.sh</code> (new), <code>.gitignore</code></div>
 
     <p>
       Pure infrastructure — no kernel code. The disk needs to exist before
@@ -140,7 +140,7 @@
     <h3>Disk image creation script</h3>
 
     <div class="snippet-meta">
-      <span class="snippet-file">scripts/build/build.sh x86-disk</span>
+      <span class="snippet-file">tests/support/build.sh x86-disk</span>
       <span class="snippet-what">— Full script</span>
     </div>
 <pre><span class="c">#!/bin/sh</span>
@@ -191,7 +191,7 @@ DISK_IMG=disk.img
 KERNEL=target/x86_64-gabix/debug/bootimage-gabix-x86_64.bin
 
 <span class="k">if</span> [ ! -f <span class="s">"</span><span class="n">$DISK_IMG</span><span class="s">"</span> ]; <span class="k">then</span>
-    <span class="k">echo</span> <span class="s">"Run ./scripts/build/build.sh x86-disk first to create </span><span class="n">$DISK_IMG</span><span class="s">"</span> &gt;&amp;<span class="n">2</span>
+    <span class="k">echo</span> <span class="s">"Run ./tests/support/build.sh x86-disk first to create </span><span class="n">$DISK_IMG</span><span class="s">"</span> &gt;&amp;<span class="n">2</span>
     <span class="k">exit</span> <span class="n">1</span>
 <span class="k">fi</span>
 

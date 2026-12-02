@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST ARM virt reads block ==="
-kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" virt | tail -1)
+kernel=$(sh "$REPO_ROOT/tests/support/build.sh" virt | tail -1)
 disk=$(mktemp /tmp/mini-os-arm-block.XXXXXX.img)
 out=$(mktemp /tmp/mini-os-test-arm-virt-block.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}

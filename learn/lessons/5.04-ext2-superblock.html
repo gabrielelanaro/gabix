@@ -507,7 +507,7 @@ expect 0xEF53 (little-endian: bytes 53 EF)</div>
     <div class="step-title"><span class="step-num">10.1</span>Format the disk image as ext2</div>
     <div class="step-detail">
       <p>
-        Update <code>scripts/build/build.sh x86-disk</code> to run
+        Update <code>tests/support/build.sh x86-disk</code> to run
         <code>mkfs.ext2 -F disk.img</code> after creating the file.
         The <code>-F</code> flag forces mkfs to proceed despite the
         "this file isn't a block device" warning. After mkfs, our

@@ -230,7 +230,7 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 
     <section class="tour-step">
       <h2><span class="tour-step-num">26.8</span><span class="tour-step-title">The ring-3 fixture proves the ownership chain</span></h2>
-      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../scripts/build/build.sh">scripts/build/build.sh x86-disk</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a></div>
+      <div class="tour-files"><strong>Files:</strong> <a href="../../tests/fixtures/udp_echo.rs">tests/fixtures/udp_echo.rs</a>, <a href="../../tests/support/build.sh">tests/support/build.sh x86-disk</a>, <a href="../../tests/test_udp.sh">tests/test_udp.sh</a>, <a href="../../crates/gabix-x86_64/src/main.rs">crates/gabix-x86_64/src/main.rs</a></div>
       <p>The fixture uses Linux syscall numbers directly. It binds port 5555, receives two datagrams, sends each one back to the returned address, prints a success marker, and exits.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../tests/fixtures/udp_echo.rs">udp_echo.elf</a><span class="snippet-what">the complete ring-3 loop</span></div>
 <pre data-lang="rust"><span class="k">let</span> fd = <span class="f">syscall3</span>(<span class="n">41</span>, AF_INET, SOCK_DGRAM, <span class="n">0</span>);
@@ -242,7 +242,7 @@ let arg6 = SYSCALL_ARG6.load(Ordering::Relaxed);</pre>
 }
 
 <span class="f">write</span>(b<span class="s">"[echo_server] echoed two datagrams from ring 3\n"</span>);</pre>
-      <p><code>scripts/build/build.sh x86-disk</code> cross-compiles the fixture and writes <code>/udp_echo.elf</code> into ext2. <code>crates/gabix-x86_64/src/main.rs</code> selects it under <code>test-udp</code> and starts the network worker.</p>
+      <p><code>tests/support/build.sh x86-disk</code> cross-compiles the fixture and writes <code>/udp_echo.elf</code> into ext2. <code>crates/gabix-x86_64/src/main.rs</code> selects it under <code>test-udp</code> and starts the network worker.</p>
       <div class="snippet-meta"><a class="snippet-file" href="../../tests/test_udp.sh">tests/test_udp.sh</a><span class="snippet-what">host sends two messages and checks exact replies</span></div>
 <pre data-lang="python">sock.sendto(b<span class="s">"hello from lesson 26"</span>, (<span class="s">"127.0.0.1"</span>, <span class="n">5555</span>))
 reply, address = sock.recvfrom(<span class="n">2048</span>)

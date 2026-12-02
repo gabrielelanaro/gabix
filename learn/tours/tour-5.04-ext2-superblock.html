@@ -417,7 +417,7 @@
       <span class="tour-step-title">Format the disk image as ext2</span>
     </h2>
     <div class="tour-files">
-      <strong>Files:</strong> <code>scripts/build/build.sh x86-disk</code> (mkfs.ext2 step added)
+      <strong>Files:</strong> <code>tests/support/build.sh x86-disk</code> (mkfs.ext2 step added)
     </div>
 
     <p>
@@ -436,7 +436,7 @@
     </p>
 
     <div class="snippet-meta">
-      <span class="snippet-file">scripts/build/build.sh x86-disk</span>
+      <span class="snippet-file">tests/support/build.sh x86-disk</span>
       <span class="snippet-what">— the format step</span>
     </div>
 <pre>truncate -s "${SIZE_MB}M" "$DISK_IMG"
@@ -445,7 +445,7 @@
 # Verify: bytes at offset 1080 should be 53 EF (ext2 magic in LE)
 dd if="$DISK_IMG" bs=1 skip=1080 count=2 2&gt;/dev/null | hexdump -C</pre>
 
-<pre class="tour-output"><span class="ann">$ ./scripts/build/build.sh x86-disk</span>
+<pre class="tour-output"><span class="ann">$ ./tests/support/build.sh x86-disk</span>
 Creating filesystem with 1024 1k blocks and 128 inodes
 Writing superblocks and filesystem accounting information: done
 Created disk.img (1 MB, ext2)
@@ -625,7 +625,7 @@ sb.print();
   </ul>
 
   <p>
-    <strong><code>scripts/build/build.sh x86-disk</code></strong>: mkfs.ext2 step added, with multi-platform mkfs.ext2 path lookup.
+    <strong><code>tests/support/build.sh x86-disk</code></strong>: mkfs.ext2 step added, with multi-platform mkfs.ext2 path lookup.
   </p>
 
   <p>

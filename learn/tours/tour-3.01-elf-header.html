@@ -64,9 +64,9 @@
   <!-- ============================================================ -->
   <div class="tour-step">
     <h2 class="tour-step-h2"><span class="tour-step-num">15.1</span><span class="tour-step-title">Cross-compile a tiny ELF onto the disk</span></h2>
-    <div class="tour-files"><strong>File:</strong> <code>scripts/build/build.sh x86-disk</code></div>
+    <div class="tour-files"><strong>File:</strong> <code>tests/support/build.sh x86-disk</code></div>
     <p>The disk image needed a real ELF on it. <code>rustc</code> compiles a 4-line freestanding program for the bare-metal x86-64 target, then <code>debugfs</code> writes it into the ext2 filesystem alongside <code>hello.txt</code>.</p>
-    <div class="snippet-meta"><span class="snippet-file">scripts/build/build.sh x86-disk</span><span class="snippet-what">— the 4-line Rust source compiled into /hello.elf</span></div>
+    <div class="snippet-meta"><span class="snippet-file">tests/support/build.sh x86-disk</span><span class="snippet-what">— the 4-line Rust source compiled into /hello.elf</span></div>
 <pre><span class="k">#![no_std]</span>
 <span class="k">#![no_main]</span>
 <span class="k">#[no_mangle]</span>
@@ -211,7 +211,7 @@
   <h2>What was removed / changed</h2>
   <ul>
     <li>Directory-walk assertion in <code>main.rs</code> bumped from 5 to 6 entries (hello.elf joined the ext2 root).</li>
-    <li><code>scripts/build/build.sh x86-disk</code> now requires <code>rustup target add x86_64-unknown-none</code>; the script checks and errors out clearly if missing.</li>
+    <li><code>tests/support/build.sh x86-disk</code> now requires <code>rustup target add x86_64-unknown-none</code>; the script checks and errors out clearly if missing.</li>
   </ul>
   <p>Nothing in the existing kernel was rewritten. The Lesson 14 VFS / mount design paid off here: the ELF parser doesn't know about ext2 or virtio-blk — it consumes a <code>Vec&lt;u8&gt;</code>, which is what <code>resolve_path</code> already returned. Clean layering.</p>
 

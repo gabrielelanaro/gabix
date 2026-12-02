@@ -3,12 +3,12 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B reboots from userspace ==="
-kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/tests/support/build.sh" raspi2b | tail -1)
 disk=$(mktemp /tmp/mini-os-raspi2b-reboot.XXXXXX.img)
 out=$(mktemp /tmp/mini-os-test-raspi2b-reboot.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
 
-(cd "$REPO_ROOT" && sh scripts/build/build.sh arm-disk tests/fixtures/arm_reboot.rs "$disk") >/dev/null
+(cd "$REPO_ROOT" && sh tests/support/build.sh arm-disk tests/fixtures/arm_reboot.rs "$disk") >/dev/null
 
 QEMU_MODULE_DIR=${QEMU_MODULE_DIR:-/opt/homebrew/lib/qemu} \
 "$TIMEOUT_CMD" 5 "$qemu" \

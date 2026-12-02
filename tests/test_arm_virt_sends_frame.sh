@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST ARM virt sends frame ==="
-kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" virt | tail -1)
+kernel=$(sh "$REPO_ROOT/tests/support/build.sh" virt | tail -1)
 out=$(mktemp /tmp/mini-os-test-arm-virt-frame-tx.XXXXXX)
 peer_log="${out}.peer"
 qemu_log="${out}.qemu"

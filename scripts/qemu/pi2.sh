@@ -14,7 +14,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
-KERNEL=${1:-$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b)}
+KERNEL=${1:-$(sh "$REPO_ROOT/tests/support/build.sh" raspi2b)}
 
 if [ -n "${QEMU_SYSTEM_ARM:-}" ]; then
     QEMU="$QEMU_SYSTEM_ARM"

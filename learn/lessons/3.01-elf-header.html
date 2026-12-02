@@ -1275,7 +1275,7 @@
     <div class="step-title"><span class="step-num">15.1</span>Put a hello.elf on the disk image</div>
     <div class="step-detail">
       <p>
-        Update <code>scripts/build/build.sh x86-disk</code> to cross-compile a
+        Update <code>tests/support/build.sh x86-disk</code> to cross-compile a
         tiny x86-64 ELF and write it to the ext2 filesystem. The
         binary doesn't need to do anything useful — we're parsing
         its header, not running it yet (that's Lesson 16).
@@ -1318,7 +1318,7 @@ rm -f <span class="s">"$HELLO_ELF_SRC"</span> <span class="s">"$HELLO_ELF"</span
         </p>
       </div>
       <p>
-        Run <code>./scripts/build/build.sh x86-disk</code> to rebuild the image.
+        Run <code>./tests/support/build.sh x86-disk</code> to rebuild the image.
         <code>file disk.img</code> won't help (it's a filesystem, not
         an ELF); instead, use
         <code>debugfs -R "ls /" disk.img</code> to confirm

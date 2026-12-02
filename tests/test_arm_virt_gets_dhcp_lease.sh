@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST ARM virt gets DHCP lease ==="
-kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" virt | tail -1)
+kernel=$(sh "$REPO_ROOT/tests/support/build.sh" virt | tail -1)
 out=$(mktemp /tmp/mini-os-test-arm-virt-dhcp.XXXXXX)
 peer_log="${out}.peer"
 qemu_log="${out}.qemu"

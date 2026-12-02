@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 
 echo "=== TEST Raspberry Pi 2B maps memory ==="
-kernel=$(sh "$REPO_ROOT/scripts/build/build.sh" raspi2b | tail -1)
+kernel=$(sh "$REPO_ROOT/tests/support/build.sh" raspi2b | tail -1)
 out=$(mktemp /tmp/mini-os-test-raspi2b-memory.XXXXXX)
 qemu=${QEMU_SYSTEM_ARM:-/tmp/gabix-qemu-arm/root/usr/bin/qemu-system-arm}
 
