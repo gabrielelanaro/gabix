@@ -1,13 +1,15 @@
 #![no_std]
 #![no_main]
 //! Physical Wi-Fi bring-up check: runs in RAM and returns to SD boot by watchdog.
-#[path = "../src/drivers/firmware/mailbox.rs"]
-mod mailbox;
+use core::fmt::{self, Write};
+use bcm2835 as random;
+use gabix_kernel::net::dhcp_client as network;
+use wifi_station as wifi_ethernet;
+
 #[path = "../src/drivers/wifi/rtl8188cu/mod.rs"]
 mod rtl8188cu;
 #[path = "../src/drivers/usb/mod.rs"]
 mod usb;
-use core::fmt::{self, Write};
 core::arch::global_asm!(include_str!("wifi_boot.S"));
 struct Console;
 impl Write for Console {
@@ -229,12 +231,9 @@ fn join(
 
 #[path = "../src/drivers/rng/bcm2835.rs"]
 mod bcm2835;
-use bcm2835 as random;
 
-use gabix_kernel::net::dhcp_client as network;
 #[path = "../src/drivers/net/wifi_station.rs"]
 mod wifi_station;
-use wifi_station as wifi_ethernet;
 
 fn dhcp_check(mut device: wifi_ethernet::WifiEthernet) -> Result<(), rtl8188cu::Error> {
     use gabix_kernel::device::FrameDevice;

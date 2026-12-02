@@ -1,4 +1,4 @@
-pub mod early_console;
+pub(crate) use gabix_arm_pi2::board::early_console;
 pub mod startup;
 pub mod platform;
 mod memory_layout;

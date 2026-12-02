@@ -53,6 +53,7 @@ arm_kernel() (
             image_name=kernel-raspi2b.img
             ;;
         pi2-ab-bootloader)
+            manifest="$repo_root/crates/pi2-ab-bootloader/Cargo.toml"
             binary=pi2-ab-bootloader
             image_name=kernel-$platform.img
             ;;

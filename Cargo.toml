@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/gabix-armv7", "crates/gabix-arm-virt", "crates/gabix-arm-pi2", "crates/gabix-x86_64", "crates/gabix-kernel"]
+members = ["crates/gabix-armv7", "crates/gabix-arm-virt", "crates/gabix-arm-pi2", "crates/pi2-ab-bootloader", "crates/gabix-x86_64", "crates/gabix-kernel"]
 default-members = ["crates/gabix-x86_64"]
 resolver = "2"
 
@@ -9,7 +9,14 @@ gabix-kernel = []
 gabix-armv7 = ["gabix-kernel"]
 gabix-arm-virt = ["gabix-armv7", "gabix-kernel"]
 gabix-arm-pi2 = ["gabix-armv7", "gabix-kernel"]
+pi2-ab-bootloader = ["gabix-arm-pi2", "gabix-armv7", "gabix-kernel"]
 gabix-x86_64 = ["gabix-kernel"]
+
+[workspace.lints.clippy]
+arbitrary_source_item_ordering = "deny"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("qemu"))'] }
 
 [profile.dev]
 panic = "abort"
@@ -23,7 +30,7 @@ gabix-x86_64 = "crates/gabix-x86_64/x86_64-gabix.json"
 gabix-arm-virt = "armv7a-none-eabihf"
 
 [workspace.metadata.architecture-browser.builds.pi2-ab-bootloader]
-package = "gabix-arm-pi2"
+package = "pi2-ab-bootloader"
 bin = "pi2-ab-bootloader"
 target = "armv7a-none-eabihf"
 

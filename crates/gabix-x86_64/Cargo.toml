@@ -11,5 +11,5 @@ lazy_static = { version = "1.4", features = ["spin_no_std"] }
 x86_64 = "0.15"
 pic8259 = "0.10"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("qemu"))'] }
+[lints]
+workspace = true

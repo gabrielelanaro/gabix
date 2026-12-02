@@ -1,5 +1,7 @@
 //! Small network protocol helpers.
 
+use crate::arch::interrupts::IrqMutex;
+
 pub mod arp;
 pub mod device;
 pub mod ethernet;
@@ -8,8 +10,6 @@ pub mod ipv4;
 pub(crate) mod socket;
 pub mod tcp;
 pub mod udp;
-
-use crate::arch::interrupts::IrqMutex;
 
 // Default QEMU user-network addresses. Packet transmission reads CONFIG
 // through source_ip() and gateway_ip().

@@ -1,0 +1,8 @@
+# Keep module imports together at the top throughout the workspace. Leave
+# the body in reading order, not alphabetical order.
+source-item-ordering = ["module"]
+module-item-order-groupings = [
+    ["external crates", ["extern_crate"]],
+    ["imports", ["use"]],
+    ["body", ["mod", "foreign_mod", "macro", "global_asm", "static", "const", "ty_alias", "enum", "struct", "union", "trait", "trait_alias", "impl", "fn"]],
+]

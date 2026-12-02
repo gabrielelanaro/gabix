@@ -4,6 +4,13 @@
 
 extern crate alloc;
 
+#[cfg(target_vendor = "qemu")]
+use crate::drivers::debug::isa_debug_exit as qemu_exit;
+use crate::drivers::{display::vga_text as vga_buffer, serial::uart16550 as serial};
+use bootloader::BootInfo;
+use core::alloc::Layout;
+use core::panic::PanicInfo;
+
 mod allocator;
 mod arch;
 mod drivers;
@@ -16,13 +23,6 @@ mod net;
 mod process;
 mod syscall;
 mod task;
-
-#[cfg(target_vendor = "qemu")]
-use crate::drivers::debug::isa_debug_exit as qemu_exit;
-use crate::drivers::{display::vga_text as vga_buffer, serial::uart16550 as serial};
-use bootloader::BootInfo;
-use core::alloc::Layout;
-use core::panic::PanicInfo;
 
 #[cfg(target_vendor = "qemu")]
 #[panic_handler]

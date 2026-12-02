@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+use board::{platform::*, startup::*};
+
 mod board;
 mod drivers;
 #[cfg(not(target_vendor = "qemu"))]
@@ -15,8 +17,6 @@ mod management;
 #[cfg(not(target_vendor = "qemu"))]
 mod update;
 mod user_program;
-
-use board::{platform::*, startup::*};
 
 gabix_armv7::entry_point!(
     start_kernel, "../../gabix-armv7/src/boot",

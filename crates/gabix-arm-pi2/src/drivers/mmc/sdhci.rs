@@ -172,7 +172,7 @@ impl SdCard {
     /// The Pi SDHCI, mailbox and timer registers must be mapped. The caller
     /// must ensure exclusive controller access for the lifetime of the card.
     pub unsafe fn initialize() -> Option<Self> {
-        let source_clock_hz = super::mailbox::emmc_clock_rate()?;
+        let source_clock_hz = crate::drivers::firmware::emmc_clock_rate()?;
         write8(SOFTWARE_RESET, RESET_ALL);
         wait_until(|| read8(SOFTWARE_RESET) & RESET_ALL == 0)?;
         write32(INTERRUPT_ENABLE, u32::MAX);

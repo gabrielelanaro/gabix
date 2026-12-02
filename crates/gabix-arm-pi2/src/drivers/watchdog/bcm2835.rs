@@ -37,7 +37,7 @@ pub fn arm_deadman(seconds: u32) {
 }
 
 /// Cancel watchdog-triggered reset after the protected operation succeeds.
-pub(crate) fn stop_deadman() {
+pub fn stop_deadman() {
     unsafe {
         write_volatile(RESET_CONTROL, REGISTER_WRITE_KEY | STOP_RESET);
         asm!("dsb sy", options(nostack, preserves_flags));

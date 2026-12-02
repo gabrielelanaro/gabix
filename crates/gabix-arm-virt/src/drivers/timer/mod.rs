@@ -1,7 +1,8 @@
 //! QEMU virt routes the physical timer to GIC interrupt 30.
-pub mod arm_generic;
 use super::interrupt::gicv2;
 pub use arm_generic::ticks;
+
+pub mod arm_generic;
 const TIMER_IRQ: u32 = 30;
 pub unsafe fn init() {
     gicv2::enable_irq(TIMER_IRQ);

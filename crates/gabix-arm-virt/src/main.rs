@@ -4,10 +4,10 @@
 
 extern crate alloc;
 
+use board::{platform::*, startup::*};
+
 mod board;
 mod drivers;
-
-use board::{platform::*, startup::*};
 
 gabix_armv7::entry_point!(
     start_kernel,

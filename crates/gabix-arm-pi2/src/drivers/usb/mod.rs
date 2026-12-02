@@ -1,4 +1,3 @@
-use super::mailbox;
 pub mod dwc2;
 
 // USB setup-packet values, independent of the DWC2 register encodings above.

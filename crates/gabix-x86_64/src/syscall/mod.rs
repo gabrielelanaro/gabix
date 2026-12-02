@@ -1,12 +1,12 @@
 //! System call number dispatch.
 
+use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_GETPID, SYS_SOCKET, SYS_ACCEPT, SYS_BIND, SYS_LISTEN, SYS_EXIT, SYS_REBOOT};
+
 mod file;
 mod process;
 mod socket;
 mod time;
 mod user;
-
-use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_GETPID, SYS_SOCKET, SYS_ACCEPT, SYS_BIND, SYS_LISTEN, SYS_EXIT, SYS_REBOOT};
 
 const SYS_POLL: u32 = 7;
 const SYS_CONNECT: u32 = 42;

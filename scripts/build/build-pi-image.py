@@ -176,7 +176,7 @@ def compile_pi(binary: str, build_dir: Path, env: Mapping[str, str]) -> Path:
     profile = env.get('GABIX_ARM_PROFILE') or 'debug'
     if profile not in ('debug', 'release'):
         raise ValueError('GABIX_ARM_PROFILE must be debug or release')
-    command = ['cargo', 'build', '--manifest-path', BOARD / 'Cargo.toml', '--target', ARM,
+    command = ['cargo', 'build', '--package', binary, '--target', ARM,
                '--bin', binary, '--target-dir', build_dir]
     if profile == 'release':
         command.append('--release')

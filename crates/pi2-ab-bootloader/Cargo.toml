@@ -1,0 +1,12 @@
+[package]
+name = "pi2-ab-bootloader"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gabix-armv7 = { path = "../gabix-armv7" }
+gabix-kernel = { path = "../gabix-kernel" }
+gabix-arm-pi2 = { path = "../gabix-arm-pi2" }
+
+[lints]
+workspace = true

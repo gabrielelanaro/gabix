@@ -9,10 +9,6 @@ use super::{memory_layout, platform, syscall_hooks as syscall};
 use super::network::*;
 use super::checks::*;
 use gabix_armv7::memory::heap::{self, KernelHeap};
-
-#[global_allocator]
-static ALLOCATOR: KernelHeap = KernelHeap::empty();
-
 use gabix_kernel::BootConsole;
 use gabix_armv7::{memory, process, task as scheduler};
 use gabix_armv7::userspace::exec as user;
@@ -22,6 +18,9 @@ use core::arch::asm;
 use core::panic::PanicInfo;
 use gabix_kernel::fs::{ext2::Ext2, partition::OffsetBlockDevice};
 use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
+
+#[global_allocator]
+static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
 const LINUX_PARTITION_TYPE: u8 = 0x83;

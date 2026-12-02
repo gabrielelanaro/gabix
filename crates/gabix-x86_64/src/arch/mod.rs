@@ -1,13 +1,13 @@
 //! x86-64 CPU initialization and interrupt machinery.
 
+use core::sync::atomic::Ordering;
+
 pub mod boot;
 pub mod context;
 pub(crate) mod gdt;
 pub mod interrupts;
 pub mod paging;
 pub mod syscall;
-
-use core::sync::atomic::Ordering;
 
 pub(crate) fn timer_ticks() -> usize {
     interrupts::TICKS.load(Ordering::Relaxed)

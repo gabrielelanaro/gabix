@@ -1,6 +1,7 @@
+pub use mmu::*;
+
 pub mod heap;
 mod mmu;
-pub use mmu::*;
 
 #[derive(Clone, Copy)]
 pub struct MemoryLayout {

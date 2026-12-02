@@ -10,10 +10,6 @@ default-run = "gabix-arm-pi2"
 name = "gabix-arm-pi2"
 path = "src/main.rs"
 
-[[bin]]
-name = "pi2-ab-bootloader"
-path = "src/bin/ab_bootloader/main.rs"
-
 [dependencies]
 gabix-armv7 = { path = "../gabix-armv7" }
 gabix-kernel = { path = "../gabix-kernel" }
@@ -38,5 +34,5 @@ path = "tests/wifi.rs"
 test = false
 bench = false
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("qemu"))'] }
+[lints]
+workspace = true

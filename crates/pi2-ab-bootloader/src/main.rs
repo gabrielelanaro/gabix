@@ -1,44 +1,26 @@
 #![no_std]
 #![no_main]
+//! Execution starts at `_start` in `start.S`, which sets up the stack, clears
+//! `.bss`, and calls `start_bootloader` below.
 
 use core::arch::asm;
 use core::panic::PanicInfo;
+use gabix_arm_pi2::{
+    board::early_console,
+    drivers::{mmc::sdhci, watchdog::bcm2835 as reset},
+};
 use gabix_armv7::drivers::serial::pl011::Pl011;
-#[path = "../../drivers/firmware/mailbox.rs"]
-mod mailbox;
-#[path = "../../drivers/watchdog/bcm2835.rs"]
-mod bcm2835;
-use bcm2835 as reset;
-#[path = "../../drivers/mmc/sdhci.rs"]
-mod sdhci;
-
-// The loader uses fixed buffers. Reject allocations from kernel-core.
-struct NoHeap;
-unsafe impl core::alloc::GlobalAlloc for NoHeap {
-    unsafe fn alloc(&self, _: core::alloc::Layout) -> *mut u8 {
-        core::ptr::null_mut()
-    }
-    unsafe fn dealloc(&self, _: *mut u8, _: core::alloc::Layout) {}
-}
-#[global_allocator]
-static NO_HEAP: NoHeap = NoHeap;
-
-use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
+use gabix_kernel::boot_record::{find_partition, update_crc, BootHandoff, BootRecord, HANDOFF_ADDRESS};
+use gabix_kernel::device::WritableBlockDevice;
+use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver, MAX_KERNEL_SIZE};
 
 core::arch::global_asm!(include_str!("start.S"));
 
-#[path = "../../board/early_console.rs"]
-mod early_console;
-const SYSTEM_TIMER_LOW: usize = 0x3f00_3004;
-const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
-const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
-const UART_OVERRIDE_WINDOW_MICROSECONDS: u32 = 2_000_000;
-const BOOT_WATCHDOG_SECONDS: u32 = 15;
-const SD_SECTOR_BYTES: u32 = 512;
-const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
-
 #[no_mangle]
 extern "C" fn start_bootloader() -> ! {
+    const UART_OVERRIDE_WINDOW_MICROSECONDS: u32 = 2_000_000;
+    const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
+
     unsafe { early_console::initialize() };
     clear_boot_handoff();
     let mut uart = Pl011::new(early_console::UART_BASE);
@@ -68,6 +50,8 @@ extern "C" fn start_bootloader() -> ! {
         handle_event(&mut uart, receiver.push(byte));
     }
 }
+
+const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
 
 fn handle_event(uart: &mut Pl011, event: UploadEvent) {
     match event {
@@ -111,11 +95,9 @@ fn handle_event(uart: &mut Pl011, event: UploadEvent) {
 // Record I/O failure returns to UART immediately; an image read/CRC failure
 // advances to the next copy. Confirmation is done later by the running kernel.
 fn try_sd_boot(uart: &mut Pl011) {
-    use gabix_kernel::boot_record::{
-        find_partition, update_crc, BootHandoff, BootRecord, HANDOFF_ADDRESS,
-    };
-    use gabix_kernel::device::WritableBlockDevice;
-    use gabix_kernel::loader_protocol::MAX_KERNEL_SIZE;
+    const BOOT_WATCHDOG_SECONDS: u32 = 15;
+    const SD_SECTOR_BYTES: u32 = 512;
+    const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
     reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
     let outcome = (|| unsafe {
         let mut card = sdhci::SdCard::initialize()?;
@@ -258,12 +240,24 @@ fn write_hex32(uart: &mut Pl011, value: u32) {
 }
 
 fn timer_low() -> u32 {
+    const SYSTEM_TIMER_LOW: usize = 0x3f00_3004;
     unsafe { read32(SYSTEM_TIMER_LOW) }
 }
 
 unsafe fn read32(address: usize) -> u32 {
     core::ptr::read_volatile(address as *const u32)
 }
+
+// The loader uses fixed buffers. Reject heap allocations.
+struct NoHeap;
+unsafe impl core::alloc::GlobalAlloc for NoHeap {
+    unsafe fn alloc(&self, _: core::alloc::Layout) -> *mut u8 {
+        core::ptr::null_mut()
+    }
+    unsafe fn dealloc(&self, _: *mut u8, _: core::alloc::Layout) {}
+}
+#[global_allocator]
+static NO_HEAP: NoHeap = NoHeap;
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {

@@ -928,7 +928,7 @@ unsafe fn port_value() -> u32 {
 #[cfg(not(target_vendor = "qemu"))]
 unsafe fn initialize_hardware() -> Option<()> {
     use hardware_setup::*;
-    super::mailbox::power_on_usb()?;
+    gabix_arm_pi2::drivers::firmware::power_on_usb()?;
 
     let mut usb_config = read32(GUSBCFG);
     usb_config &= !(USB_ULPI_EXTERNAL_VBUS | USB_TERM_SELECT_PULSE);

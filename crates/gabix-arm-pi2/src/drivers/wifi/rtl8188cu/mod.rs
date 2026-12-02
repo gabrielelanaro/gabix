@@ -19,10 +19,10 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
+use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
+
 mod calibration;
 mod tables;
-
-use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
 
 // These are addresses inside the USB dongle. read*/write* access them through
 // USB control messages; they are separate from the Pi USB-controller registers.

@@ -1,9 +1,10 @@
 //! Bounded first userspace-process implementation: two private address spaces,
 //! scheduler-owned kernel stacks, user entry, exit status, and fault termination.
 //! Fork/exec/wait and dynamic allocation are separate lifecycle work.
-pub mod isolation_check;
 use crate::{memory, task as scheduler};
 use core::arch::asm;
+
+pub mod isolation_check;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Outcome {

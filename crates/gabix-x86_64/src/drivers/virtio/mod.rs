@@ -13,6 +13,10 @@ use crate::drivers::pci as pci_bus;
 use crate::println;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+pub(crate) use block::VirtioBlk;
+pub(crate) use network::VirtioNet;
+use queue::VirtQueue;
+use pci::{parse_msix_capability, parse_virtio_capabilities, MsixCap};
 
 static FIRST_DISK_COMPLETION_REPORTED: AtomicBool = AtomicBool::new(false);
 
@@ -80,9 +84,3 @@ mod block;
 mod network;
 mod queue;
 mod pci;
-
-pub(crate) use block::VirtioBlk;
-pub(crate) use network::VirtioNet;
-
-use queue::VirtQueue;
-use pci::{parse_msix_capability, parse_virtio_capabilities, MsixCap};

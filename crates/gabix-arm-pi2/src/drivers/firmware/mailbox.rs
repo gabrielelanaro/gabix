@@ -40,7 +40,7 @@ struct PropertyMessage([u32; 8]);
 static mut MESSAGE: PropertyMessage = PropertyMessage([0; 8]);
 
 /// Caller must serialize mailbox requests: both operations share MESSAGE.
-pub(crate) unsafe fn power_on_usb() -> Option<()> {
+pub unsafe fn power_on_usb() -> Option<()> {
     let returned_state = exchange_id_value(
         SET_POWER_STATE,
         USB_HCD_DEVICE,

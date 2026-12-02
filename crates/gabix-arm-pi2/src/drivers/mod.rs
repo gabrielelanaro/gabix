@@ -1,10 +1,9 @@
-use firmware::mailbox;
-pub mod firmware;
+pub(crate) use gabix_arm_pi2::drivers::watchdog;
+
 pub(crate) mod mmc;
 pub mod net;
 pub mod timer;
 pub mod usb;
-pub(crate) mod watchdog;
 #[cfg(not(target_vendor = "qemu"))]
 pub mod gpu;
 #[cfg(not(target_vendor = "qemu"))]

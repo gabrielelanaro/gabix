@@ -2,22 +2,12 @@
 #![no_main]
 
 use gabix_armv7::memory::heap::KernelHeap;
-
-#[global_allocator]
-static ALLOCATOR: KernelHeap = KernelHeap::empty();
-
-#[path = "../src/drivers/firmware/mailbox.rs"]
-mod mailbox;
-#[path = "../src/drivers/watchdog/bcm2835.rs"]
-mod bcm2835;
-use bcm2835 as reset;
-#[path = "../src/drivers/mmc/sdhci.rs"]
-mod sdhci;
+use gabix_arm_pi2::{board::early_console, drivers::{mmc::sdhci, watchdog::bcm2835 as reset}};
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::BootConsole;
 
-#[path = "../src/board/early_console.rs"]
-mod early_console;
+#[global_allocator]
+static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
 gabix_armv7::entry_point!(
     check, "../../gabix-armv7/src/boot", early_console::UART_BASE, early_console::initialize, 0x0800_0000u32,

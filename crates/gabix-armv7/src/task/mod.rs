@@ -1,10 +1,11 @@
 //! Single-core kernel tasks with explicit yields and timer preemption.
 //! Scheduler mutations and context switches run with IRQs masked.
-mod context;
-pub mod boot_checks;
 use context::{switch, TaskContext, SAVED_REGISTER_WORDS, SAVED_RETURN_ADDRESS_WORD};
 use core::arch::asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
+
+mod context;
+pub mod boot_checks;
 
 const MAX_TASKS: usize = 4;
 // Slot indices are 0..MAX_TASKS; this value identifies the dispatcher.

@@ -1,6 +1,7 @@
+use gabix_armv7::drivers::serial::pl011::Pl011;
+
 pub const UART_BASE: usize = 0x3f20_1000;
 const GPIO_BASE: usize = 0x3f20_0000;
-use gabix_armv7::drivers::serial::pl011::Pl011;
 
 /// Reset entry calls this on the primary core after establishing the stack and clearing BSS.
 pub unsafe extern "C" fn initialize() {

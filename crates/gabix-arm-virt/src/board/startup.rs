@@ -4,10 +4,6 @@ use super::{
 use crate::drivers;
 use core::{alloc::Layout, arch::asm, panic::PanicInfo};
 use gabix_armv7::memory::heap::{self, KernelHeap};
-
-#[global_allocator]
-static ALLOCATOR: KernelHeap = KernelHeap::empty();
-
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_armv7::{
     memory, process, task as scheduler,
@@ -15,6 +11,9 @@ use gabix_armv7::{
 };
 use gabix_kernel::BootConsole;
 use gabix_kernel::{fs::ext2::Ext2, Platform};
+
+#[global_allocator]
+static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
 pub(crate) extern "C" fn start_kernel() {
     let mut console = Pl011::new(UART_BASE);

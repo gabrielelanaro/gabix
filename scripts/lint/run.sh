@@ -15,6 +15,7 @@ if [ -n "$docs_paths" ]; then
     status=1
 fi
 python scripts/lint/check-cargo-dependencies.py || status=1
+sh scripts/lint/clippy.sh || status=1
 python scripts/lint/lint-module-layout.py --subsystems || status=1
 python scripts/lint/lint-rust-visibility.py || status=1
 python scripts/lint/lint-function-order.py || status=1

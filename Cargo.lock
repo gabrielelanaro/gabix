@@ -222,6 +222,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pi2-ab-bootloader"
+version = "0.1.0"
+dependencies = [
+ "gabix-arm-pi2",
+ "gabix-armv7",
+ "gabix-kernel",
+]
+
+[[package]]
 name = "pic8259"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
