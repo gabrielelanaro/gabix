@@ -9,7 +9,7 @@ use super::{memory_layout, platform, syscall_hooks as syscall};
 use super::network::*;
 use super::checks::*;
 use gabix_armv7::memory::heap::{self, KernelHeap};
-use gabix_kernel::BootConsole;
+use gabix_kernel::serial;
 use gabix_armv7::{memory, process, task as scheduler};
 use gabix_armv7::userspace::exec as user;
 use gabix_armv7::drivers::serial::pl011::Pl011;
@@ -38,7 +38,7 @@ pub extern "C" fn start_kernel() {
     }
 }
 
-unsafe fn initialize_pi_memory(console: &mut Pl011) {
+unsafe fn initialize_pi_memory(console: &mut impl serial::Write) {
     if memory::enable_smp() {
         write_line(console, b"gabix raspi2b smp enabled");
     } else {
@@ -73,7 +73,7 @@ unsafe fn initialize_pi_memory(console: &mut Pl011) {
     }
 }
 
-unsafe fn boot_pi(console: &mut Pl011) {
+unsafe fn boot_pi(console: &mut (impl serial::Read + serial::Write)) {
     let boxed = alloc::boxed::Box::new(40u32);
     let values = alloc::vec![1u32, 1];
     if *boxed + values.iter().sum::<u32>() == 42 {
@@ -159,7 +159,7 @@ pub unsafe extern "C" fn arm_memory_abort_entry(address: u32, status: u32, saved
 }
 
 #[cfg(not(target_vendor = "qemu"))]
-pub(crate) fn confirm_sd_boot(console: &mut Pl011) {
+pub(crate) fn confirm_sd_boot(console: &mut impl serial::Write) {
     if !boot_trial::is_active() {
         return;
     }
@@ -179,7 +179,7 @@ pub(crate) fn confirm_sd_boot(console: &mut Pl011) {
     write_line(console, b"GABIX SD BOOT UNCONFIRMED; watchdog will retry");
 }
 
-pub(crate) fn write_line(console: &mut Pl011, line: &[u8]) {
+pub(crate) fn write_line(console: &mut impl serial::Write, line: &[u8]) {
     #[cfg(not(target_vendor = "qemu"))]
     diagnostics::line(line);
     console.write_line(line);

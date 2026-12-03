@@ -10,7 +10,7 @@ use crate::diagnostics::journal as diagnostics;
 use crate::management::service as sd_transfer;
 use super::startup::write_line;
 use gabix_kernel::net::dhcp_client as network;
-use gabix_armv7::drivers::serial::pl011::Pl011;
+use gabix_kernel::serial;
 use gabix_kernel::device::FrameDevice;
 use network::{DhcpSession, NetworkEvent};
 #[cfg(not(target_vendor = "qemu"))]
@@ -30,7 +30,7 @@ const BOOT_NETWORK_WINDOW_TICKS: u64 = 200;
 
 pub(super) static mut PI_NETWORK: Option<drivers::net::usb_adapters::UsbEthernet> = None;
 pub(super) static mut PI_DHCP: Option<DhcpSession> = None;
-pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
+pub(super) unsafe fn initialize_pi_network(console: &mut impl serial::Write) {
     if let Some(mut usb) = drivers::usb::dwc2::Dwc2::initialize() {
         if let Some(device) = usb.enumerate_root() {
             write_line(console, b"gabix raspi2b usb enumerated");
@@ -72,7 +72,7 @@ pub(super) unsafe fn initialize_pi_network(console: &mut Pl011) {
     }
 }
 
-unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::net::usb_adapters::UsbEthernet) {
+unsafe fn start_pi_network(console: &mut impl serial::Write, mut network: drivers::net::usb_adapters::UsbEthernet) {
     #[cfg(not(target_vendor = "qemu"))]
     if !network.is_wifi() {
         match network.link_up() {
@@ -93,7 +93,7 @@ unsafe fn start_pi_network(console: &mut Pl011, mut network: drivers::net::usb_a
     PI_DHCP = Some(session);
 }
 
-unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::usb_adapters::UsbEthernet) -> DhcpSession {
+unsafe fn poll_pi_boot_network(console: &mut impl serial::Write, network: &mut drivers::net::usb_adapters::UsbEthernet) -> DhcpSession {
     // Initial network work is bounded by the timer window below. The
     // persistent service keeps the session even if DHCP is unfinished.
     let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
@@ -151,7 +151,7 @@ unsafe fn poll_pi_boot_network(console: &mut Pl011, network: &mut drivers::net::
 /// the socket syscall path, and the timer path interrupting init in user mode
 /// each have exclusive access. Interrupts arriving in kernel mode skip polling.
 /// Device polling and SD writes can delay the caller beyond its polling interval.
-pub(crate) fn poll_ethernet_and_reply(console: &mut Pl011, _next_dhcp_discover_tick: &mut u64) {
+pub(crate) fn poll_ethernet_and_reply(console: &mut impl serial::Write, _next_dhcp_discover_tick: &mut u64) {
     unsafe {
         let network = &mut *core::ptr::addr_of_mut!(PI_NETWORK);
         let session = &mut *core::ptr::addr_of_mut!(PI_DHCP);

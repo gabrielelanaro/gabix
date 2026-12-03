@@ -4,8 +4,9 @@ use crate::boot::trial as boot_trial;
 use super::startup::{write_line, BOOT_WATCHDOG_SECONDS};
 #[cfg(not(target_vendor = "qemu"))]
 use super::startup::release_boot_test_watchdog;
-use gabix_armv7::{process, task as scheduler, drivers::serial::pl011::Pl011};
-pub(super) unsafe fn verify_process_isolation(console: &mut Pl011) {
+use gabix_armv7::{process, task as scheduler};
+use gabix_kernel::serial;
+pub(super) unsafe fn verify_process_isolation(console: &mut impl serial::Write) {
     #[cfg(not(target_vendor = "qemu"))]
     drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if process::isolation_check::verify_isolation(
@@ -30,7 +31,7 @@ pub(super) unsafe fn verify_process_isolation(console: &mut Pl011) {
 }
 
 /// The physical watchdog resets a stalled test into the installed boot flow.
-pub(super) unsafe fn verify_timer_preemption(console: &mut Pl011) {
+pub(super) unsafe fn verify_timer_preemption(console: &mut impl serial::Write) {
     #[cfg(not(target_vendor = "qemu"))]
     drivers::watchdog::bcm2835::arm_deadman(BOOT_WATCHDOG_SECONDS);
     if scheduler::boot_checks::timer_preempts_tasks() {

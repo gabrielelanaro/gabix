@@ -13,17 +13,7 @@ pub mod boot_record;
 pub mod memory;
 pub mod net;
 
-/// Byte-oriented console supplied by a platform adapter.
-pub trait BootConsole {
-    /// Submit one byte. Completion timing and delivery guarantees belong to the
-    /// platform adapter; this interface has no error or flush operation.
-    fn write_byte(&mut self, byte: u8);
-
-    fn write_line(&mut self, line: &[u8]) {
-        for &byte in line { self.write_byte(byte); }
-        self.write_byte(b'\n');
-    }
-}
+pub mod serial;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
@@ -33,10 +23,8 @@ pub enum Platform {
 }
 
 /// First architecture-neutral kernel operation.
-pub fn announce_boot(console: &mut impl BootConsole, platform: Platform) {
-    for &byte in platform.boot_message() {
-        console.write_byte(byte);
-    }
+pub fn announce_boot(console: &mut impl serial::Write, platform: Platform) {
+    console.write(platform.boot_message());
 }
 
 impl Platform {

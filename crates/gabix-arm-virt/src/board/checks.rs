@@ -1,7 +1,6 @@
-use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_armv7::{process, task};
 use gabix_kernel::memory::FrameAllocator;
-use gabix_kernel::BootConsole;
+use gabix_kernel::serial;
 
 static mut FRAMES: FrameAllocator = FrameAllocator::empty();
 
@@ -20,7 +19,7 @@ pub(super) unsafe fn frame_is_reused() -> bool {
     first == reused && first != second
 }
 
-pub(super) fn heap(console: &mut Pl011) {
+pub(super) fn heap(console: &mut impl serial::Write) {
     let boxed = alloc::boxed::Box::new(40u32);
     let mut values = alloc::vec::Vec::new();
     values.extend_from_slice(&[1u32, 1]);
@@ -29,13 +28,13 @@ pub(super) fn heap(console: &mut Pl011) {
     }
 }
 
-pub(super) unsafe fn task_resume(console: &mut Pl011) {
+pub(super) unsafe fn task_resume(console: &mut impl serial::Write) {
     if task::boot_checks::task_resumes() {
         console.write_line(b"gabix arm virt task resumed");
     }
 }
 
-pub(super) unsafe fn preemption(console: &mut Pl011) {
+pub(super) unsafe fn preemption(console: &mut impl serial::Write) {
     if task::boot_checks::timer_preempts_tasks() {
         console.write_line(b"gabix arm timer preempted two non-yielding tasks");
     } else {
@@ -43,7 +42,7 @@ pub(super) unsafe fn preemption(console: &mut Pl011) {
     }
 }
 
-pub(super) unsafe fn isolation(console: &mut Pl011) {
+pub(super) unsafe fn isolation(console: &mut impl serial::Write) {
     if process::isolation_check::verify_isolation(
         0x4001_0000,
         || {},

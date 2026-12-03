@@ -1,5 +1,5 @@
 use core::arch::asm;
-use gabix_kernel::BootConsole;
+use gabix_kernel::serial;
 
 use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_OPEN, SYS_CLOSE, SYS_GETPID, SYS_EXIT, SYS_REBOOT};
 
@@ -26,7 +26,7 @@ pub struct UserFrame {
 /// Safety: frame must be the live SVC frame, with valid current-process state.
 pub unsafe fn dispatch(
     frame: &mut UserFrame,
-    console: &mut impl BootConsole,
+    console: &mut impl serial::Write,
     hooks: &SyscallHooks,
 ) {
     if let Some(id) = crate::task::current_process() {
@@ -92,14 +92,14 @@ impl UserFrame {
 }
 
 // fd 1 is synchronous UART output; other descriptors use the VFS cache.
-unsafe fn write(console: &mut impl BootConsole, fd: u32, address: u32, len: u32) -> u32 {
+unsafe fn write(console: &mut impl serial::Write, fd: u32, address: u32, len: u32) -> u32 {
     if fd == STDOUT_FD {
         if len > MAX_WRITE_BYTES || !user_buffer_is_valid(address, len) {
             return SYSCALL_ERROR;
         }
         for offset in 0..len {
             let byte = core::ptr::read_volatile((address + offset) as *const u8);
-            console.write_byte(byte);
+            console.write(&[byte]);
         }
         return len;
     }

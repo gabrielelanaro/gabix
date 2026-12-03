@@ -9,7 +9,7 @@ use gabix_armv7::{
     memory, process, task as scheduler,
     userspace::{exec as user, syscall},
 };
-use gabix_kernel::BootConsole;
+use gabix_kernel::serial::{self, Write};
 use gabix_kernel::{fs::ext2::Ext2, Platform};
 
 #[global_allocator]
@@ -21,7 +21,7 @@ pub(crate) extern "C" fn start_kernel() {
     unsafe { boot_virt(&mut console) };
 }
 
-unsafe fn boot_virt(console: &mut Pl011) {
+unsafe fn boot_virt(console: &mut impl serial::Write) {
     heap::init(&ALLOCATOR);
     let mut disk_user_entry = None;
     if checks::frame_is_reused() {

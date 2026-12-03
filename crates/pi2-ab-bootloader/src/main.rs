@@ -4,6 +4,7 @@
 //! `.bss`, and calls `start_bootloader` below.
 
 use core::arch::asm;
+use core::convert::Infallible;
 use core::panic::PanicInfo;
 use gabix_arm_pi2::{
     board::early_console,
@@ -12,106 +13,46 @@ use gabix_arm_pi2::{
 use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::boot_record::{find_partition, update_crc, BootHandoff, BootRecord, HANDOFF_ADDRESS};
 use gabix_kernel::device::WritableBlockDevice;
+use gabix_kernel::serial;
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver, MAX_KERNEL_SIZE};
 
 core::arch::global_asm!(include_str!("start.S"));
 
 #[no_mangle]
 extern "C" fn start_bootloader() -> ! {
-    const UART_OVERRIDE_WINDOW_MICROSECONDS: u32 = 2_000_000;
-    const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
-
-    unsafe { early_console::initialize() };
-    clear_boot_handoff();
-    let mut uart = Pl011::new(early_console::UART_BASE);
-    let mut receiver = UploadReceiver::new();
-    uart.write(b"GABIX LOADER READY\r\n");
-    // Starting a UART upload within this window takes priority over SD boot.
-    if let Some(byte) = read_with_timeout(&mut uart, UART_OVERRIDE_WINDOW_MICROSECONDS) {
-        handle_event(&mut uart, receiver.push(byte));
-    } else {
-        try_sd_boot(&mut uart);
-        uart.write(b"GABIX LOADER READY\r\n");
-    }
-
-    loop {
-        let byte = if receiver.is_receiving_payload() {
-            match read_with_timeout(&mut uart, UPLOAD_TIMEOUT_MICROSECONDS) {
-                Some(byte) => byte,
-                None => {
-                    handle_event(&mut uart, receiver.timeout());
-                    continue;
-                }
-            }
-        } else {
-            uart.read_blocking()
-        };
-
-        handle_event(&mut uart, receiver.push(byte));
-    }
+    let mut console = setup_uart();
+    let Err(error) = boot_from_sd(&mut console);
+    report_boot_error(&mut console, error);
+    serve_uart(&mut console)
 }
 
-const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
-
-fn handle_event(uart: &mut Pl011, event: UploadEvent) {
-    match event {
-        UploadEvent::Waiting => {}
-        UploadEvent::Payload { offset, byte } => write_kernel_byte(offset, byte),
-        UploadEvent::Complete { offset, byte, .. } => {
-            write_kernel_byte(offset, byte);
-            uart.write(b"UPLOAD CRC OK\r\n");
-            uart.write(b"UPLOAD OK\r\n");
-            uart.write(b"HANDOFF ADDRESS ");
-            write_hex32(uart, DEVELOPMENT_KERNEL_ADDRESS as u32);
-            uart.write(b"\r\nHANDOFF LENGTH ");
-            write_hex32(uart, offset + 1);
-            uart.write(b"\r\nHANDOFF FIRST WORD ");
-            write_hex32(uart, unsafe { read32(DEVELOPMENT_KERNEL_ADDRESS) });
-            uart.write(b"\r\nHANDOFF SCTLR ");
-            write_hex32(uart, read_sctlr());
-            uart.write(b"\r\nHANDOFF CPSR ");
-            write_hex32(uart, read_cpsr());
-            uart.write(b"\r\nHANDOFF BRANCH\r\n");
-            uart.flush();
-            clear_boot_handoff();
-            call_development_kernel();
-            uart.write(b"\r\nHANDOFF RETURNED\r\n");
-            uart.write(b"GABIX LOADER READY\r\n");
-            uart.flush();
-        }
-        UploadEvent::Failed { reason } => {
-            match reason {
-                UploadFailure::InvalidHeader => uart.write(b"UPLOAD HEADER FAILED\r\n"),
-                UploadFailure::CrcMismatch => uart.write(b"UPLOAD CRC FAILED\r\n"),
-                UploadFailure::Timeout => uart.write(b"UPLOAD TIMEOUT\r\n"),
-            }
-            uart.write(b"UPLOAD FAILED\r\n");
-            uart.write(b"GABIX LOADER READY\r\n");
-        }
-    }
+fn setup_uart() -> impl serial::Read + serial::Write {
+    unsafe { early_console::initialize() };
+    Pl011::new(early_console::UART_BASE)
 }
 
 // Read/validate the partition and boot record, then try its selected copies.
 // Record I/O failure returns to UART immediately; an image read/CRC failure
 // advances to the next copy. Confirmation is done later by the running kernel.
-fn try_sd_boot(uart: &mut Pl011) {
+fn boot_from_sd(uart: &mut impl serial::Write) -> Result<Infallible, BootError> {
     const BOOT_WATCHDOG_SECONDS: u32 = 15;
     const SD_SECTOR_BYTES: u32 = 512;
     const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
+    uart.write(b"GABIX BOOT FROM SD\r\n");
     reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
     let outcome = (|| unsafe {
-        let mut card = sdhci::SdCard::initialize()?;
-        let mbr = card.try_read_sector(0)?;
-        let (partition_start, partition_sectors) = find_partition(&mbr, card.sector_count())?;
-        let bytes = card.try_read_sector(partition_start)?;
-        let mut record = BootRecord::decode(&bytes, partition_sectors)?;
+        let mut card = sdhci::SdCard::initialize().ok_or(BootError::CardInit)?;
+        let mbr = card.try_read_sector(0).ok_or(BootError::MbrRead)?;
+        let (partition_start, partition_sectors) = find_partition(&mbr, card.sector_count()).ok_or(BootError::Partition)?;
+        let bytes = card.try_read_sector(partition_start).ok_or(BootError::RecordRead)?;
+        let mut record = BootRecord::decode(&bytes, partition_sectors).ok_or(BootError::RecordInvalid)?;
         while let Some((index, selected)) = record.next_attempt() {
             // Persist the attempt before loading or executing anything. If the
             // watchdog resets us, the next boot skips this unconfirmed copy.
             let bytes = record.encode();
-            card.write_sector(partition_start, &bytes).ok()?;
-            if card.try_read_sector(partition_start)? != bytes {
-                return None;
+            card.write_sector(partition_start, &bytes).map_err(|_| BootError::RecordWrite)?;
+            if card.try_read_sector(partition_start).ok_or(BootError::RecordRead)? != bytes {
+                return Err(BootError::RecordMismatch);
             }
             uart.write(b"GABIX SD TRY ");
             write_hex32(uart, index);
@@ -156,13 +97,97 @@ fn try_sd_boot(uart: &mut Pl011) {
             // preserved the loader's stack/mapping environment on return.
             clear_boot_handoff();
         }
-        uart.write(b"GABIX SD COPIES EXHAUSTED\r\n");
-        Some(())
+        Err(BootError::CopiesExhausted)
     })();
     reset::stop_deadman();
     clear_boot_handoff();
-    if outcome.is_none() {
-        uart.write(b"GABIX SD BOOT UNAVAILABLE; UART READY\r\n");
+    outcome
+}
+
+enum BootError {
+    CardInit,
+    MbrRead,
+    Partition,
+    RecordRead,
+    RecordInvalid,
+    RecordWrite,
+    RecordMismatch,
+    CopiesExhausted,
+}
+
+fn report_boot_error(console: &mut impl serial::Write, error: BootError) {
+    console.write(b"GABIX SD BOOT FAILED: ");
+    console.write(match error {
+        BootError::CardInit => b"card initialization failed",
+        BootError::MbrRead => b"cannot read MBR",
+        BootError::Partition => b"kernel partition missing or invalid",
+        BootError::RecordRead => b"cannot read boot record",
+        BootError::RecordInvalid => b"invalid boot record",
+        BootError::RecordWrite => b"cannot persist slot attempt",
+        BootError::RecordMismatch => b"slot attempt read-back mismatch",
+        BootError::CopiesExhausted => b"no bootable kernel slots remain",
+    });
+    console.write(b"\r\n");
+}
+
+fn serve_uart(uart: &mut (impl serial::Read + serial::Write)) -> ! {
+    const UPLOAD_TIMEOUT_MICROSECONDS: u32 = 5_000_000;
+    let mut receiver = UploadReceiver::new();
+    uart.write(b"GABIX LOADER READY\r\n");
+    loop {
+        let byte = if receiver.is_receiving_payload() {
+            match read_with_timeout(uart, UPLOAD_TIMEOUT_MICROSECONDS) {
+                Some(byte) => byte,
+                None => {
+                    handle_event(uart, receiver.timeout());
+                    continue;
+                }
+            }
+        } else {
+            uart.read_blocking()
+        };
+
+        handle_event(uart, receiver.push(byte));
+    }
+}
+
+const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
+
+fn handle_event(uart: &mut impl serial::Write, event: UploadEvent) {
+    match event {
+        UploadEvent::Waiting => {}
+        UploadEvent::Payload { offset, byte } => write_kernel_byte(offset, byte),
+        UploadEvent::Complete { offset, byte, .. } => {
+            write_kernel_byte(offset, byte);
+            uart.write(b"UPLOAD CRC OK\r\n");
+            uart.write(b"UPLOAD OK\r\n");
+            uart.write(b"HANDOFF ADDRESS ");
+            write_hex32(uart, DEVELOPMENT_KERNEL_ADDRESS as u32);
+            uart.write(b"\r\nHANDOFF LENGTH ");
+            write_hex32(uart, offset + 1);
+            uart.write(b"\r\nHANDOFF FIRST WORD ");
+            write_hex32(uart, unsafe { read32(DEVELOPMENT_KERNEL_ADDRESS) });
+            uart.write(b"\r\nHANDOFF SCTLR ");
+            write_hex32(uart, read_sctlr());
+            uart.write(b"\r\nHANDOFF CPSR ");
+            write_hex32(uart, read_cpsr());
+            uart.write(b"\r\nHANDOFF BRANCH\r\n");
+            uart.flush();
+            clear_boot_handoff();
+            call_development_kernel();
+            uart.write(b"\r\nHANDOFF RETURNED\r\n");
+            uart.write(b"GABIX LOADER READY\r\n");
+            uart.flush();
+        }
+        UploadEvent::Failed { reason } => {
+            match reason {
+                UploadFailure::InvalidHeader => uart.write(b"UPLOAD HEADER FAILED\r\n"),
+                UploadFailure::CrcMismatch => uart.write(b"UPLOAD CRC FAILED\r\n"),
+                UploadFailure::Timeout => uart.write(b"UPLOAD TIMEOUT\r\n"),
+            }
+            uart.write(b"UPLOAD FAILED\r\n");
+            uart.write(b"GABIX LOADER READY\r\n");
+        }
     }
 }
 
@@ -218,7 +243,7 @@ fn read_cpsr() -> u32 {
 }
 
 // The Pi system timer sets the upload deadline. A queued byte wins at the deadline.
-fn read_with_timeout(uart: &mut Pl011, timeout_microseconds: u32) -> Option<u8> {
+fn read_with_timeout(uart: &mut impl serial::Read, timeout_microseconds: u32) -> Option<u8> {
     let started = timer_low();
     loop {
         if let Some(byte) = uart.try_read_byte() {
@@ -231,7 +256,7 @@ fn read_with_timeout(uart: &mut Pl011, timeout_microseconds: u32) -> Option<u8> 
     }
 }
 
-fn write_hex32(uart: &mut Pl011, value: u32) {
+fn write_hex32(uart: &mut impl serial::Write, value: u32) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     uart.write(b"0x");
     for shift in (0..8).rev() {

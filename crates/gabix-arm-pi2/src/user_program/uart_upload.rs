@@ -4,7 +4,7 @@ use super::managed_execution as wifi;
 use crate::board::startup::write_line;
 use crate::drivers::timer;
 use core::sync::atomic::{AtomicBool, Ordering};
-use gabix_armv7::drivers::serial::pl011::Pl011;
+use gabix_kernel::serial;
 use gabix_armv7::userspace::exec as user;
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver};
 
@@ -35,7 +35,7 @@ static mut SERVICE: Service = Service {
     next_watchdog: 0,
 };
 
-pub(crate) unsafe fn start_init(console: &mut Pl011, entry: u32) -> ! {
+pub(crate) unsafe fn start_init(console: &mut impl serial::Write, entry: u32) -> ! {
     write_line(console, b"gabix starting /init.elf");
     write_line(console, b"GABIX USER READY (init running)");
     INIT_RUNNING.store(true, Ordering::Relaxed);
@@ -46,7 +46,7 @@ pub(crate) fn init_running() -> bool {
     INIT_RUNNING.load(Ordering::Relaxed)
 }
 
-pub(crate) fn serve(console: &mut Pl011) -> ! {
+pub(crate) fn serve(console: &mut (impl serial::Read + serial::Write)) -> ! {
     INIT_RUNNING.store(false, Ordering::Relaxed);
     write_line(console, b"GABIX USER READY");
     loop {
@@ -79,7 +79,7 @@ pub(crate) fn serve(console: &mut Pl011) -> ! {
     }
 }
 
-pub(crate) fn poll(console: &mut Pl011) {
+pub(crate) fn poll(console: &mut (impl serial::Read + serial::Write)) {
     let service = unsafe { &mut *core::ptr::addr_of_mut!(SERVICE) };
     let image = unsafe { &mut *core::ptr::addr_of_mut!(IMAGE) };
     let now = timer::ticks();

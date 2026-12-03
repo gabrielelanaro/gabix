@@ -7,6 +7,7 @@
 
 use crate::arch::interrupts::IrqMutex;
 use core::fmt;
+use gabix_kernel::serial;
 use lazy_static::lazy_static;
 use x86_64::instructions::port::Port;
 
@@ -27,9 +28,20 @@ impl fmt::Write for SerialPort {
     }
 }
 
-impl gabix_kernel::BootConsole for SerialPort {
-    fn write_byte(&mut self, byte: u8) {
-        SerialPort::write_byte(self, byte);
+impl serial::Write for SerialPort {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_byte(byte);
+        }
+    }
+
+    fn flush(&mut self) {
+        const LINE_STATUS: u16 = COM1_BASE + 5;
+        const TRANSMITTER_EMPTY: u8 = 1 << 6;
+        let mut status = Port::<u8>::new(LINE_STATUS);
+        while unsafe { status.read() } & TRANSMITTER_EMPTY == 0 {
+            core::hint::spin_loop();
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 use gabix_armv7::memory::heap::KernelHeap;
 use gabix_arm_pi2::{board::early_console, drivers::{mmc::sdhci, watchdog::bcm2835 as reset}};
 use gabix_armv7::drivers::serial::pl011::Pl011;
-use gabix_kernel::BootConsole;
+use gabix_kernel::serial::{self, Write};
 
 #[global_allocator]
 static ALLOCATOR: KernelHeap = KernelHeap::empty();
@@ -13,11 +13,11 @@ gabix_armv7::entry_point!(
     check, "../../gabix-armv7/src/boot", early_console::UART_BASE, early_console::initialize, 0x0800_0000u32,
     0x07ff_0000u32, 0u32, fault, fault, fault
 );
-fn hex(console: &mut Pl011, value: u32) {
+fn hex(console: &mut impl serial::Write, value: u32) {
     for shift in (0..8).rev() {
-        console.write_byte(b"0123456789abcdef"[((value >> (shift * 4)) & 15) as usize]);
+        console.write(&[b"0123456789abcdef"[((value >> (shift * 4)) & 15) as usize]]);
     }
-    console.write_byte(b' ');
+    console.write(b" ");
 }
 extern "C" fn check() {
     let mut console = Pl011::new(early_console::UART_BASE);

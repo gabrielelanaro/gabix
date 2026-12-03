@@ -1,13 +1,12 @@
 use crate::drivers;
 use core::arch::asm;
-use gabix_armv7::drivers::serial::pl011::Pl011;
 use gabix_kernel::device::FrameDevice;
 use gabix_kernel::net::dhcp_client::{DhcpSession, NetworkEvent};
-use gabix_kernel::BootConsole;
+use gabix_kernel::serial;
 
 const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
 
-pub(super) unsafe fn initialize(console: &mut Pl011) {
+pub(super) unsafe fn initialize(console: &mut impl serial::Write) {
     if let Some(mut network) = drivers::virtio::network::VirtioNet::probe() {
         let mut session = DhcpSession::new(network.mac_address(), BOOT_DHCP_TRANSACTION_ID);
         let mut frame = [0u8; 29];
