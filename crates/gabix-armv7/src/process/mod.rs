@@ -45,6 +45,10 @@ pub(crate) unsafe fn exit_current(status: u32) -> ! {
 }
 
 /// User faults end only that process. Kernel faults keep the diagnostic halt.
+///
+/// # Safety
+/// Call from the abort handler on the faulting core with the exception's saved
+/// status and the scheduler state still belonging to the interrupted task.
 pub unsafe fn handle_memory_abort(
     address: u32,
     status: u32,

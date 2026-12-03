@@ -27,6 +27,10 @@ const MINIMUM_PREEMPTIONS: u32 = 2;
 
 /// Tests real user-mode execution. Both processes must retain their private
 /// sentinel at the same VA, survive multiple timer switches, and exit/fault.
+///
+/// # Safety
+/// Run on the boot core with the scheduler stopped, process memory exclusively
+/// available for the test images, and the exception and timer handlers installed.
 pub unsafe fn verify_isolation(
     kernel_address: u32,
     mut before_case: impl FnMut(),

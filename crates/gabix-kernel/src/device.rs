@@ -1,20 +1,16 @@
 /// Sector-oriented storage used by filesystems.
 pub trait BlockDevice: Send {
     /// Read one 512-byte logical sector by index, relative to this device/adapter.
-    /// This interface cannot report read errors. Implementations currently differ:
-    /// the Pi SD adapter returns zeros on failure; ARM VirtIO panics. Callers needing
-    /// error information must use the concrete driver's fallible read operation.
-    fn read_sector(&mut self, sector: u64) -> [u8; 512];
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; 512], BlockError>;
 }
 
 impl<D: BlockDevice + ?Sized> BlockDevice for &mut D {
-    fn read_sector(&mut self, sector: u64) -> [u8; 512] {
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; 512], BlockError> {
         (**self).read_sector(sector)
     }
 }
 
-/// Errors reported by a writable block device. Status words retain the driver's
-/// diagnostic information; callers must treat any error as an incomplete write.
+/// Errors reported by a sector transfer. Status words retain the driver's diagnostic information.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockError {
     AddressOutOfRange,

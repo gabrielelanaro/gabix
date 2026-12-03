@@ -1,5 +1,5 @@
 
-use gabix_kernel::device::BlockDevice;
+use gabix_kernel::device::{BlockDevice, BlockError};
 use gabix_kernel::fs::ext2::Ext2;
 use gabix_kernel::fs::filesystem::{Filesystem, InodeContents};
 
@@ -10,9 +10,9 @@ const FILE_INODE_OFFSET: usize = 6 * BLOCK;
 struct Disk(Vec<u8>);
 
 impl BlockDevice for Disk {
-    fn read_sector(&mut self, sector: u64) -> [u8; 512] {
-        let start = sector as usize * 512;
-        self.0[start..start + 512].try_into().unwrap()
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; 512], BlockError> {
+        let block = self.0.chunks_exact(512).nth(sector as usize).ok_or(BlockError::AddressOutOfRange)?;
+        Ok(block.try_into().unwrap())
     }
 }
 

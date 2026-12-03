@@ -39,7 +39,7 @@ pub(crate) struct ExecContext {
     /// Top of the mapped user stack. `rsp` value for the iretq frame.
     pub(crate) stack_top: u64,
     /// The new address space. Caller must keep it alive for the
-    /// lifetime of the process and call `.switch_to()` before iretq.
+    /// lifetime of the process and install its page table before iretq.
     pub(crate) aspace: AddressSpace,
 }
 

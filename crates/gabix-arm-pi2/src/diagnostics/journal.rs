@@ -1,7 +1,7 @@
 //! Foreground-only boot log. Console lines queue in RAM; SD writes happen when
 //! the service drains this queue, never from an interrupt handler.
 use crate::drivers::mmc::shared_card::SharedCard;
-use gabix_kernel::{boot_record::crc32, device::WritableBlockDevice};
+use gabix_kernel::{boot_record::crc32, device::{BlockDevice, WritableBlockDevice}};
 
 const SECTOR_COUNT: u64 = 32_768; // Dedicated 16 MiB log area after both kernel copies.
 const MAGIC: &[u8; 8] = b"GBXLOG01";
@@ -103,7 +103,7 @@ impl Journal {
     /// are counted and skipped. A missing kernel partition yields boot=0 disabled
     /// logging, which the managed receiver refuses for authenticated service.
     pub fn open(card: &mut SharedCard, now: u64) -> Option<Self> {
-        let mbr = card.try_read_sector(0)?;
+        let mbr = card.read_sector(0).ok()?;
         let Some(first_sector) = crate::update::sd_install::journal_start(&mbr, card.sector_count()) else {
             // Private-link bootstrap kernels can install the partition first.
             // They must not touch unallocated storage just to start logging.
@@ -126,7 +126,7 @@ impl Journal {
             if index % SCAN_WATCHDOG_INTERVAL_SECTORS == 0 {
                 crate::drivers::watchdog::bcm2835::arm_deadman(SCAN_WATCHDOG_SECONDS);
             }
-            let bytes = card.try_read_sector(first_sector + index)?;
+            let bytes = card.read_sector(first_sector + index).ok()?;
             if valid_record(&bytes) {
                 let sequence = number(&bytes, record_field::SEQUENCE);
                 if sequence > latest {
@@ -234,7 +234,7 @@ impl Journal {
         let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
         self.last_flush = now;
         if card.write_sector(sector, &bytes).is_err()
-            || card.try_read_sector(sector) != Some(bytes)
+            || card.read_sector(sector) != Ok(bytes)
         {
             self.write_errors = self.write_errors.saturating_add(1);
             return false;
@@ -249,7 +249,7 @@ impl Journal {
             return None;
         }
         let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
-        let bytes = card.try_read_sector(sector)?;
+        let bytes = card.read_sector(sector).ok()?;
         (valid_record(&bytes) && number(&bytes, record_field::SEQUENCE) == sequence)
             .then_some(bytes)
     }

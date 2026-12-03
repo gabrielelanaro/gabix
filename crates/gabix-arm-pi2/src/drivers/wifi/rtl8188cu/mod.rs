@@ -1626,7 +1626,7 @@ impl Rtl8188cu {
         }
         // A short USB packet terminates each adapter transmission. An exact
         // multiple of the endpoint size therefore needs a zero-length packet.
-        if length % self.bulk.packet_size() == 0 {
+        if length.is_multiple_of(self.bulk.packet_size()) {
             if unsafe {
                 self.usb.bulk_out(
                     &self.bulk,
@@ -1648,6 +1648,7 @@ pub(super) mod diagnostics {
     use super::{Dwc2, Error, Rtl8188cu, StartupStage, UsbDevice};
     use core::fmt::Write;
 
+    #[allow(dead_code, reason = "checkpoint selection belongs to the standalone pi2-wifi-check example")]
     pub(in super::super) enum Checkpoint {
         Registers,
         Firmware,
@@ -1656,6 +1657,7 @@ pub(super) mod diagnostics {
 
     /// Run through the requested checkpoint, returning a radio once it can scan.
     /// The USB hub has already assigned this device an address.
+    #[allow(dead_code, reason = "entry point for the standalone pi2-wifi-check example, not the kernel")]
     pub(in super::super) unsafe fn run(
         usb: Dwc2,
         device: UsbDevice,

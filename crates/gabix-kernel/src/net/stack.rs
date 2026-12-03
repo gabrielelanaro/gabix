@@ -148,11 +148,9 @@ impl NetworkInterface {
         out: &mut [u8],
     ) -> Option<usize> {
         self.write_udp_from(
-            self.address,
+            (self.address, source_port),
             destination_mac,
-            destination_ip,
-            source_port,
-            destination_port,
+            (destination_ip, destination_port),
             payload,
             out,
         )
@@ -160,11 +158,9 @@ impl NetworkInterface {
 
     pub(crate) fn write_udp_from(
         &self,
-        source_ip: [u8; 4],
+        (source_ip, source_port): ([u8; 4], u16),
         destination_mac: [u8; 6],
-        destination_ip: [u8; 4],
-        source_port: u16,
-        destination_port: u16,
+        (destination_ip, destination_port): ([u8; 4], u16),
         payload: &[u8],
         out: &mut [u8],
     ) -> Option<usize> {
@@ -187,10 +183,6 @@ impl NetworkInterface {
         )
     }
 
-    fn write_arp_request(&self, target_ip: [u8; 4], out: &mut [u8]) -> Option<usize> {
-        let request = ArpPacket::request(self.mac, self.address, target_ip);
-        self.write_ethernet(BROADCAST_MAC, ETHERTYPE_ARP, &request.to_bytes(), out)
-    }
 
     fn write_ipv4(
         &self,

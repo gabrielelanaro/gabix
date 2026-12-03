@@ -3,6 +3,7 @@
 //! channel status until the controller releases the buffer. Global USB IRQ
 //! signaling stays disabled; status-register bits still record transfer events.
 
+#[cfg(not(target_vendor = "qemu"))]
 use core::arch::asm;
 use super::*;
 
@@ -117,6 +118,7 @@ enum RetryPolicy {
     // Incoming bulk polling returns when the device has no packet available.
     ReturnOnNak,
 }
+#[cfg(not(target_vendor = "qemu"))]
 const DATA_CACHE_LINE_SIZE: usize = 64;
 const ROOT_POWER_SETTLE_US: u32 = 100_000;
 const ROOT_RESET_HOLD_US: u32 = 50_000;
@@ -147,6 +149,7 @@ pub struct Dwc2(());
 
 impl Dwc2 {
     /// Snapshot the most recent channel result for a failed device operation.
+    #[cfg(not(target_vendor = "qemu"))]
     pub(crate) fn channel_status(&self) -> [u32; 4] {
         unsafe {
             [
@@ -196,10 +199,12 @@ impl Dwc2 {
         self.enumerate_device(ROOT_DEVICE_ADDRESS)
     }
 
+    #[cfg(target_vendor = "qemu")]
     pub(crate) unsafe fn enumerate_hub_child(&mut self, hub: UsbDevice) -> Option<UsbDevice> {
         self.enumerate_hub_child_diagnostic(hub).ok()
     }
 
+    #[cfg(target_vendor = "qemu")]
     pub(crate) unsafe fn enumerate_hub_child_diagnostic(
         &mut self,
         hub: UsbDevice,
@@ -504,13 +509,14 @@ impl Dwc2 {
         let outputs = &endpoints.outputs[..endpoints.output_count];
         let endpoint = *match output {
             BulkOutput::Last => outputs.last(),
+            #[cfg(not(target_vendor = "qemu"))]
             BulkOutput::Pipe(pipe) => outputs.get(pipe),
         }?;
         transfer(
-            device.address,
-            endpoint,
-            ENDPOINT_TYPE_BULK,
-            endpoints.max_packet_size,
+            TransferEndpoint {
+                address: device.address, number: endpoint,
+                kind: ENDPOINT_TYPE_BULK, max_packet_size: endpoints.max_packet_size,
+            },
             Direction::HostToDevice,
             data_pid,
             bytes.as_ptr(),
@@ -526,10 +532,10 @@ impl Dwc2 {
         bytes: &mut [u8],
     ) -> Option<usize> {
         transfer(
-            device.address,
-            device.endpoints.input,
-            ENDPOINT_TYPE_BULK,
-            device.endpoints.max_packet_size,
+            TransferEndpoint {
+                address: device.address, number: device.endpoints.input,
+                kind: ENDPOINT_TYPE_BULK, max_packet_size: device.endpoints.max_packet_size,
+            },
             Direction::DeviceToHost,
             data_pid,
             bytes.as_mut_ptr(),
@@ -549,12 +555,10 @@ impl Dwc2 {
             return None;
         }
         // SETUP stage: send the eight request bytes on endpoint zero.
+        let control = TransferEndpoint::control(address, max_packet_size);
         write_setup(setup);
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::HostToDevice,
             PID_SETUP,
             core::ptr::addr_of!(SETUP.0).cast::<u8>(),
@@ -569,10 +573,7 @@ impl Dwc2 {
         );
         // DATA stage: receive the requested bytes into the shared DMA buffer.
         let received = transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::DeviceToHost,
             PID_DATA1,
             core::ptr::addr_of!(DATA.0).cast::<u8>(),
@@ -590,10 +591,7 @@ impl Dwc2 {
         }
         // STATUS stage: acknowledge the read with a zero-length OUT packet.
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::HostToDevice,
             PID_DATA1,
             core::ptr::addr_of!(DATA.0).cast::<u8>(),
@@ -610,12 +608,10 @@ impl Dwc2 {
         setup: SetupPacket,
     ) -> Option<()> {
         // SETUP stage: send the eight request bytes on endpoint zero.
+        let control = TransferEndpoint::control(address, max_packet_size);
         write_setup(setup);
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::HostToDevice,
             PID_SETUP,
             core::ptr::addr_of!(SETUP.0).cast::<u8>(),
@@ -624,10 +620,7 @@ impl Dwc2 {
         )?;
         // This request has no DATA stage; receive its STATUS acknowledgement.
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::DeviceToHost,
             PID_DATA1,
             core::ptr::addr_of!(DATA.0).cast::<u8>(),
@@ -648,12 +641,10 @@ impl Dwc2 {
             return None;
         }
         // SETUP stage: send the eight request bytes on endpoint zero.
+        let control = TransferEndpoint::control(address, max_packet_size);
         write_setup(setup);
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::HostToDevice,
             PID_SETUP,
             core::ptr::addr_of!(SETUP.0).cast::<u8>(),
@@ -668,10 +659,7 @@ impl Dwc2 {
             );
         }
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::HostToDevice,
             PID_DATA1,
             core::ptr::addr_of!(DATA.0).cast::<u8>(),
@@ -680,10 +668,7 @@ impl Dwc2 {
         )?;
         // STATUS stage: receive the device's zero-length acknowledgement.
         transfer(
-            address,
-            0,
-            ENDPOINT_TYPE_CONTROL,
-            max_packet_size as u16,
+            control,
             Direction::DeviceToHost,
             PID_DATA1,
             core::ptr::addr_of!(DATA.0).cast::<u8>(),
@@ -713,11 +698,22 @@ unsafe fn write_setup(setup: SetupPacket) {
     }
 }
 
-unsafe fn transfer(
+#[derive(Clone, Copy)]
+struct TransferEndpoint {
     address: u8,
-    endpoint: u8,
-    endpoint_type: u32,
+    number: u8,
+    kind: u32,
     max_packet_size: u16,
+}
+
+impl TransferEndpoint {
+    fn control(address: u8, packet_size: u8) -> Self {
+        Self { address, number: 0, kind: ENDPOINT_TYPE_CONTROL, max_packet_size: u16::from(packet_size) }
+    }
+}
+
+unsafe fn transfer(
+    TransferEndpoint { address, number: endpoint, kind: endpoint_type, max_packet_size }: TransferEndpoint,
     direction: Direction,
     pid: u32,
     buffer: *const u8,
@@ -857,8 +853,11 @@ unsafe fn request_channel_halt() {
 // OUT: write dirty CPU cache lines back before the controller reads RAM.
 // IN: clean and invalidate before DMA, then invalidate again after completion.
 // Callers must keep the buffer's cache lines free of CPU writes during DMA.
+#[cfg(target_vendor = "qemu")]
+unsafe fn prepare_dma_buffer(_: *const u8, _: usize, _: bool) {}
+
+#[cfg(not(target_vendor = "qemu"))]
 unsafe fn prepare_dma_buffer(buffer: *const u8, length: usize, direction_in: bool) {
-    #[cfg(not(target_vendor = "qemu"))]
     if length != 0 {
         cache_lines(
             buffer,
@@ -872,8 +871,11 @@ unsafe fn prepare_dma_buffer(buffer: *const u8, length: usize, direction_in: boo
     }
 }
 
+#[cfg(target_vendor = "qemu")]
+unsafe fn complete_dma_buffer(_: *const u8, _: usize, _: bool) {}
+
+#[cfg(not(target_vendor = "qemu"))]
 unsafe fn complete_dma_buffer(buffer: *const u8, length: usize, direction_in: bool) {
-    #[cfg(not(target_vendor = "qemu"))]
     if direction_in && length != 0 {
         cache_lines(buffer, length, CacheOperation::Invalidate);
     }

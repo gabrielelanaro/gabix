@@ -16,7 +16,8 @@ gabix-x86_64 = ["gabix-kernel"]
 arbitrary_source_item_ordering = "deny"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_vendor, values("qemu"))'] }
+warnings = { level = "deny", priority = -1 }
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(target_vendor, values("qemu"))'] }
 
 [profile.dev]
 panic = "abort"

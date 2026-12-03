@@ -23,7 +23,8 @@ impl Pl011 {
 
     /// Configure the boot console for eight-bit words and enable both FIFOs.
     ///
-    /// Safety: base must address the board's PL011, with exclusive access during setup.
+    /// # Safety
+    /// `base` must address the board's PL011, with exclusive access during setup.
     pub unsafe fn initialize(base: usize, integer_divisor: u32, fractional_divisor: u32) {
         const CONTROL: usize = 0x30 / 4;
         const INTERRUPT_CLEAR: usize = 0x44 / 4;
@@ -45,7 +46,7 @@ impl Pl011 {
 
 impl serial::Read for Pl011 {
     /// Read at most one queued byte. Receive error bits are discarded.
-    fn try_read_byte(&mut self) -> Option<u8> {
+    fn poll_byte(&mut self) -> Option<u8> {
         unsafe {
             if core::ptr::read_volatile(self.base.add(UART_FLAGS_WORD)) & RX_FIFO_EMPTY != 0 {
                 None

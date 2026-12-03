@@ -128,7 +128,7 @@ unsafe extern "C" fn network_task() {
     println!("[net] deferred RX task started");
     loop {
         crate::arch::interrupts::without_interrupts(|| {
-            if try_with_net_device(|device| {
+            if with_available_net_device(|device| {
                 while device.poll_rx() {}
                 if let Some(outbound) = crate::net::tcp::poll_retransmit(crate::arch::timer_ticks())
                 {
@@ -147,7 +147,7 @@ unsafe extern "C" fn network_task() {
 /// Try one lock acquisition and return None if busy or no device is installed.
 /// The callback runs with exclusive device access. Its own operations may wait;
 /// try_lock only bounds the acquisition step, not the callback's runtime.
-fn try_with_net_device<R>(f: impl FnOnce(&mut NetDevice) -> R) -> Option<R> {
+fn with_available_net_device<R>(f: impl FnOnce(&mut NetDevice) -> R) -> Option<R> {
     NET_DEVICE
         .try_lock()
         .and_then(|mut guard| guard.as_mut().map(f))

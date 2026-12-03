@@ -3,10 +3,8 @@ use super::*;
 static mut TRACE: [u32; 6] = [0; 6];
 static mut TRACE_LEN: usize = 0;
 fn first_task() {
-    let mut local = 10;
-    for _ in 0..3 {
+    for local in 10..13 {
         record(local);
-        local += 1;
         yield_now();
     }
 }
@@ -28,6 +26,9 @@ fn record(value: u32) {
 
 /// Boot-time behavioral check: independent local counters, round-robin yields,
 /// task return, and a second scheduler run after every task has finished.
+///
+/// # Safety
+/// Run on the boot core with an idle scheduler and no live tasks; this replaces its task table.
 pub unsafe fn task_resumes() -> bool {
     TASKS = [Task::EMPTY; MAX_TASKS];
     CURRENT_TASK = NO_CURRENT_TASK;
@@ -62,8 +63,10 @@ fn wait_for_other_task(id: usize) {
     }
 }
 
-/// Requires an initialized timer and enabled IRQs. Call outside the scheduler.
 /// Repeated handshakes prove both non-yielding tasks resume across timer IRQs.
+///
+/// # Safety
+/// Run on the boot core with an initialized timer, IRQs enabled, and no live tasks.
 pub unsafe fn timer_preempts_tasks() -> bool {
     TASKS = [Task::EMPTY; MAX_TASKS];
     PROGRESS[0].store(0, Ordering::SeqCst);

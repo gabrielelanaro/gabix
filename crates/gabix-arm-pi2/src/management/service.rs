@@ -3,6 +3,7 @@
 use crate::{boot::trial::KernelTarget, drivers::mmc::shared_card::SharedCard, update::sd_install};
 use crate::update::staging::{self, DATA_SECTOR, MAX_BYTES, SECTOR_BYTES};
 use gabix_kernel::boot_record::crc32;
+use gabix_kernel::device::BlockDevice;
 
 pub const PORT: u16 = 5556;
 const WIRE_MAGIC: &[u8; 4] = b"GBSD";
@@ -221,15 +222,15 @@ impl Receiver {
             return Some(36);
         }
         match self.authentication.verify(packet) {
-            crate::management::auth::Request::Rejected => return None,
+            crate::management::auth::Request::Rejected => None,
             crate::management::auth::Request::Retry => {
-                return Some(self.authentication.reply(reply))
+                Some(self.authentication.reply(reply))
             }
             crate::management::auth::Request::Fresh(inner) => {
                 let mut response = [0; 532];
                 let length = self.handle_command(peer, inner, &mut response)?;
                 self.authentication.seal(&response[..length]);
-                return Some(self.authentication.reply(reply));
+                Some(self.authentication.reply(reply))
             }
         }
     }
@@ -344,7 +345,7 @@ impl Receiver {
             && data.is_empty()
             && sd_install::readable(argument as u64)
         {
-            if let Some(sector) = self.card.try_read_sector(argument as u64) {
+            if let Ok(sector) = self.card.read_sector(argument as u64) {
                 reply[20..532].copy_from_slice(&sector);
                 reply_data_len = 512;
                 status = OK;
@@ -387,7 +388,7 @@ impl Receiver {
         let mut status = INVALID;
         let mut reply_data_len = 0;
         match operation {
-            DATA if argument % SECTOR_BYTES == 0 && argument < self.length => {
+            DATA if argument.is_multiple_of(SECTOR_BYTES) && argument < self.length => {
                 status = self.store_data(argument, value, data);
             }
             INSTALL
@@ -409,18 +410,18 @@ impl Receiver {
             }
             READ if data.is_empty()
                 && self.verified
-                && argument % SECTOR_BYTES == 0
+                && argument.is_multiple_of(SECTOR_BYTES)
                 && argument < self.length =>
             {
                 let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
-                status = match self.card.try_read_sector(lba) {
-                    Some(sector) => {
+                status = match self.card.read_sector(lba) {
+                    Ok(sector) => {
                         reply_data_len = (self.length - argument).min(SECTOR_BYTES) as usize;
                         reply[HEADER_LEN..HEADER_LEN + reply_data_len]
                             .copy_from_slice(&sector[..reply_data_len]);
                         OK
                     }
-                    None => IO_ERROR,
+                    Err(_) => IO_ERROR,
                 };
             }
             _ => {}
@@ -489,10 +490,10 @@ impl Receiver {
         let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
         if argument < self.next {
             // A lost ACK must not cause another flash write.
-            return match self.card.try_read_sector(lba) {
-                Some(stored) if stored[..data.len()] == *data => OK,
-                Some(_) => CHECKSUM,
-                None => IO_ERROR,
+            return match self.card.read_sector(lba) {
+                Ok(stored) if stored[..data.len()] == *data => OK,
+                Ok(_) => CHECKSUM,
+                Err(_) => IO_ERROR,
             };
         }
         if self.verified {
@@ -511,7 +512,7 @@ impl Receiver {
         match staging::matches_checksum(&mut self.card, self.target.data_sector(), self.length, self.expected_crc) {
             Ok(true) => {}
             Ok(false) => return CHECKSUM,
-            Err(()) => return IO_ERROR,
+            Err(_) => return IO_ERROR,
         }
         if !self.verified && !self.persist_upload_state(true) {
             return IO_ERROR;

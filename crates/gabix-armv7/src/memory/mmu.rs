@@ -36,7 +36,9 @@ static mut BOOT_LAYOUT: Option<MemoryLayout> = None;
 ///
 /// All 4096 sections get descriptors, including addresses outside real RAM.
 /// Normal kernel RAM uses the data cache; later user aliases are noncacheable.
-/// Safety: boot-time exclusive access with a compatible initial CPU/cache state.
+///
+/// # Safety
+/// Requires boot-time exclusive access with a compatible initial CPU/cache state.
 /// This initial table is not cleaned from data cache before installation; callers
 /// must ensure its stores are visible to the walker. Only SCTLR M/C are set here:
 /// other control bits are inherited, including TEX remapping and access flags.
@@ -147,7 +149,9 @@ pub(crate) unsafe fn allow_user_range(start: u32, len: u32) {
 }
 
 /// Replace the containing boot-table section with a user-writable mapping.
-/// Safety: serialize access to BOOT_TABLE and keep executing kernel code mapped.
+///
+/// # Safety
+/// Serialize access to BOOT_TABLE and keep executing kernel code mapped.
 /// On Pi, address must belong to the intended fixed user alias range; this
 /// helper computes its physical address without validating that range.
 /// Cache maintenance below cleans the descriptor only. Changing the mapped
@@ -198,6 +202,9 @@ fn layout() -> MemoryLayout {
 
 /// Enable Cortex-A7 coherent requests before using the MMU or exclusive
 /// accesses. Returns whether ACTLR.SMP bit 6 remained set after the write.
+///
+/// # Safety
+/// Run in privileged mode on a Cortex-A7 before enabling the MMU or using exclusives.
 pub unsafe fn enable_smp() -> bool {
     let mut auxiliary_control: u32;
     asm!(

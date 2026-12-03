@@ -11,9 +11,6 @@ mod framing;
 const USB_VENDOR_DEVICE_READ: u8 = 0xc0;
 const USB_VENDOR_DEVICE_WRITE: u8 = 0x40;
 const UNUSED_REQUEST_VALUE: u16 = 0;
-const MII_PHY_ADDRESS_SHIFT: u32 = 11;
-const MII_REGISTER_SHIFT: u32 = 6;
-const MII_REGISTER_MASK: u32 = 0x1f;
 const CHECKSUM_OFFLOAD_DISABLED: u32 = 0;
 const CLEAR_ALL_INTERRUPT_STATUS: u32 = u32::MAX;
 const FALLBACK_MAC: [u8; 6] = [0x02, 0x47, 0x41, 0x42, 0x49, 0x58];
@@ -31,8 +28,6 @@ const E2P_CMD: u16 = 0x30;
 const E2P_DATA: u16 = 0x34;
 const BURST_CAP: u16 = 0x38;
 const MAC_CR: u16 = 0x100;
-const MII_ADDR: u16 = 0x114;
-const MII_DATA: u16 = 0x118;
 const ADDRH: u16 = 0x104;
 const ADDRL: u16 = 0x108;
 const COE_CR: u16 = 0x130;
@@ -49,16 +44,13 @@ const MAC_CR_RX_ENABLE: u32 = 0x0000_0004;
 const E2P_BUSY: u32 = 0x8000_0000;
 const E2P_TIMEOUT: u32 = 0x0000_0400;
 const E2P_READ: u32 = 0;
-const MII_BUSY: u32 = 1;
-const INTERNAL_PHY_ID: u32 = 1;
-const MII_BMSR: u32 = 1;
-const BMSR_LINK_STATUS: u16 = 1 << 2;
 const EEPROM_MAC_OFFSET: u32 = 1;
 const REGISTER_POLL_LIMIT: usize = 1000;
 const FCS_LEN: usize = 4;
 
 pub(crate) struct Lan9512Ethernet {
     host: Dwc2,
+    #[cfg(not(target_vendor = "qemu"))]
     device: UsbDevice,
     bulk: BulkDevice,
     mac: [u8; 6],
@@ -132,6 +124,7 @@ impl Lan9512Ethernet {
 
         Some(Self {
             host,
+            #[cfg(not(target_vendor = "qemu"))]
             device,
             bulk,
             mac,
@@ -170,7 +163,10 @@ impl Lan9512Ethernet {
         }
     }
 
+    #[cfg(not(target_vendor = "qemu"))]
     pub unsafe fn link_up(&mut self) -> Option<bool> {
+        const MII_BMSR: u32 = 1;
+        const BMSR_LINK_STATUS: u16 = 1 << 2;
         // BMSR link status is latch-low, so Linux reads it twice as well.
         let _ = read_phy_register(&mut self.host, self.device, MII_BMSR)?;
         Some(read_phy_register(&mut self.host, self.device, MII_BMSR)? & BMSR_LINK_STATUS != 0)
@@ -179,7 +175,15 @@ impl Lan9512Ethernet {
 
 unsafe impl Send for Lan9512Ethernet {}
 
+#[cfg(not(target_vendor = "qemu"))]
 unsafe fn read_phy_register(host: &mut Dwc2, device: UsbDevice, register: u32) -> Option<u16> {
+    const MII_ADDR: u16 = 0x114;
+    const MII_DATA: u16 = 0x118;
+    const MII_BUSY: u32 = 1;
+    const INTERNAL_PHY_ID: u32 = 1;
+    const MII_PHY_ADDRESS_SHIFT: u32 = 11;
+    const MII_REGISTER_SHIFT: u32 = 6;
+    const MII_REGISTER_MASK: u32 = 0x1f;
     // The MAC proxies access to the Ethernet physical-layer (PHY) registers.
     // Wait for the previous operation before submitting this read.
     wait_register_clear(host, device, MII_ADDR, MII_BUSY)?;

@@ -11,11 +11,6 @@ pub(crate) mod socket;
 pub mod tcp;
 pub mod udp;
 
-// Default QEMU user-network addresses. Packet transmission reads CONFIG
-// through source_ip() and gateway_ip().
-const OUR_IP: [u8; 4] = [10, 0, 2, 15];
-const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NetworkConfig {
     pub address: [u8; 4],
@@ -49,8 +44,4 @@ pub(crate) fn accepts_destination(address: [u8; 4]) -> bool {
 
 pub fn config() -> Option<NetworkConfig> {
     *CONFIG.lock()
-}
-
-fn gateway_ip() -> Option<[u8; 4]> {
-    config().map(|value| value.gateway)
 }

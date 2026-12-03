@@ -28,7 +28,3 @@ pub(crate) fn merge(packet: &ArpPacket) -> Option<[u8; 6]> {
     }
     ARP_CACHE.lock().insert(packet.spa, packet.sha)
 }
-
-fn cache_len() -> usize {
-    ARP_CACHE.lock().len()
-}

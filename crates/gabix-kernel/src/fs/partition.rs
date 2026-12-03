@@ -3,7 +3,7 @@
 //! below adds that start to filesystem-relative sector numbers.
 //! Layout reference: UEFI specification 2.10, section 5.2.1, tables 5.1–5.2.
 
-use crate::device::BlockDevice;
+use crate::device::{BlockDevice, BlockError};
 
 const MBR_SECTOR: u64 = 0;
 const MBR_SIGNATURE_OFFSET: usize = 510;
@@ -47,7 +47,7 @@ pub struct OffsetBlockDevice<D> {
 }
 
 fn primary_partition(device: &mut impl BlockDevice, partition_type: u8) -> Option<(u64, u64)> {
-    let mbr = device.read_sector(MBR_SECTOR);
+    let mbr = device.read_sector(MBR_SECTOR).ok()?;
     if mbr[MBR_SIGNATURE_OFFSET..MBR_SIGNATURE_OFFSET + MBR_SIGNATURE.len()] != MBR_SIGNATURE {
         return None;
     }
@@ -86,15 +86,11 @@ impl<D> OffsetBlockDevice<D> {
 }
 
 impl<D: BlockDevice> BlockDevice for OffsetBlockDevice<D> {
-    fn read_sector(&mut self, sector: u64) -> [u8; 512] {
-        // This adapter returns zeros on address overflow. BlockDevice has no
-        // error return, so the caller cannot distinguish this from zeroed data.
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; 512], BlockError> {
         if sector >= self.sectors {
-            return [0; 512];
+            return Err(BlockError::AddressOutOfRange);
         }
-        let Some(sector) = self.start_sector.checked_add(sector) else {
-            return [0; 512];
-        };
+        let sector = self.start_sector.checked_add(sector).ok_or(BlockError::AddressOutOfRange)?;
         self.device.read_sector(sector)
     }
 }

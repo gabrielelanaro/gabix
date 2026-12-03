@@ -479,7 +479,7 @@ fn verify_mic(key: &[u8], packet: &[u8]) -> Result<(), Error> {
 fn unwrap_key(key: &[u8], wrapped: &[u8], out: &mut [u8]) -> Result<usize, Error> {
     // One integrity unit precedes at least two data units.
     if wrapped.len() < MIN_WRAPPED_BYTES
-        || wrapped.len() % WRAP_UNIT_BYTES != 0
+        || !wrapped.len().is_multiple_of(WRAP_UNIT_BYTES)
         || wrapped.len() - WRAP_UNIT_BYTES > out.len()
     {
         return Err(Error::KeyData);

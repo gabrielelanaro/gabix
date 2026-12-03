@@ -34,23 +34,8 @@ impl<'a> EchoMessage<'a> {
         })
     }
 
-    fn is_reply_to(&self, identifier: u16, sequence: u16, payload: &[u8]) -> bool {
-        self.message_type == ECHO_REPLY
-            && self.code == ECHO_CODE
-            && self.identifier == identifier
-            && self.sequence == sequence
-            && self.payload == payload
-    }
 }
 
-fn write_echo_request(
-    out: &mut [u8],
-    identifier: u16,
-    sequence: u16,
-    payload: &[u8],
-) -> Option<usize> {
-    write_echo(out, ECHO_REQUEST, identifier, sequence, payload)
-}
 
 pub fn write_echo_reply(
     out: &mut [u8],

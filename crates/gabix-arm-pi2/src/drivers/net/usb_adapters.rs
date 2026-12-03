@@ -14,7 +14,7 @@ pub(crate) enum UsbEthernet {
     Lan9512(Lan9512Ethernet),
     Rndis(RndisEthernet),
     #[cfg(not(target_vendor = "qemu"))]
-    Wifi(super::wifi_station::WifiEthernet),
+    Wifi(alloc::boxed::Box<super::wifi_station::WifiEthernet>),
 }
 
 impl UsbEthernet {
@@ -29,7 +29,7 @@ impl UsbEthernet {
                 include_bytes!(env!("GABIX_WIFI_FIRMWARE")),
             )
             .ok()
-            .map(Self::Wifi);
+            .map(|wifi| Self::Wifi(alloc::boxed::Box::new(wifi)));
         }
         if is_lan9512(device.vendor_id, device.product_id) {
             Lan9512Ethernet::configure(host, device).map(Self::Lan9512)
@@ -41,6 +41,7 @@ impl UsbEthernet {
     }
 
     /// None means link status is unavailable; RNDIS has no status query here.
+    #[cfg(not(target_vendor = "qemu"))]
     pub unsafe fn link_up(&mut self) -> Option<bool> {
         match self {
             Self::Lan9512(device) => device.link_up(),
@@ -50,6 +51,7 @@ impl UsbEthernet {
         }
     }
 
+    #[cfg(not(target_vendor = "qemu"))]
     pub(crate) fn is_wifi(&self) -> bool {
         match self {
             #[cfg(not(target_vendor = "qemu"))]

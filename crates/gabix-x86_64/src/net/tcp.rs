@@ -33,7 +33,6 @@ const INITIAL_PEER_WINDOW: u16 = 4096;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TcpState {
     Closed,
-    Listen,
     SynSent,
     SynReceived,
     Established,
@@ -65,7 +64,6 @@ pub(crate) struct Outbound {
     pub(crate) dst_ip: [u8; 4],
     pub(crate) bytes: Vec<u8>,
     sequence: u32,
-    flags: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -97,13 +95,11 @@ enum SocketState {
         port: Option<u16>,
     },
     Listener {
-        port: u16,
         backlog: usize,
         accepted: VecDeque<Arc<TcpSocket>>,
         accept_waiter: Option<Pid>,
     },
     Connection(ServerConnection),
-    Closed,
 }
 
 pub(crate) struct TcpSocket {
@@ -159,7 +155,6 @@ impl TcpSocket {
             return Err(());
         }
         *self.inner.lock() = SocketState::Listener {
-            port,
             backlog: backlog.max(1),
             accepted: VecDeque::new(),
             accept_waiter: None,
@@ -545,8 +540,7 @@ fn build_server(
     flags: u8,
     payload: &[u8],
 ) -> Option<Outbound> {
-    let mut bytes = Vec::new();
-    bytes.resize(SYN_HEADER_BYTES + payload.len(), 0);
+    let mut bytes = alloc::vec![0; SYN_HEADER_BYTES + payload.len()];
     let len = write_segment(
         &mut bytes,
         connection.endpoints,
@@ -564,7 +558,6 @@ fn build_server(
         dst_ip: connection.endpoints.remote_ip,
         bytes,
         sequence,
-        flags,
     })
 }
 
@@ -780,8 +773,7 @@ fn build(tcb: &TcpControlBlock, flags: u8, payload: &[u8]) -> Option<Outbound> {
 }
 
 fn build_at(tcb: &TcpControlBlock, sequence: u32, flags: u8, payload: &[u8]) -> Option<Outbound> {
-    let mut bytes = Vec::new();
-    bytes.resize(SYN_HEADER_BYTES + payload.len(), 0);
+    let mut bytes = alloc::vec![0; SYN_HEADER_BYTES + payload.len()];
     let len = write_segment(
         &mut bytes,
         tcb.endpoints,
@@ -799,7 +791,6 @@ fn build_at(tcb: &TcpControlBlock, sequence: u32, flags: u8, payload: &[u8]) -> 
         dst_ip: tcb.endpoints.remote_ip,
         bytes,
         sequence,
-        flags,
     })
 }
 

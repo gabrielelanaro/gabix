@@ -2,6 +2,7 @@
 pub(crate) mod managed_execution;
 pub(crate) mod uart_upload;
 pub(super) const MAX_USER_ELF_SIZE: u32 = 512 * 1024;
+#[cfg(not(target_vendor = "qemu"))]
 pub(super) const USER_EXECUTION_DEADMAN_SECONDS: u32 = 10;
 
 /// Enter the newly copied foreground ELF using the bootstrap page table.

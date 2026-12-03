@@ -2,15 +2,16 @@
 #![no_main]
 
 use gabix_armv7::memory::heap::KernelHeap;
-use gabix_arm_pi2::{board::early_console, drivers::{mmc::sdhci, watchdog::bcm2835 as reset}};
+use gabix_arm_pi2::drivers::{mmc::sdhci, serial as pi_serial, watchdog::bcm2835 as reset};
 use gabix_armv7::drivers::serial::pl011::Pl011;
+use gabix_kernel::device::{BlockDevice, WritableBlockDevice};
 use gabix_kernel::serial::{self, Write};
 
 #[global_allocator]
 static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
 gabix_armv7::entry_point!(
-    check, "../../gabix-armv7/src/boot", early_console::UART_BASE, early_console::initialize, 0x0800_0000u32,
+    check, "../../gabix-armv7/src/boot", pi_serial::UART_BASE, pi_serial::initialize_boot_uart, 0x0800_0000u32,
     0x07ff_0000u32, 0u32, fault, fault, fault
 );
 fn hex(console: &mut impl serial::Write, value: u32) {
@@ -20,7 +21,7 @@ fn hex(console: &mut impl serial::Write, value: u32) {
     console.write(b" ");
 }
 extern "C" fn check() {
-    let mut console = Pl011::new(early_console::UART_BASE);
+    let mut console = Pl011::new(pi_serial::UART_BASE);
     reset::arm_deadman(15);
     console.write_line(b"SD check: initialize");
     if let Some(mut card) = unsafe { sdhci::SdCard::initialize() } {
@@ -29,11 +30,11 @@ extern "C" fn check() {
         hex(&mut console, (card.sector_count() >> 32) as u32);
         hex(&mut console, card.sector_count() as u32);
         console.write_line(b"");
-        if card.try_read_sector(card.sector_count() - 1).is_some() {
+        if card.read_sector(card.sector_count() - 1).is_ok() {
             console.write_line(b"SD check: final sector readable");
         }
         console.write_line(b"SD check: initialized; reading MBR");
-        if let Some(sector) = card.try_read_sector(0) {
+        if let Ok(sector) = card.read_sector(0) {
             console.write_line(b"SD check: MBR read; partition type/start/count",
             );
             for entry in sector[446..510].chunks_exact(16) {
@@ -86,9 +87,8 @@ extern "C" fn check() {
             {
                 console.write_line(b"SD check: unexpected card; no writes");
             } else {
-                use gabix_kernel::device::WritableBlockDevice;
                 let lba = if managed {
-                    let bytes = card.try_read_sector(MANAGED_START).unwrap();
+                    let bytes = card.read_sector(MANAGED_START).unwrap();
                     let record =
                         gabix_kernel::boot_record::BootRecord::decode(&bytes, MANAGED_SECTORS)
                             .unwrap();
@@ -103,9 +103,9 @@ extern "C" fn check() {
                 } else {
                     8192
                 };
-                let original = card.try_read_sector(lba).unwrap();
-                let before = card.try_read_sector(lba - 1).unwrap();
-                let after = card.try_read_sector(lba + 1).unwrap();
+                let original = card.read_sector(lba).unwrap();
+                let before = card.read_sector(lba - 1).unwrap();
+                let after = card.read_sector(lba + 1).unwrap();
                 assert!(original == [0; 512] && before == [0; 512] && after == [0; 512]);
                 let mut pattern = [0; 512];
                 for (i, byte) in pattern.iter_mut().enumerate() {
@@ -126,11 +126,11 @@ extern "C" fn check() {
                         );
                     }
                 }
-                let matches = card.try_read_sector(lba) == Some(pattern);
+                let matches = card.read_sector(lba) == Ok(pattern);
                 let restored = card.write_sector(lba, &original).is_ok()
-                    && card.try_read_sector(lba) == Some(original);
-                let guards = card.try_read_sector(lba - 1) == Some(before)
-                    && card.try_read_sector(lba + 1) == Some(after);
+                    && card.read_sector(lba) == Ok(original);
+                let guards = card.read_sector(lba - 1) == Ok(before)
+                    && card.read_sector(lba + 1) == Ok(after);
                 if written.is_ok() && matches && restored && guards {
                     console.write_line(b"SD check: PASS write/read/restore/neighbors");
                 } else {
@@ -151,7 +151,7 @@ extern "C" fn fault() {
 }
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    let mut console = Pl011::new(early_console::UART_BASE);
+    let mut console = Pl011::new(pi_serial::UART_BASE);
     console.write_line(b"SD check: FAIL (precondition or exception)");
     drain_uart();
     reset::reset()

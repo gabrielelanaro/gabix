@@ -1,7 +1,7 @@
 //! Boot confirmation happens when the SD-backed service reaches its UART loop.
 use crate::drivers::{watchdog::bcm2835 as reset, mmc::shared_card::SharedCard};
 use gabix_kernel::boot_record::{find_partition, BootHandoff, BootRecord, HANDOFF_ADDRESS};
-use gabix_kernel::device::WritableBlockDevice;
+use gabix_kernel::device::{BlockDevice, WritableBlockDevice};
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
 const TRIAL_WATCHDOG_SECONDS: u32 = 15;
 // Single-core boot/service state. A failed confirmation keeps the trial active.
@@ -114,17 +114,17 @@ fn read_partition_record(
     card: &mut SharedCard,
     expected_sector: Option<u64>,
 ) -> Option<(u64, BootRecord)> {
-    let mbr = card.try_read_sector(0)?;
+    let mbr = card.read_sector(0).ok()?;
     let (start, count) = find_partition(&mbr, card.sector_count())?;
     if expected_sector.is_some_and(|sector| sector != start) {
         return None;
     }
-    let bytes = card.try_read_sector(start)?;
+    let bytes = card.read_sector(start).ok()?;
     Some((start, BootRecord::decode(&bytes, count)?))
 }
 
 fn write_partition_record(card: &mut SharedCard, sector: u64, record: &BootRecord) -> Option<()> {
     let bytes = record.encode();
     card.write_sector(sector, &bytes).ok()?;
-    (card.try_read_sector(sector)? == bytes).then_some(())
+    (card.read_sector(sector).ok()? == bytes).then_some(())
 }

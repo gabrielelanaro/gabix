@@ -9,6 +9,8 @@ use super::{memory_layout, platform, syscall_hooks as syscall};
 use super::network::*;
 use super::checks::*;
 use gabix_armv7::memory::heap::{self, KernelHeap};
+#[cfg(target_vendor = "qemu")]
+use gabix_kernel::device::BlockDevice;
 use gabix_kernel::serial;
 use gabix_armv7::{memory, process, task as scheduler};
 use gabix_armv7::userspace::exec as user;
@@ -22,6 +24,7 @@ use platform::{PLATFORM, SVC_STACK_TOP, UART_BASE};
 #[global_allocator]
 static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
+#[cfg(not(target_vendor = "qemu"))]
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
 const LINUX_PARTITION_TYPE: u8 = 0x83;
 pub extern "C" fn start_kernel() {
@@ -89,7 +92,7 @@ unsafe fn boot_pi(console: &mut (impl serial::Read + serial::Write)) {
     }
     #[cfg(target_vendor = "qemu")]
     if let Some(mut card) = drivers::mmc::sdhci::SdCard::initialize() {
-        if let Some(sector) = card.try_read_sector(1) {
+        if let Ok(sector) = card.read_sector(1) {
             if sector.starts_with(b"GABIXPI2") {
                 write_line(console, b"gabix raspi2b block read");
             }

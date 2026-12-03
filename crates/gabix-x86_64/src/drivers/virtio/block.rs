@@ -39,7 +39,7 @@ pub(crate) struct VirtioBlk {
 }
 
 impl crate::drivers::BlockDevice for VirtioBlk {
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; SECTOR_BYTES], gabix_kernel::device::BlockError> {
         VirtioBlk::read_sector(self, sector)
     }
 }
@@ -134,7 +134,7 @@ impl VirtioBlk {
     ///
     /// Each call allocates three frames (12 KiB) that are currently retained.
     /// Repeated reads therefore consume memory; buffer reclamation is pending.
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; SECTOR_BYTES], gabix_kernel::device::BlockError> {
         println!("[virtio] read_sector({})", sector);
         let buffers = BlkBuffers::new();
         let req = VirtioBlkReq::new_read(sector);
@@ -150,12 +150,12 @@ impl VirtioBlk {
         ]);
         self.kick();
 
-        let completion = loop {
+        loop {
             // Prevent an interrupt from landing after the ring check and
             // before HLT. A pending MSI-X (or timer tick) is delivered by
             // the atomic STI; HLT sequence in enable_and_hlt().
             x86_64::instructions::interrupts::disable();
-            if let Some(completion) = self.queue.as_mut().unwrap().poll_completion() {
+            if self.queue.as_mut().unwrap().poll_completion().is_some() {
                 x86_64::instructions::interrupts::enable();
                 if crate::arch::interrupts::VIRTIO_BLK_INTERRUPTS.load(Ordering::Acquire)
                     > 0
@@ -165,24 +165,21 @@ impl VirtioBlk {
                 {
                     println!("[virtio] first disk completion delivered by MSI-X");
                 }
-                break completion;
+                break;
             }
             x86_64::instructions::interrupts::enable_and_hlt();
         };
 
         let status = buffers.read_status();
-        assert_eq!(
-            status, VIRTIO_BLK_S_OK,
-            "read_sector(sector={}) failed: device status={}, completion id={} len={}",
-            sector, status, completion.0, completion.1
-        );
-
         self.queue.as_mut().unwrap().reclaim(chain);
+        if status != VIRTIO_BLK_S_OK {
+            return Err(gabix_kernel::device::BlockError::Controller(u32::from(status)));
+        }
 
         let mut block = [0u8; SECTOR_BYTES];
         let data_view = buffers.read_data_prefix(SECTOR_BYTES);
         block.copy_from_slice(&data_view);
-        block
+        Ok(block)
     }
 
     // ---------- Handshake phases (one method per Lesson 6 step) ----------
@@ -445,13 +442,9 @@ impl VirtioBlk {
 
 /// virtio-blk operation types — the `type` field of `VirtioBlkReq`.
 const VIRTIO_BLK_T_IN: u32 = 0; // read
-const VIRTIO_BLK_T_OUT: u32 = 1; // write
-const VIRTIO_BLK_T_FLUSH: u32 = 4; // flush cache
 
 /// virtio-blk status byte values — written by the device on completion.
 const VIRTIO_BLK_S_OK: u8 = 0;
-const VIRTIO_BLK_S_IOERR: u8 = 1;
-const VIRTIO_BLK_S_UNSUPP: u8 = 2;
 
 /// virtio-blk request header. Sent as the first buffer in every request.
 /// `repr(C)` so fields land at the spec-mandated offsets.

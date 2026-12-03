@@ -9,7 +9,6 @@
 //!
 //! See Lesson 5 for the bitfield diagram of the address word.
 
-use crate::println;
 use x86_64::instructions::port::Port;
 
 /// Coordinates of one function on the PCI bus.
@@ -31,19 +30,14 @@ const ROOT_BUS: u8 = 0;
 const DEVICES_PER_BUS: u8 = 32;
 const FUNCTIONS_PER_DEVICE: u8 = 8;
 const VENDOR_DEVICE_IDS: u8 = 0x00;
-const CLASS_REVISION: u8 = 0x08;
 const FIRST_BAR: u8 = 0x10;
 const CONFIG_WORD_BYTES: u8 = 4;
-const ENDPOINT_BAR_COUNT: u8 = 6;
-const ABSENT_VENDOR: u16 = 0xffff;
 const BAR_IO_SPACE: u32 = 1;
 const BAR_IO_ADDRESS_MASK: u32 = !0x3;
 const BAR_MEMORY_ADDRESS_MASK: u32 = !0xf;
 const BAR_MEMORY_TYPE_SHIFT: u32 = 1;
 const BAR_MEMORY_TYPE_MASK: u32 = 0b11;
-const BAR_MEMORY_32_BIT: u32 = 0b00;
 const BAR_MEMORY_64_BIT: u32 = 0b10;
-const BAR_PREFETCHABLE: u32 = 1 << 3;
 
 /// Read the base physical address encoded in BAR number `bar_index`.
 ///
@@ -185,142 +179,3 @@ const VIRTIO_BLK_NON_TRANSITIONAL: u16 = 0x1042;
 
 /// Non-transitional (modern-only) virtio-net device ID.
 pub(super) const VIRTIO_NET_NON_TRANSITIONAL: u16 = 0x1041;
-
-/// Look up the human-readable name for a base class code.
-///
-/// The base class is the top-level "what kind of device is this" — disk,
-/// network, display, bridge, etc. Full table at
-/// https://pci-ids.ucw.cz/read/PD/ — here we just include the common ones.
-fn class_name(base_class: u8) -> &'static str {
-    match base_class {
-        0x00 => "unclassified",
-        0x01 => "mass storage",
-        0x02 => "network",
-        0x03 => "display",
-        0x04 => "multimedia",
-        0x05 => "memory controller",
-        0x06 => "bridge",
-        0x07 => "comm controller",
-        0x08 => "generic peripheral",
-        0x09 => "input device",
-        0x0B => "processor",
-        0x0C => "serial bus (USB etc.)",
-        0x0D => "wireless",
-        _ => "other",
-    }
-}
-
-/// Walk bus 0, every device (0-31), every function (0-7). For each present
-/// slot (vendor != 0xFFFF), print the bus:device.function coordinates, the
-/// vendor/device IDs, and the class code.
-///
-/// QEMU's default pc topology puts everything on bus 0, so we don't need to
-/// scan buses 1-255. Real PCI bridges can fan out to subordinate buses —
-/// Linux's `pci_scan_bus` recurses; we don't need that complexity here.
-pub(crate) fn enumerate() {
-    println!("[pci] scanning bus 0");
-    for device in 0..DEVICES_PER_BUS {
-        for func in 0..FUNCTIONS_PER_DEVICE {
-            // Reading offset 0x00 returns vendor_id (low 16) | device_id (high 16)
-            let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
-            let vendor_id = (vendor_word & 0xFFFF) as u16;
-            if vendor_id == ABSENT_VENDOR {
-                continue; // absent slot
-            }
-            let device_id = (vendor_word >> 16) as u16;
-
-            // Reading offset 0x08 returns revision (low 8) | prog_if (8) |
-            // subclass (8) | base_class (high 8). We extract base_class for
-            // the human-readable name.
-            let class_word = config_read(ROOT_BUS, device, func, CLASS_REVISION);
-            let base_class = ((class_word >> 24) & 0xFF) as u8;
-            let subclass = ((class_word >> 16) & 0xFF) as u8;
-
-            println!(
-                "[pci] {:02x}:{:02x}.{} vendor={:04x} device={:04x} class={:02x}{:02x} ({})",
-                ROOT_BUS,
-                device,
-                func,
-                vendor_id,
-                device_id,
-                base_class,
-                subclass,
-                class_name(base_class)
-            );
-        }
-    }
-}
-
-/// Read all six BAR slots of a normal endpoint (PCI header type 0).
-/// Callers must supply an endpoint; bridge headers have a different layout.
-///
-/// BAR layout per slot (32 bits):
-///   - bit 0 = 1: I/O BAR. Bits 2-31 = base address (mask off low 2 type bits).
-///   - bit 0 = 0: memory BAR.
-///       - bits 1-2 = type: 00 = 32-bit, 10 = 64-bit (uses TWO BAR slots),
-///                              01 = obsolete below-1-MiB address, 11 = reserved.
-///       - bit 3 = prefetchable flag (1 = safe to read-ahead).
-///       - bits 4-31 = base address (mask off low 4 type bits).
-///
-/// For 64-bit memory BARs, the next BAR slot holds the high 32 bits of the
-/// base address — combined with this slot's low 32 bits to form a 64-bit base.
-fn print_bars(bus: u8, device: u8, func: u8) {
-    let mut i = 0u8;
-    while i < ENDPOINT_BAR_COUNT {
-        let offset = FIRST_BAR + i * CONFIG_WORD_BYTES;
-        let bar = config_read(bus, device, func, offset);
-
-        if bar == 0 {
-            println!("[pci]   BAR{} = 0x{:08X} (unused)", i, bar);
-            i += 1;
-            continue;
-        }
-
-        if bar & BAR_IO_SPACE != 0 {
-            // I/O BAR
-            let base = bar & BAR_IO_ADDRESS_MASK;
-            println!(
-                "[pci]   BAR{} = 0x{:08X} (I/O space, base 0x{:08X})",
-                i, bar, base
-            );
-            i += 1;
-        } else {
-            // Memory BAR
-            let type_bits = (bar >> BAR_MEMORY_TYPE_SHIFT) & BAR_MEMORY_TYPE_MASK;
-            let prefetchable = (bar & BAR_PREFETCHABLE) != 0;
-            let base_low = bar & BAR_MEMORY_ADDRESS_MASK;
-            let pref_str = if prefetchable { " prefetchable" } else { "" };
-
-            if type_bits == BAR_MEMORY_64_BIT {
-                // 64-bit memory BAR — consumes this slot AND the next
-                let next_offset = offset + CONFIG_WORD_BYTES;
-                let bar_high = config_read(bus, device, func, next_offset);
-                let base64 = (base_low as u64) | ((bar_high as u64) << 32);
-                println!(
-                    "[pci]   BAR{}-BAR{} = 0x{:08X}{:08X} (memory, 64-bit{}, base 0x{:016X})",
-                    i,
-                    i + 1,
-                    bar_high,
-                    bar,
-                    pref_str,
-                    base64
-                );
-                i += 2; // consume both slots
-            } else if type_bits == BAR_MEMORY_32_BIT {
-                // 32-bit memory BAR
-                println!(
-                    "[pci]   BAR{} = 0x{:08X} (memory, 32-bit{}, base 0x{:08X})",
-                    i, bar, pref_str, base_low
-                );
-                i += 1;
-            } else {
-                // This diagnostic labels both unsupported encodings (01 and 11) reserved.
-                println!(
-                    "[pci]   BAR{} = 0x{:08X} (memory, RESERVED type {})",
-                    i, bar, type_bits
-                );
-                i += 1;
-            }
-        }
-    }
-}

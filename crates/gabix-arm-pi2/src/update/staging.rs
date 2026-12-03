@@ -1,18 +1,16 @@
 use crate::drivers::mmc::shared_card::SharedCard;
 use gabix_kernel::boot_record::{crc32, update_crc};
-use gabix_kernel::device::WritableBlockDevice;
+use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 
 pub(crate) fn matches_checksum(
     card: &mut SharedCard,
     first_sector: u64,
     length: u32,
     expected: u32,
-) -> Result<bool, ()> {
+) -> Result<bool, BlockError> {
     let mut crc = !0;
     for offset in (0..length).step_by(512) {
-        let sector = card
-            .try_read_sector(first_sector + u64::from(offset / 512))
-            .ok_or(())?;
+        let sector = card.read_sector(first_sector + u64::from(offset / 512))?;
         crc = update_crc(crc, &sector[..(length - offset).min(512) as usize]);
     }
     Ok(!crc == expected)
@@ -21,7 +19,7 @@ pub(crate) fn matches_checksum(
 pub(crate) fn write_verified(card: &mut SharedCard, sector: u64, data: &[u8]) -> bool {
     let mut padded = [0; 512];
     padded[..data.len()].copy_from_slice(data);
-    card.write_sector(sector, &padded).is_ok() && card.try_read_sector(sector) == Some(padded)
+    card.write_sector(sector, &padded).is_ok() && card.read_sector(sector) == Ok(padded)
 }
 
 const HEADER_SECTOR: u64 = 8192;
@@ -46,7 +44,7 @@ pub(crate) struct Header {
 }
 
 pub(crate) fn open(card: &mut SharedCard) -> Option<Header> {
-    let header = card.try_read_sector(HEADER_SECTOR)?;
+    let header = card.read_sector(HEADER_SECTOR).ok()?;
     // A valid header identifies previously claimed staging storage. It does
     // not recheck the payload CRC here; verified is restored from its flag.
     let owned = header[..8] == *DISK_MAGIC
@@ -57,7 +55,7 @@ pub(crate) fn open(card: &mut SharedCard) -> Option<Header> {
             if sector % 64 == 0 {
                 crate::drivers::watchdog::bcm2835::arm_deadman(15);
             }
-            if card.try_read_sector(sector)? != [0; 512] {
+            if card.read_sector(sector).ok()? != [0; 512] {
                 return None;
             }
         }
@@ -99,7 +97,7 @@ pub(crate) fn persist(
     header[disk_field::HEADER_CRC..disk_field::HEADER_BYTES]
         .copy_from_slice(&checksum.to_le_bytes());
     card.write_sector(HEADER_SECTOR, &header).is_ok()
-        && card.try_read_sector(HEADER_SECTOR) == Some(header)
+        && card.read_sector(HEADER_SECTOR) == Ok(header)
 }
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())

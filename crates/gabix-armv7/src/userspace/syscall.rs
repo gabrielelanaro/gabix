@@ -23,7 +23,9 @@ pub struct UserFrame {
 /// Dispatch Gabix's shared ARM syscall ABI.
 /// Fixed scheduled processes can exit/getpid but cannot reboot the machine.
 /// Bootstrap user programs use the platform-specific exit/reboot path.
-/// Safety: frame must be the live SVC frame, with valid current-process state.
+///
+/// # Safety
+/// `frame` must be the live SVC frame, with valid current-process state.
 pub unsafe fn dispatch(
     frame: &mut UserFrame,
     console: &mut impl serial::Write,
@@ -83,7 +85,9 @@ impl UserFrame {
     }
 
     /// The SVC epilogue resumes the kernel trampoline with IRQ/FIQ enabled.
-    /// Safety: address must identify executable code entered in Supervisor mode.
+    ///
+    /// # Safety
+    /// `address` must identify executable code entered in Supervisor mode.
     pub unsafe fn resume_in_supervisor(&mut self, address: u32) {
         self.return_address = address;
         const SUPERVISOR_RETURN_STATUS: u32 = 0x13;

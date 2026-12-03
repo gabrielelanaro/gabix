@@ -8,8 +8,8 @@ use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 pub(crate) struct SharedCard(Arc<IrqMutex<SdCard>>);
 
 impl BlockDevice for SharedCard {
-    fn read_sector(&mut self, sector: u64) -> [u8; 512] {
-        self.try_read_sector(sector).unwrap_or([0; 512])
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; 512], BlockError> {
+        self.0.lock().read_sector(sector)
     }
 }
 
@@ -21,11 +21,6 @@ impl SharedCard {
     pub(crate) fn sector_count(&self) -> u64 {
         let card = self.0.lock();
         card.sector_count()
-    }
-
-    pub(crate) fn try_read_sector(&mut self, sector: u64) -> Option<[u8; 512]> {
-        let mut card = self.0.lock();
-        card.try_read_sector(sector)
     }
 }
 

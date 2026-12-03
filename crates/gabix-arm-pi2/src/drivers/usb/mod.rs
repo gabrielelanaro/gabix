@@ -65,12 +65,15 @@ pub(crate) struct BulkDevice {
 
 pub(crate) enum BulkOutput {
     /// Use the last bulk OUT endpoint in the configuration descriptor.
+    #[allow(dead_code, reason = "used by the Ethernet drivers, not by the standalone Wi-Fi example")]
     Last,
     /// Select an OUT pipe by its zero-based position in the descriptor.
+    #[cfg(not(target_vendor = "qemu"))]
     Pipe(usize),
 }
 
 impl BulkDevice {
+    #[cfg(not(target_vendor = "qemu"))]
     pub(crate) fn output_count(&self) -> usize {
         self.endpoints.output_count
     }
@@ -79,6 +82,7 @@ impl BulkDevice {
         self.endpoints.max_packet_size.into()
     }
 
+    #[cfg(not(target_vendor = "qemu"))]
     pub(crate) fn endpoint_numbers(&self) -> (u8, u8) {
         (
             self.endpoints.input,

@@ -76,16 +76,14 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
         return u64::MAX;
     }
     while net::tcp::state() != net::tcp::TcpState::Established {
-        crate::task::block_current_if(|pid| net::tcp::register_connect_waiter(pid));
+        crate::task::block_current_if(net::tcp::register_connect_waiter);
         crate::task::yield_now();
     }
     0
 }
 
 pub(super) fn active_tcp_send(payload: &[u8]) -> Option<usize> {
-    let Some((accepted, segments)) = net::tcp::send_data(payload) else {
-        return None;
-    };
+    let (accepted, segments) = net::tcp::send_data(payload)?;
     for segment in segments {
         if !net_device::send_tcp(segment) {
             return None;

@@ -318,11 +318,9 @@ impl DhcpSession {
         let mut frame = [0u8; MAX_FRAME_LEN];
         self.interface
             .write_udp_from(
-                source,
+                (source, CLIENT_PORT),
                 mac,
-                ip,
-                CLIENT_PORT,
-                SERVER_PORT,
+                (ip, SERVER_PORT),
                 payload,
                 &mut frame,
             )

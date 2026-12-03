@@ -274,6 +274,7 @@ pub(crate) fn spawn(name: &str, entry_fn: unsafe extern "C" fn()) -> Pid {
 struct Scheduler {
     /// All tasks, including the main task at index 0. Boxed so the Task
     /// addresses are stable even if the Vec reallocates.
+    #[expect(clippy::vec_box, reason = "assembly switches via raw pointers into the boxed task contexts")]
     tasks: Vec<Box<Task>>,
     /// Index into `tasks` of the currently-running task.
     current: usize,
@@ -365,7 +366,7 @@ impl Task {
             stack_top,
             frames_allocated,
             init_rsp,
-            entry_fn as u64
+            entry_fn as usize
         );
 
         Task {

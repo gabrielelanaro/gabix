@@ -5,6 +5,7 @@ pub use gabix_kernel::device::{BlockDevice, EthernetFrame, FrameDevice, MAX_ETHE
 pub(crate) mod pci;
 pub mod virtio;
 
+#[cfg(target_vendor = "qemu")]
 pub(crate) mod debug;
 pub mod display;
 pub mod interrupt;

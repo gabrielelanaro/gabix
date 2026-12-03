@@ -213,25 +213,19 @@ impl BootRecord {
         bytes
     }
 
-    /// Select pending, then confirmed, then the other copy, skipping attempts.
-    /// This updates only the in-memory record. The loader must persist it before
-    /// executing the image so a reset advances to the remaining copy.
-    pub fn next_attempt(&mut self) -> Option<(u32, KernelCopy)> {
-        for index in [
-            self.pending_copy,
-            self.active_copy as u32,
-            (1 - self.active_copy) as u32,
-        ] {
-            if index <= 1
-                && self.attempted_mask & (1 << index) == 0
-                && self.copies[index as usize].image_bytes != 0
-            {
-                self.attempted_mask |= 1 << index;
-                self.running_copy = index;
-                return Some((index, self.copies[index as usize]));
-            }
-        }
-        None
+    /// Prefer the pending copy, otherwise the confirmed copy. Planning does not
+    /// mark either slot attempted: the fallback may never actually be needed.
+    pub fn boot_order(&self) -> Option<(usize, Option<usize>)> {
+        let preferred = if self.pending_copy == NO_COPY { self.active_copy } else { self.pending_copy as usize };
+        let mut eligible = [preferred, 1 - preferred].into_iter().filter(|&index| {
+            self.attempted_mask & (1 << index) == 0 && self.copies[index].image_bytes != 0
+        });
+        Some((eligible.next()?, eligible.next()))
+    }
+
+    pub fn mark_attempt(&mut self, index: usize) {
+        self.attempted_mask |= 1 << index;
+        self.running_copy = index as u32;
     }
 
     /// Choose the inactive copy for an upload of this length. Return the index
@@ -400,14 +394,27 @@ mod tests {
         assert!(!state.set_inactive_image(0, None));
         assert!(state.set_inactive_image(index, None));
         assert!(state.set_inactive_image(index, Some((68028, 0))));
-        assert_eq!(state.next_attempt().map(|(index, _)| index), Some(1));
+        assert_eq!(state.boot_order(), Some((1, Some(0))));
+        state.mark_attempt(1);
         let mut rebooted = BootRecord::decode(&state.encode(), 262144).unwrap();
-        assert_eq!(rebooted.next_attempt().map(|(index, _)| index), Some(0));
+        assert_eq!(rebooted.boot_order(), Some((0, None)));
+        rebooted.mark_attempt(0);
         let mut rebooted = BootRecord::decode(&rebooted.encode(), 262144).unwrap();
-        assert_eq!(rebooted.next_attempt(), None);
+        assert_eq!(rebooted.boot_order(), None);
         assert!(rebooted.confirm(0));
         assert_eq!(rebooted.active_copy, 0);
-        assert_eq!(rebooted.next_attempt().map(|(index, _)| index), Some(0));
+        assert_eq!(rebooted.boot_order(), Some((0, Some(1))));
+    }
+
+    #[test]
+    fn boot_order_skips_empty_slots_without_recording_an_attempt() {
+        let mut state = BootRecord::decode(&record(), 262144).unwrap();
+        state.copies[0].image_bytes = 0;
+        let before = state.encode();
+        assert_eq!(state.boot_order(), Some((1, None)));
+        assert_eq!(state.encode(), before);
+        state.copies[1].image_bytes = 0;
+        assert_eq!(state.boot_order(), None);
     }
     #[test]
     fn test_handoff_rejects_stale_image() {

@@ -2,7 +2,7 @@
 //! One synchronous read owns the shared request buffers until completion.
 //! See VirtIO 1.2 sections 2.7 (split queues), 4.2 (MMIO), and 5.2 (block).
 use core::arch::asm;
-use gabix_kernel::device::BlockDevice;
+use gabix_kernel::device::{BlockDevice, BlockError};
 
 // QEMU virt board address map: 32 transports, each occupying 512 bytes.
 const MMIO_START: usize = 0x0a00_0000;
@@ -134,11 +134,8 @@ pub(crate) struct VirtioBlock {
 }
 
 impl BlockDevice for VirtioBlock {
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
-        unsafe {
-            self.try_read_sector(sector)
-                .expect("virtio block request failed")
-        }
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; SECTOR_BYTES], BlockError> {
+        unsafe { self.submit_read(sector) }
     }
 }
 
@@ -207,7 +204,7 @@ impl VirtioBlock {
 
     /// Polls the used ring until the device completes this read, with no timeout.
     /// The caller must serialize access to the module's shared request buffers.
-    pub unsafe fn try_read_sector(&mut self, sector: u64) -> Option<[u8; SECTOR_BYTES]> {
+    unsafe fn submit_read(&mut self, sector: u64) -> Result<[u8; SECTOR_BYTES], BlockError> {
         core::ptr::write_volatile(
             core::ptr::addr_of_mut!(HEADER),
             RequestHeader {
@@ -276,8 +273,9 @@ impl VirtioBlock {
         self.last_used = self.last_used.wrapping_add(1);
         order_device_memory();
 
-        if core::ptr::read_volatile(core::ptr::addr_of!(REQUEST_STATUS)) != REQUEST_STATUS_OK {
-            return None;
+        let status = core::ptr::read_volatile(core::ptr::addr_of!(REQUEST_STATUS));
+        if status != REQUEST_STATUS_OK {
+            return Err(BlockError::Controller(u32::from(status)));
         }
 
         let mut result = [0u8; SECTOR_BYTES];
@@ -285,7 +283,7 @@ impl VirtioBlock {
         for (offset, byte) in result.iter_mut().enumerate() {
             *byte = core::ptr::read_volatile(data.add(offset));
         }
-        Some(result)
+        Ok(result)
     }
 }
 

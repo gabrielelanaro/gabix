@@ -18,6 +18,7 @@ impl<G: InterruptGuard> IrqLockedHeap<G> {
         }
     }
 
+    /// # Safety
     /// Initialize once with an exclusively owned, mapped, writable heap region.
     pub unsafe fn init(&self, base: *mut u8, size: usize) {
         let _guard = G::enter();

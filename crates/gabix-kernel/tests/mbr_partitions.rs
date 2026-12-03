@@ -1,4 +1,4 @@
-use gabix_kernel::device::BlockDevice;
+use gabix_kernel::device::{BlockDevice, BlockError};
 use gabix_kernel::fs::partition::{mbr_partition_start, OffsetBlockDevice};
 
 struct Disk {
@@ -8,8 +8,8 @@ struct Disk {
 unsafe impl Send for Disk {}
 
 impl BlockDevice for Disk {
-    fn read_sector(&mut self, sector: u64) -> [u8; 512] {
-        self.sectors[sector as usize]
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; 512], BlockError> {
+        self.sectors.get(sector as usize).copied().ok_or(BlockError::AddressOutOfRange)
     }
 }
 
@@ -29,7 +29,7 @@ fn test_mbr_finds_linux_partition() {
     let mut partition = OffsetBlockDevice::new(&mut disk, start);
 
     assert_eq!(start, 2);
-    assert_eq!(&partition.read_sector(0)[..8], b"GABIXEXT");
+    assert_eq!(&partition.read_sector(0).unwrap()[..8], b"GABIXEXT");
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn test_partition_reads_stay_within_volume() {
     disk.sectors[3][0] = 9;
     assert!(OffsetBlockDevice::from_primary(&mut disk, 0x83, 2).is_none());
     let mut root = OffsetBlockDevice::from_primary(&mut disk, 0x83, 4).unwrap();
-    assert_eq!(root.read_sector(0)[0], 7);
-    assert_eq!(root.read_sector(1), [0; 512]);
-    assert_eq!(root.read_sector(u64::MAX), [0; 512]);
+    assert_eq!(root.read_sector(0).unwrap()[0], 7);
+    assert_eq!(root.read_sector(1), Err(BlockError::AddressOutOfRange));
+    assert_eq!(root.read_sector(u64::MAX), Err(BlockError::AddressOutOfRange));
 }

@@ -271,7 +271,7 @@ fn record_network_progress(status: &network::DhcpStatus) {
     unsafe {
         let previous = &mut *core::ptr::addr_of_mut!(PREVIOUS);
         let attempt_summary = status.attempts != previous.dhcp_attempts
-            && (status.attempts.is_power_of_two() || status.attempts % ATTEMPT_SUMMARY_INTERVAL == 0);
+            && (status.attempts.is_power_of_two() || status.attempts.is_multiple_of(ATTEMPT_SUMMARY_INTERVAL));
         // Log early retry counts at powers of two, then every 64 attempts.
         // State changes and lease increases above two seconds get an immediate
         // flush; ordinary retry/failure summaries use the routine flush policy.

@@ -410,7 +410,7 @@ pub struct CcmpLink {
     group_installed: [bool; GROUP_KEY_COUNT],
 }
 /// Extract an unencrypted EAPOL frame sent by the selected access point.
-pub fn eapol_reply<'a>(frame: &'a [u8], station: [u8; 6], ap: [u8; 6]) -> Option<&'a [u8]> {
+pub fn eapol_reply(frame: &[u8], station: [u8; 6], ap: [u8; 6]) -> Option<&[u8]> {
     if frame.len() < EAPOL_PAYLOAD_OFFSET
         || frame[0] != DATA
         || frame[1] & (PROTECTED_FRAME | DISTRIBUTION_DIRECTION_MASK) != FROM_DISTRIBUTION_SYSTEM

@@ -2,7 +2,7 @@
 //! Preflight checks every record before any write; boot-file writes come last.
 use crate::drivers::mmc::shared_card::SharedCard;
 use gabix_kernel::boot_record::{crc32, find_partition, BootRecord, PARTITION_TYPE};
-use gabix_kernel::device::WritableBlockDevice;
+use gabix_kernel::device::{BlockDevice, WritableBlockDevice};
 
 const KERNEL_START: u64 = 4_882_432;
 const KERNEL_SECTORS: u64 = 262_144;
@@ -39,7 +39,7 @@ const MAX_LOADER_SECTORS: usize = 512; // 256 KiB, below the loader's RAM handof
 /// Allow staging on the registered development layout, including before the
 /// kernel partition has been installed.
 pub(crate) fn validate_staging_card(card: &mut SharedCard) -> Option<()> {
-    let mbr = card.try_read_sector(0)?;
+    let mbr = card.read_sector(0).ok()?;
     // Both factory layouts reserve the same staging gap (legacy FAT16 or FAT32 LBA).
     let factory = matches!(mbr[450], 0x0e | 0x0c)
         && word(&mbr, 454) == 16_384
@@ -67,7 +67,7 @@ fn has_fixed_kernel_partition(mbr: &[u8; 512], card_sectors: u64) -> bool {
 
 /// Read the boot record at the development layout's reserved sector.
 pub(crate) fn read_boot_record(card: &mut SharedCard) -> Option<BootRecord> {
-    BootRecord::decode(&card.try_read_sector(KERNEL_START)?, KERNEL_SECTORS)
+    BootRecord::decode(&card.read_sector(KERNEL_START).ok()?, KERNEL_SECTORS)
 }
 
 /// Installer inspection allowlist: MBR, fixed FAT partition and kernel region.
@@ -85,7 +85,7 @@ pub(crate) fn readable(lba: u64) -> bool {
 /// Failure may leave an applied prefix; sectors already equal to new are accepted
 /// on retry. This is not a transactional or power-loss-atomic operation.
 pub(crate) fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Option<u32> {
-    let header = card.try_read_sector(package_start)?;
+    let header = card.read_sector(package_start).ok()?;
     if &header[..package_field::MAGIC.len()] != package_field::MAGIC
         || word(&header, package_field::VERSION_OFFSET) != package_field::VERSION
     {
@@ -103,12 +103,12 @@ pub(crate) fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Op
     if card.sector_count() < KERNEL_START + KERNEL_SECTORS {
         return None;
     }
-    let mbr = card.try_read_sector(0)?;
+    let mbr = card.read_sector(0).ok()?;
     if !known_mbr(&mbr) {
         return None;
     }
     let boot = BootFile::read(card)?;
-    let existing = card.try_read_sector(KERNEL_START)?;
+    let existing = card.read_sector(KERNEL_START).ok()?;
     // An undecodable record is treated as a fresh install. Active-copy protection
     // below applies only when an existing record decodes successfully.
     let active = BootRecord::decode(&existing, KERNEL_SECTORS);
@@ -122,7 +122,7 @@ pub(crate) fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Op
             }
         }
         last = Some((phase, lba));
-        let actual = card.try_read_sector(lba)?;
+        let actual = card.read_sector(lba).ok()?;
         if actual != old && actual != new {
             return None;
         }
@@ -140,9 +140,9 @@ pub(crate) fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Op
     // Once a write fails, return immediately; the sender can inspect and retry.
     for index in 0..count {
         let (lba, _, new) = package_record(card, package_start, index)?;
-        if card.try_read_sector(lba)? != new {
+        if card.read_sector(lba).ok()? != new {
             card.write_sector(lba, &new).ok()?;
-            if card.try_read_sector(lba)? != new {
+            if card.read_sector(lba).ok()? != new {
                 return None;
             }
         }
@@ -205,10 +205,10 @@ fn package_record(
     index: u32,
 ) -> Option<(u64, [u8; 512], [u8; 512])> {
     let base = start + package_field::HEADER_SECTORS + index as u64 * package_field::RECORD_SECTORS;
-    let descriptor = card.try_read_sector(base)?;
+    let descriptor = card.read_sector(base).ok()?;
     let lba = u64::from_le_bytes(descriptor[package_field::LBA_BYTES].try_into().unwrap());
-    let old = card.try_read_sector(base + 1)?;
-    let new = card.try_read_sector(base + 2)?;
+    let old = card.read_sector(base + 1).ok()?;
+    let new = card.read_sector(base + 2).ok()?;
     if crc32(&old) != word(&descriptor, package_field::OLD_CRC_OFFSET)
         || crc32(&new) != word(&descriptor, package_field::NEW_CRC_OFFSET)
     {
@@ -252,7 +252,7 @@ impl BootFile {
     // Locate the fixed 8.3 name using the first FAT. This checks selected fields;
     // it does not derive FAT type from cluster count or validate the full BPB.
     fn read(card: &mut SharedCard) -> Option<Self> {
-        let boot = card.try_read_sector(FAT_START)?;
+        let boot = card.read_sector(FAT_START).ok()?;
         if boot[fat_field::BYTES_PER_SECTOR] != 512u16.to_le_bytes()
             || &boot[fat_field::TYPE_LABEL] != b"FAT32   "
         {
@@ -280,7 +280,7 @@ impl BootFile {
         'directory: for _ in 0..MAX_ROOT_DIRECTORY_CLUSTERS {
             let start = cluster_lba(root)?;
             for sector in start..start + cluster_sectors {
-                let entries = card.try_read_sector(sector)?;
+                let entries = card.read_sector(sector).ok()?;
                 for offset in (0..SECTOR_BYTES as usize).step_by(fat_field::DIRECTORY_ENTRY_BYTES) {
                     let entry = &entries[offset..offset + fat_field::DIRECTORY_ENTRY_BYTES];
                     if entry[0] == 0 {
@@ -343,7 +343,7 @@ fn next_cluster(card: &mut SharedCard, fat_start: u64, fat_size: u64, cluster: u
     }
     Some(
         word(
-            &card.try_read_sector(fat_start + offset / SECTOR_BYTES)?,
+            &card.read_sector(fat_start + offset / SECTOR_BYTES).ok()?,
             (offset % SECTOR_BYTES) as usize,
         ) & fat_field::CLUSTER_MASK,
     )

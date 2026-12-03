@@ -136,7 +136,8 @@ pub(crate) unsafe fn run_until_finished() {
     }
 }
 
-/// Called after acknowledging the timer, with the IRQ frame on this task's
+/// # Safety
+/// Call after acknowledging the timer, with the IRQ frame on this task's
 /// SVC stack. yield_now saves the handler's call chain on that same stack.
 /// Returning here later lets the assembly wrapper restore the interrupted code.
 pub unsafe fn preempt_on_timer() {

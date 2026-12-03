@@ -9,7 +9,9 @@ const STACK_RESERVED_BYTES: u32 = 0x10_0000;
 pub const USER_STACK_TOP: u32 = 0x47df_f000;
 
 /// Validate the complete ARM executable before modifying the foreground mapping.
-/// Safety: the caller must own the bootstrap user range and synchronize the
+///
+/// # Safety
+/// The caller must own the bootstrap user range and synchronize the
 /// instruction cache before entering the newly installed program.
 pub unsafe fn load_elf(bytes: &[u8]) -> Option<u32> {
     let elf = Elf32::parse(bytes)?;
@@ -20,7 +22,9 @@ pub unsafe fn load_elf(bytes: &[u8]) -> Option<u32> {
 }
 
 /// Map and copy an ELF image into the bootstrap user address range.
-/// Safety: the same requirements as `load_elf` apply.
+///
+/// # Safety
+/// The same requirements as `load_elf` apply.
 pub unsafe fn load_elf_image(elf: Elf32<'_>) -> Option<u32> {
     elf.load_segments(
         USER_IMAGE_START..USER_STACK_TOP - STACK_RESERVED_BYTES,
@@ -38,7 +42,9 @@ pub unsafe fn load_elf_image(elf: Elf32<'_>) -> Option<u32> {
 }
 
 /// Start ARM user instructions using the current address space.
-/// Safety: entry must contain executable ARM code, stack must be a valid user
+///
+/// # Safety
+/// `entry` must contain executable ARM code, stack must be a valid user
 /// stack, and exception vectors/kernel stacks must be ready for enabled IRQs.
 /// This initializes SP_usr and CPSR; other user registers retain current values.
 #[unsafe(naked)]

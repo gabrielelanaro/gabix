@@ -1,9 +1,10 @@
+#[cfg(not(target_vendor = "qemu"))]
 use crate::drivers;
 #[cfg(not(target_vendor = "qemu"))]
 use crate::boot::trial as boot_trial;
-use super::startup::{write_line, BOOT_WATCHDOG_SECONDS};
+use super::startup::write_line;
 #[cfg(not(target_vendor = "qemu"))]
-use super::startup::release_boot_test_watchdog;
+use super::startup::{release_boot_test_watchdog, BOOT_WATCHDOG_SECONDS};
 use gabix_armv7::{process, task as scheduler};
 use gabix_kernel::serial;
 pub(super) unsafe fn verify_process_isolation(console: &mut impl serial::Write) {

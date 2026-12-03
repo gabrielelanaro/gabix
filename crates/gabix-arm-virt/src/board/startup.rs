@@ -9,6 +9,7 @@ use gabix_armv7::{
     memory, process, task as scheduler,
     userspace::{exec as user, syscall},
 };
+use gabix_kernel::device::BlockDevice;
 use gabix_kernel::serial::{self, Write};
 use gabix_kernel::{fs::ext2::Ext2, Platform};
 
@@ -36,7 +37,7 @@ unsafe fn boot_virt(console: &mut impl serial::Write) {
     checks::preemption(console);
     checks::isolation(console);
     if let Some(mut block) = drivers::virtio::block::VirtioBlock::probe() {
-        if let Some(sector) = block.try_read_sector(1) {
+        if let Ok(sector) = block.read_sector(1) {
             if sector.starts_with(b"GABIXARM") {
                 console.write_line(b"gabix arm virt block read");
             }

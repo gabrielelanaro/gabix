@@ -42,10 +42,9 @@ lazy_static! {
         // With STAR's base 0x10, the resulting selectors are SS=0x1b, CS=0x23.
         let user_data = gdt.append(Descriptor::user_data_segment());
         let user_code = gdt.append(Descriptor::user_code_segment());
-        // SAFETY: TSS is a static, so its address is stable for the
-        // lifetime of the program. We're the only writer (init runs
-        // single-threaded before any task switching).
-        let tss = unsafe { gdt.append(Descriptor::tss_segment(&*(&raw const TSS))) };
+        // SAFETY: the initialized TSS stays at this address for the GDT's lifetime.
+        // Use the pointer API: the scheduler later updates RSP0 in this TSS.
+        let tss = unsafe { gdt.append(Descriptor::tss_segment_unchecked(&raw const TSS)) };
         (
             gdt,
             Selectors {

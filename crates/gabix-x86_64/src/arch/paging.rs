@@ -251,7 +251,7 @@ impl AddressSpace {
     /// A few kernel mappings still live in
     /// the low half (VGA buffer at `0xb8000`, heap at `0x4444_4444_0000`,
     /// physical-memory offset at `0x180_0000_0000`). These are NOT copied
-    /// by `new()` alone — accessing them after `switch_to()` will page-fault.
+    /// by `new()` alone — accessing them after installing the new page table will page-fault.
     /// `deep_clone_from_current()` handles them by walking the low half and
     /// sharing non-user frames.
     pub fn new() -> Self {
@@ -290,28 +290,6 @@ impl AddressSpace {
         );
 
         AddressSpace { pml4_frame }
-    }
-
-    /// Load CR3 with this address space's PML4 frame. Single register write.
-    ///
-    /// After this call, all virtual-to-physical translations on the CPU use
-    /// *this* address space's page table. The previous address space is
-    /// unaffected — its PML4 still sits in memory, fully populated.
-    ///
-    /// Switching CR3 invalidates TLB entries (the CPU's translation cache)
-    /// unless PCID (Process Context Identifier) is enabled, which we don't.
-    /// So address-space switches have a small performance cost — avoid them
-    /// when possible (e.g., skip the switch if the new task shares the
-    /// current AS).
-    fn switch_to(&self) {
-        // SAFETY: callers must populate the target mappings before switching,
-        // including the executing kernel code, current stack and direct map.
-        unsafe {
-            Cr3::write(
-                self.pml4_frame,
-                x86_64::registers::control::Cr3Flags::empty(),
-            );
-        }
     }
 
     /// Map a virtual page to a physical frame in THIS address space, with
@@ -572,7 +550,7 @@ pub(crate) fn write_to_frame_at(dst_phys: PhysAddr, offset: usize, bytes: &[u8])
     assert!(
         offset
             .checked_add(bytes.len())
-            .map_or(false, |n| n <= FRAME_BYTES),
+            .is_some_and(|n| n <= FRAME_BYTES),
         "write_to_frame_at: write out of bounds (offset={}, len={})",
         offset,
         bytes.len()
@@ -590,46 +568,6 @@ pub(crate) fn write_to_frame_at(dst_phys: PhysAddr, offset: usize, bytes: &[u8])
 fn phys_to_virt(phys: PhysAddr) -> VirtAddr {
     let offset = PHYS_OFFSET.load(Ordering::SeqCst);
     VirtAddr::new(phys.as_u64() + offset)
-}
-
-/// Copy the full 4 KB contents of one physical frame to another, using
-/// the bootloader's direct map to read/write physical memory from kernel
-/// code. Used by `sys_fork` to duplicate user pages: the parent's frame
-/// is the source, a freshly-allocated frame is the destination.
-///
-/// Doesn't touch any page table — operates purely on physical memory via
-/// the direct map. This means we can copy bytes between frames that
-/// belong to different address spaces without having to switch CR3.
-fn copy_frame(src_phys: PhysAddr, dst_phys: PhysAddr) {
-    let src = phys_to_virt(src_phys).as_u64() as *const u8;
-    let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
-    // Caller must supply mapped, distinct frames and exclusive destination
-    // access. This safe wrapper checks neither ownership nor overlap.
-    unsafe {
-        core::ptr::copy_nonoverlapping(src, dst, FRAME_BYTES);
-    }
-}
-
-/// Write `bytes.len()` bytes from `bytes` into a physical frame, starting
-/// at offset 0 of the frame. The frame is zeroed first so any trailing
-/// bytes (between `bytes.len()` and 4096) are zero rather than garbage.
-///
-/// Used by `sys_exec` to load program bytes into a freshly-allocated
-/// user code page. Operates via the direct map — no AS switch needed.
-///
-/// Length is checked. Caller must additionally supply writable owned RAM and
-/// an input slice that does not overlap the destination frame.
-fn write_to_frame(dst_phys: PhysAddr, bytes: &[u8]) {
-    assert!(
-        bytes.len() <= FRAME_BYTES,
-        "write_to_frame: bytes too long for one frame"
-    );
-    let dst = phys_to_virt(dst_phys).as_u64() as *mut u8;
-    // The caller supplies mapped, exclusively writable RAM; this is unchecked.
-    unsafe {
-        core::ptr::write_bytes(dst, 0, FRAME_BYTES);
-        core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    }
 }
 
 /// Compute the virtual address one past the end of the heap.

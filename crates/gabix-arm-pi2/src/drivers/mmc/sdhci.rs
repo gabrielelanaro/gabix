@@ -111,8 +111,22 @@ pub struct SdCard {
 }
 
 impl BlockDevice for SdCard {
-    fn read_sector(&mut self, sector: u64) -> [u8; SECTOR_BYTES] {
-        self.try_read_sector(sector).unwrap_or([0; SECTOR_BYTES])
+    fn read_sector(&mut self, sector: u64) -> Result<[u8; SECTOR_BYTES], BlockError> {
+        let argument = self.sector_argument(sector)?;
+        unsafe {
+            wait_data_idle()?;
+            start_single_block(card_command::READ_SINGLE_BLOCK, argument, TRANSFER_READ);
+            wait_interrupt_result(INTERRUPT_COMMAND_COMPLETE)?;
+            check_card_status(read32(RESPONSE_0))?;
+            wait_interrupt_result(INTERRUPT_BUFFER_READ_READY)?;
+
+            let mut sector = [0u8; SECTOR_BYTES];
+            for chunk in sector.chunks_exact_mut(DATA_WORD_BYTES) {
+                chunk.copy_from_slice(&read32(BUFFER_DATA).to_le_bytes());
+            }
+            wait_interrupt_result(INTERRUPT_TRANSFER_COMPLETE)?;
+            Ok(sector)
+        }
     }
 }
 
@@ -265,23 +279,6 @@ impl SdCard {
 
     pub fn sector_count(&self) -> u64 {
         self.sector_count
-    }
-
-    pub fn try_read_sector(&mut self, sector: u64) -> Option<[u8; SECTOR_BYTES]> {
-        let argument = self.sector_argument(sector).ok()?;
-        unsafe {
-            wait_data_idle().ok()?;
-            start_single_block(card_command::READ_SINGLE_BLOCK, argument, TRANSFER_READ);
-            wait_interrupt(INTERRUPT_COMMAND_COMPLETE)?;
-            wait_interrupt(INTERRUPT_BUFFER_READ_READY)?;
-
-            let mut sector = [0u8; SECTOR_BYTES];
-            for chunk in sector.chunks_exact_mut(DATA_WORD_BYTES) {
-                chunk.copy_from_slice(&read32(BUFFER_DATA).to_le_bytes());
-            }
-            wait_interrupt(INTERRUPT_TRANSFER_COMPLETE)?;
-            Some(sector)
-        }
     }
 
     fn sector_argument(&self, sector: u64) -> Result<u32, BlockError> {

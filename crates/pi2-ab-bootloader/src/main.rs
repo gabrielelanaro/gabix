@@ -5,129 +5,190 @@
 
 use core::arch::asm;
 use core::convert::Infallible;
+use core::fmt;
 use core::panic::PanicInfo;
-use gabix_arm_pi2::{
-    board::early_console,
-    drivers::{mmc::sdhci, watchdog::bcm2835 as reset},
-};
-use gabix_armv7::drivers::serial::pl011::Pl011;
-use gabix_kernel::boot_record::{find_partition, update_crc, BootHandoff, BootRecord, HANDOFF_ADDRESS};
-use gabix_kernel::device::WritableBlockDevice;
+use gabix_arm_pi2::drivers::{mmc::sdhci, serial as pi_serial, watchdog::bcm2835 as reset};
+use gabix_kernel::boot_record::{find_partition, update_crc, BootHandoff, BootRecord, KernelCopy, HANDOFF_ADDRESS};
+use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 use gabix_kernel::serial;
 use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver, MAX_KERNEL_SIZE};
+
+use logger::Logger;
+
+mod logger;
 
 core::arch::global_asm!(include_str!("start.S"));
 
 #[no_mangle]
 extern "C" fn start_bootloader() -> ! {
-    let mut console = setup_uart();
-    let Err(error) = boot_from_sd(&mut console);
-    report_boot_error(&mut console, error);
+    const UART_PINS: pi_serial::UartPins = pi_serial::UartPins::Gpio14And15;
+    const UART_SETTINGS: pi_serial::UartSettings = pi_serial::UartSettings {
+        baud_rate: 115_200,
+        format: pi_serial::UartFormat::EightNOne,
+    };
+    // The bootloader exclusively owns the GPIO route and UART during setup.
+    let mut console = unsafe { pi_serial::setup_uart(UART_PINS, UART_SETTINGS) }
+        .expect("invalid bootloader UART settings");
+    {
+        let mut log = Logger::new(&mut console);
+        log.info(format_args!("UART set up successfully"));
+        let Err(error) = boot_from_sd(&mut log);
+        log.error(format_args!("SD boot failed: {error}"));
+    }
     serve_uart(&mut console)
 }
 
-fn setup_uart() -> impl serial::Read + serial::Write {
-    unsafe { early_console::initialize() };
-    Pl011::new(early_console::UART_BASE)
+fn boot_from_sd(log: &mut Logger<'_, impl serial::Write>) -> Result<Infallible, BootError> {
+    log.info(format_args!("Booting from SD"));
+    let _watchdog = SdBootWatchdog::arm();
+    let mut card = unsafe { sdhci::SdCard::initialize() }.ok_or(BootError::CardInit)?;
+    let mut record = load_kernel_boot_record(&mut card)?;
+    let (first, fallback) = record.boot_order().ok_or(BootError::CopiesExhausted)?;
+
+    record.save_attempt(&mut card, first)?;
+    log.info(format_args!("Trying SD kernel slot {}", first.index));
+    let Err(error) = load_kernel(&mut card, first).and_then(|kernel| start_kernel(kernel, log));
+    log.error(format_args!("Slot {}: {error}", first.index));
+
+    let fallback = fallback.ok_or(error)?;
+    record.save_attempt(&mut card, fallback)?;
+    log.info(format_args!("Trying fallback SD kernel slot {}", fallback.index));
+    let kernel = load_kernel(&mut card, fallback)?;
+    start_kernel(kernel, log)
 }
 
-// Read/validate the partition and boot record, then try its selected copies.
-// Record I/O failure returns to UART immediately; an image read/CRC failure
-// advances to the next copy. Confirmation is done later by the running kernel.
-fn boot_from_sd(uart: &mut impl serial::Write) -> Result<Infallible, BootError> {
-    const BOOT_WATCHDOG_SECONDS: u32 = 15;
-    const SD_SECTOR_BYTES: u32 = 512;
-    const WATCHDOG_REFRESH_BYTES: u32 = 32 * SD_SECTOR_BYTES;
-    uart.write(b"GABIX BOOT FROM SD\r\n");
-    reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-    let outcome = (|| unsafe {
-        let mut card = sdhci::SdCard::initialize().ok_or(BootError::CardInit)?;
-        let mbr = card.try_read_sector(0).ok_or(BootError::MbrRead)?;
-        let (partition_start, partition_sectors) = find_partition(&mbr, card.sector_count()).ok_or(BootError::Partition)?;
-        let bytes = card.try_read_sector(partition_start).ok_or(BootError::RecordRead)?;
-        let mut record = BootRecord::decode(&bytes, partition_sectors).ok_or(BootError::RecordInvalid)?;
-        while let Some((index, selected)) = record.next_attempt() {
-            // Persist the attempt before loading or executing anything. If the
-            // watchdog resets us, the next boot skips this unconfirmed copy.
-            let bytes = record.encode();
-            card.write_sector(partition_start, &bytes).map_err(|_| BootError::RecordWrite)?;
-            if card.try_read_sector(partition_start).ok_or(BootError::RecordRead)? != bytes {
-                return Err(BootError::RecordMismatch);
-            }
-            uart.write(b"GABIX SD TRY ");
-            write_hex32(uart, index);
-            uart.write(b"\r\n");
-            if selected.image_bytes > MAX_KERNEL_SIZE {
-                continue;
-            }
-            let start = partition_start + selected.offset_sectors;
-            // Stream sectors straight into the kernel destination. A bad CRC
-            // leaves those bytes in RAM, but execution is allowed only on a match.
-            let loaded = (|| {
-                let mut crc = !0; // CRC32 initial state; complement after the final byte.
-                for offset in (0..selected.image_bytes).step_by(SD_SECTOR_BYTES as usize) {
-                    if offset % WATCHDOG_REFRESH_BYTES == 0 {
-                        reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-                    }
-                    let sector = card.try_read_sector(start + offset as u64 / SD_SECTOR_BYTES as u64)?;
-                    let count = (selected.image_bytes - offset).min(SD_SECTOR_BYTES) as usize;
-                    crc = update_crc(crc, &sector[..count]);
-                    for (i, &byte) in sector[..count].iter().enumerate() {
-                        write_kernel_byte(offset + i as u32, byte);
-                    }
-                }
-                (!crc == selected.image_crc32).then_some(())
-            })();
-            if loaded.is_none() {
-                uart.write(b"GABIX SD COPY INVALID\r\n");
-                continue;
-            }
-            let handoff = BootHandoff::encode(partition_start, index, selected);
-            for (offset, byte) in handoff.into_iter().enumerate() {
-                core::ptr::write_volatile((HANDOFF_ADDRESS + offset) as *mut u8, byte);
-            }
-            uart.write(b"GABIX SD KERNEL VERIFIED\r\n");
-            uart.flush();
-            // Discard cached instructions before branching to the verified image.
-            let zero = 0u32;
-            asm!("dsb sy", "mcr p15, 0, {zero}, c7, c5, 0", "isb", zero = in(reg) zero);
-            reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-            call_development_kernel();
-            // Returning is treated as failure. This path assumes the callee
-            // preserved the loader's stack/mapping environment on return.
-            clear_boot_handoff();
+fn load_kernel_boot_record(card: &mut sdhci::SdCard) -> Result<SdBootRecord, BootError> {
+    let mbr = card.read_sector(0).map_err(BootError::MbrRead)?;
+    let (sector, size) = find_partition(&mbr, card.sector_count()).ok_or(BootError::Partition)?;
+    let bytes = card.read_sector(sector).map_err(BootError::RecordRead)?;
+    let record = BootRecord::decode(&bytes, size).ok_or(BootError::RecordInvalid)?;
+    Ok(SdBootRecord { sector, record })
+}
+
+struct SdBootRecord {
+    sector: u64,
+    record: BootRecord,
+}
+
+#[derive(Clone, Copy)]
+struct KernelSlot {
+    record_sector: u64,
+    index: usize,
+    copy: KernelCopy,
+}
+
+impl SdBootRecord {
+    fn boot_order(&self) -> Option<(KernelSlot, Option<KernelSlot>)> {
+        let (first, fallback) = self.record.boot_order()?;
+        let slot = |index: usize| KernelSlot { record_sector: self.sector, index, copy: self.record.copies[index] };
+        Some((slot(first), fallback.map(slot)))
+    }
+
+    // Persist only the slot we are about to load. After a reset it must be skipped.
+    fn save_attempt(&mut self, card: &mut sdhci::SdCard, slot: KernelSlot) -> Result<(), BootError> {
+        self.record.mark_attempt(slot.index);
+        let bytes = self.record.encode();
+        card.write_sector(self.sector, &bytes).map_err(BootError::RecordWrite)?;
+        if card.read_sector(self.sector).map_err(BootError::RecordRead)? != bytes {
+            return Err(BootError::RecordMismatch);
         }
-        Err(BootError::CopiesExhausted)
-    })();
-    reset::stop_deadman();
+        Ok(())
+    }
+}
+
+struct VerifiedKernel(KernelSlot);
+
+fn load_kernel(card: &mut sdhci::SdCard, slot: KernelSlot) -> Result<VerifiedKernel, BootError> {
+    const SECTOR_BYTES: u32 = 512;
+    const WATCHDOG_REFRESH_BYTES: u32 = 32 * SECTOR_BYTES;
+    let size = slot.copy.image_bytes;
+    if size > MAX_KERNEL_SIZE {
+        return Err(BootError::ImageTooLarge);
+    }
+    let start = slot.record_sector + slot.copy.offset_sectors;
+    let mut crc = !0;
+    for offset in (0..size).step_by(SECTOR_BYTES as usize) {
+        if offset % WATCHDOG_REFRESH_BYTES == 0 {
+            reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+        }
+        let sector = card.read_sector(start + u64::from(offset / SECTOR_BYTES)).map_err(BootError::ImageRead)?;
+        let count = (size - offset).min(SECTOR_BYTES) as usize;
+        crc = update_crc(crc, &sector[..count]);
+        for (i, &byte) in sector[..count].iter().enumerate() {
+            write_kernel_byte(offset + i as u32, byte);
+        }
+    }
+    if !crc != slot.copy.image_crc32 {
+        return Err(BootError::ImageChecksum);
+    }
+    Ok(VerifiedKernel(slot))
+}
+
+fn start_kernel(VerifiedKernel(slot): VerifiedKernel, log: &mut Logger<'_, impl serial::Write>) -> Result<Infallible, BootError> {
+    let handoff = BootHandoff::encode(slot.record_sector, slot.index as u32, slot.copy);
+    for (offset, byte) in handoff.into_iter().enumerate() {
+        unsafe { core::ptr::write_volatile((HANDOFF_ADDRESS + offset) as *mut u8, byte) };
+    }
+    log.info(format_args!("SD kernel verified"));
+    log.flush();
+    // Discard cached instructions before branching to the verified image.
+    unsafe { asm!("dsb sy", "mcr p15, 0, {zero}, c7, c5, 0", "isb", zero = in(reg) 0u32) };
+    reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    call_development_kernel();
     clear_boot_handoff();
-    outcome
+    Err(BootError::KernelReturned)
+}
+
+const BOOT_WATCHDOG_SECONDS: u32 = 15;
+struct SdBootWatchdog;
+
+impl SdBootWatchdog {
+    fn arm() -> Self {
+        reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+        Self
+    }
+}
+
+// A successful jump never leaves the scope. Any failure returning to UART does.
+impl Drop for SdBootWatchdog {
+    fn drop(&mut self) {
+        reset::stop_deadman();
+        clear_boot_handoff();
+    }
 }
 
 enum BootError {
     CardInit,
-    MbrRead,
+    MbrRead(BlockError),
     Partition,
-    RecordRead,
+    RecordRead(BlockError),
     RecordInvalid,
-    RecordWrite,
+    RecordWrite(BlockError),
     RecordMismatch,
     CopiesExhausted,
+    ImageTooLarge,
+    ImageRead(BlockError),
+    ImageChecksum,
+    KernelReturned,
 }
 
-fn report_boot_error(console: &mut impl serial::Write, error: BootError) {
-    console.write(b"GABIX SD BOOT FAILED: ");
-    console.write(match error {
-        BootError::CardInit => b"card initialization failed",
-        BootError::MbrRead => b"cannot read MBR",
-        BootError::Partition => b"kernel partition missing or invalid",
-        BootError::RecordRead => b"cannot read boot record",
-        BootError::RecordInvalid => b"invalid boot record",
-        BootError::RecordWrite => b"cannot persist slot attempt",
-        BootError::RecordMismatch => b"slot attempt read-back mismatch",
-        BootError::CopiesExhausted => b"no bootable kernel slots remain",
-    });
-    console.write(b"\r\n");
+impl fmt::Display for BootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::CardInit => "card initialization failed",
+            Self::MbrRead(error) => return write!(f, "cannot read MBR: {error:?}"),
+            Self::Partition => "kernel partition missing or invalid",
+            Self::RecordRead(error) => return write!(f, "cannot read boot record: {error:?}"),
+            Self::RecordInvalid => "invalid boot record",
+            Self::RecordWrite(error) => return write!(f, "cannot persist slot attempt: {error:?}"),
+            Self::RecordMismatch => "slot attempt read-back mismatch",
+            Self::CopiesExhausted => "no bootable kernel slots remain",
+            Self::ImageTooLarge => "kernel exceeds executable-size limit",
+            Self::ImageRead(error) => return write!(f, "cannot read kernel image: {error:?}"),
+            Self::ImageChecksum => "kernel image checksum mismatch",
+            Self::KernelReturned => "kernel unexpectedly returned",
+        })
+    }
 }
 
 fn serve_uart(uart: &mut (impl serial::Read + serial::Write)) -> ! {
@@ -246,7 +307,7 @@ fn read_cpsr() -> u32 {
 fn read_with_timeout(uart: &mut impl serial::Read, timeout_microseconds: u32) -> Option<u8> {
     let started = timer_low();
     loop {
-        if let Some(byte) = uart.try_read_byte() {
+        if let Some(byte) = uart.poll_byte() {
             return Some(byte);
         }
         if timer_low().wrapping_sub(started) >= timeout_microseconds {

@@ -85,7 +85,7 @@ impl<'a> Elf32<'a> {
     /// Check every loadable segment against the allowed addresses. The entry
     /// must be aligned and its first ARM instruction must be in executable file data.
     pub fn validate_arm_entry(&self, allowed: Range<u32>) -> bool {
-        if self.entry as usize % ARM_INSTRUCTION_BYTES != 0 {
+        if !(self.entry as usize).is_multiple_of(ARM_INSTRUCTION_BYTES) {
             return false;
         }
 

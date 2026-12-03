@@ -85,7 +85,7 @@ pub(crate) fn poll(console: &mut (impl serial::Read + serial::Write)) {
     let now = timer::ticks();
     if service.ready.is_none() {
         for _ in 0..UART_BYTES_PER_POLL {
-            let event = if let Some(byte) = console.try_read_byte() {
+            let event = if let Some(byte) = console.poll_byte() {
                 service.last_byte = now;
                 service.receiver.push(byte)
             } else if service.receiver.is_upload_active()

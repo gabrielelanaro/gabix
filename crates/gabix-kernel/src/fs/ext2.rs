@@ -4,7 +4,7 @@
 //! Disk layouts: Linux fs/ext2/ext2.h, ext2_super_block/ext2_inode/ext2_dir_entry_2.
 
 use super::filesystem::{Filesystem, InodeContents};
-use crate::device::BlockDevice;
+use crate::device::{BlockDevice, BlockError};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::ControlFlow;
@@ -95,6 +95,7 @@ pub struct Ext2<D> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ext2Error {
+    Read(BlockError),
     InvalidSuperblock,
     UnsupportedLayout,
 }
@@ -212,8 +213,8 @@ impl Inode {
 }
 
 fn read_superblock(device: &mut dyn BlockDevice) -> Result<Superblock, Ext2Error> {
-    let first = device.read_sector(SUPERBLOCK_FIRST_SECTOR);
-    let second = device.read_sector(SUPERBLOCK_FIRST_SECTOR + 1);
+    let first = device.read_sector(SUPERBLOCK_FIRST_SECTOR).map_err(Ext2Error::Read)?;
+    let second = device.read_sector(SUPERBLOCK_FIRST_SECTOR + 1).map_err(Ext2Error::Read)?;
     let mut bytes = [0u8; SUPERBLOCK_BYTES];
     bytes[..SECTOR_BYTES].copy_from_slice(&first);
     bytes[SECTOR_BYTES..].copy_from_slice(&second);
@@ -278,7 +279,7 @@ fn read_inode(
     if descriptor_offset + GROUP_DESCRIPTOR_BYTES as u64 > volume_bytes {
         return None;
     }
-    let descriptor = read_bytes(device, descriptor_offset, GROUP_DESCRIPTOR_BYTES);
+    let descriptor = read_bytes(device, descriptor_offset, GROUP_DESCRIPTOR_BYTES)?;
     let inode_table = read_u32(&descriptor, GROUP_INODE_TABLE_OFFSET);
     if inode_table == 0 || inode_table >= superblock.blocks_count {
         return None;
@@ -289,7 +290,7 @@ fn read_inode(
     if inode_offset + BASE_INODE_BYTES as u64 > volume_bytes {
         return None;
     }
-    let bytes = read_bytes(device, inode_offset, BASE_INODE_BYTES);
+    let bytes = read_bytes(device, inode_offset, BASE_INODE_BYTES)?;
 
     let mut blocks = [0u32; INODE_BLOCK_POINTER_COUNT];
     for (index, block) in blocks.iter_mut().enumerate() {
@@ -341,21 +342,21 @@ fn read_block(
     if block_number >= superblock.blocks_count {
         return None;
     }
-    Some(read_bytes(
+    read_bytes(
         device,
         block_number as u64 * superblock.block_size as u64,
         superblock.block_size as usize,
-    ))
+    )
 }
 
-fn read_bytes(device: &mut dyn BlockDevice, offset: u64, len: usize) -> Vec<u8> {
+fn read_bytes(device: &mut dyn BlockDevice, offset: u64, len: usize) -> Option<Vec<u8>> {
     let mut output = Vec::with_capacity(len);
     let first_sector = offset / SECTOR_BYTES as u64;
     let end = offset + len as u64;
     let final_sector = end.div_ceil(SECTOR_BYTES as u64);
 
     for sector_number in first_sector..final_sector {
-        let sector = device.read_sector(sector_number);
+        let sector = device.read_sector(sector_number).ok()?;
         let start = if sector_number == first_sector {
             (offset % SECTOR_BYTES as u64) as usize
         } else {
@@ -365,7 +366,7 @@ fn read_bytes(device: &mut dyn BlockDevice, offset: u64, len: usize) -> Vec<u8> 
         let count = remaining.min(SECTOR_BYTES - start);
         output.extend_from_slice(&sector[start..start + count]);
     }
-    output
+    Some(output)
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> u16 {

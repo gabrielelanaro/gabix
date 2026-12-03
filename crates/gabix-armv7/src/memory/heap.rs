@@ -9,7 +9,8 @@ struct HeapStorage([u8; HEAP_SIZE]);
 
 static mut HEAP_STORAGE: HeapStorage = HeapStorage([0; HEAP_SIZE]);
 
-/// Initialize the static ARM heap once after exclusive startup ownership is established.
+/// # Safety
+/// Call only once, with exclusive ownership of the static heap storage.
 pub unsafe fn init(heap: &'static KernelHeap) {
     heap.init(core::ptr::addr_of_mut!(HEAP_STORAGE).cast(), HEAP_SIZE);
 }
