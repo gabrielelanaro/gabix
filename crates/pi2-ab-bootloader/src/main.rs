@@ -15,11 +15,7 @@ use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 use gabix_kernel::loader_protocol::{
     UploadEvent, UploadFailure, UploadReceiver, KERNEL_LOAD_CAPACITY_BYTES,
 };
-use gabix_kernel::serial;
-
-use logger::Logger;
-
-mod logger;
+use gabix_kernel::serial::{self, Logger};
 
 core::arch::global_asm!(include_str!("start.S"));
 
@@ -34,7 +30,7 @@ extern "C" fn start_bootloader() -> ! {
     let mut console = unsafe { pi_serial::setup_uart(UART_PINS, UART_SETTINGS) }
         .expect("invalid bootloader UART settings");
     {
-        let mut log = Logger::new(&mut console);
+        let mut log = Logger::new(&mut console, "bootloader");
         log.info(format_args!("UART set up successfully"));
         let Err(error) = boot_from_sd(&mut log);
         log.error(format_args!(
@@ -140,7 +136,22 @@ fn load_kernel(
         return Err(BootError::ImageTooLarge);
     }
     // The loader reserves KERNEL_LOAD_CAPACITY_BYTES bytes at KERNEL_LOAD_ADDRESS for this image.
-    let actual = unsafe { copy_kernel_to_ram(card, slot, KERNEL_LOAD_ADDRESS, watchdog, log) }?;
+    let started = timer_low();
+    let destination = unsafe {
+        core::slice::from_raw_parts_mut(KERNEL_LOAD_ADDRESS as *mut u8, slot.copy.image_bytes as usize)
+    };
+    copy_kernel_to_ram(card, slot, destination, watchdog, log)?;
+    // Complete ordinary RAM stores before reading back the bytes we'll execute.
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+    let check_started = timer_low();
+    let mut crc = !0;
+    for chunk in destination.chunks(16 * 1024) {
+        watchdog.refresh();
+        crc = update_crc(crc, chunk);
+    }
+    let actual = !crc;
+    log.info(format_args!("SD load + RAM verification: {} bytes in {} us (RAM CRC {} us)",
+        destination.len(), timer_low().wrapping_sub(started), timer_low().wrapping_sub(check_started)));
     let expected = slot.copy.image_crc32;
     if actual != expected {
         return Err(BootError::ImageChecksum { expected, actual });
@@ -149,16 +160,14 @@ fn load_kernel(
     Ok(VerifiedKernel(slot))
 }
 
-/// Copy exactly the image bytes and return their CRC32, excluding padding in the last sector.
-/// # Safety
-/// `destination` must identify writable RAM owned by the loader for `slot.copy.image_bytes` bytes.
-unsafe fn copy_kernel_to_ram(
+/// Copy exactly the image bytes, excluding padding in the last sector.
+fn copy_kernel_to_ram(
     card: &mut impl BlockDevice,
     slot: KernelSlot,
-    destination: usize,
+    destination: &mut [u8],
     watchdog: &mut SdBootWatchdog,
     log: &mut Logger<'_, impl serial::Write>,
-) -> Result<u32, BootError> {
+) -> Result<(), BootError> {
     const SECTOR_BYTES: u32 = 512;
     const PROGRESS_BYTES: u32 = 256 * 1024;
     const WATCHDOG_REFRESH_BYTES: u32 = 32 * SECTOR_BYTES;
@@ -170,8 +179,7 @@ unsafe fn copy_kernel_to_ram(
     ));
     let started = timer_low();
     let mut read_us = 0u64;
-    let mut check_us = 0u64;
-    let mut crc = !0;
+    let mut copy_us = 0u64;
     for offset in (0..size).step_by(SECTOR_BYTES as usize) {
         if offset % WATCHDOG_REFRESH_BYTES == 0 {
             watchdog.refresh();
@@ -187,19 +195,14 @@ unsafe fn copy_kernel_to_ram(
         read_us += u64::from(timer_low().wrapping_sub(before_read));
         if offset == 0 {
             log.info(format_args!(
-                "First kernel sector read; copying to RAM and checksumming"
+                "First kernel sector read; copying to RAM"
             ));
         }
         let count = (size - offset).min(SECTOR_BYTES) as usize;
         let image_bytes = &sector[..count];
-        let before_check = timer_low();
-        core::ptr::copy_nonoverlapping(
-            image_bytes.as_ptr(),
-            (destination + offset as usize) as *mut u8,
-            count,
-        );
-        crc = update_crc(crc, image_bytes);
-        check_us += u64::from(timer_low().wrapping_sub(before_check));
+        let before_copy = timer_low();
+        destination[offset as usize..][..count].copy_from_slice(image_bytes);
+        copy_us += u64::from(timer_low().wrapping_sub(before_copy));
         let copied = offset + count as u32;
         if offset == 0 || copied.is_multiple_of(PROGRESS_BYTES) || copied == size {
             log.info(format_args!("Copied {copied}/{size} kernel bytes"));
@@ -207,9 +210,9 @@ unsafe fn copy_kernel_to_ram(
     }
     let total_us = timer_low().wrapping_sub(started);
     log.info(format_args!(
-        "SD load: {size} bytes in {total_us} us (read {read_us} us, copy + CRC {check_us} us)"
+        "SD copy: {size} bytes in {total_us} us (read {read_us} us, copy {copy_us} us)"
     ));
-    Ok(!crc)
+    Ok(())
 }
 
 fn start_kernel(

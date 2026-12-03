@@ -1,6 +1,6 @@
 //! Byte-stream capabilities for polling serial ports.
 
-use core::fmt;
+use core::fmt::{self, Write as _};
 
 pub trait Write {
     fn write(&mut self, bytes: &[u8]);
@@ -31,6 +31,32 @@ impl<W: Write + ?Sized> fmt::Write for Text<'_, W> {
     }
 }
 
+/// Human-readable UART checkpoints; protocol markers are written directly to the port.
+pub struct Logger<'a, W: Write> {
+    output: &'a mut W,
+    component: &'static str,
+}
+
+impl<'a, W: Write> Logger<'a, W> {
+    pub fn new(output: &'a mut W, component: &'static str) -> Self {
+        Self { output, component }
+    }
+
+    pub fn info(&mut self, message: fmt::Arguments<'_>) {
+        self.line("INFO", message);
+    }
+
+    pub fn error(&mut self, message: fmt::Arguments<'_>) {
+        self.line("ERROR", message);
+    }
+
+    fn line(&mut self, level: &str, message: fmt::Arguments<'_>) {
+        let _ = writeln!(Text(&mut *self.output), "[{}] {level} {message}", self.component);
+        // A checkpoint must leave the UART before the next operation can hang or reset.
+        self.output.flush();
+    }
+}
+
 pub trait Read {
     /// Return a queued byte, or None without waiting.
     fn poll_byte(&mut self) -> Option<u8>;
@@ -47,7 +73,7 @@ pub trait Read {
 
 #[cfg(test)]
 mod tests {
-    use super::{Text, Write};
+    use super::{Logger, Text, Write};
     use alloc::vec::Vec;
     use core::fmt::Write as _;
 
@@ -64,6 +90,14 @@ mod tests {
         let mut buffer = Buffer::default();
         writeln!(Text(&mut buffer), "slot {}\ncafé", 1).unwrap();
         assert_eq!(buffer.0, "slot 1\r\ncafé\r\n".as_bytes());
+    }
+
+    #[test]
+    fn boot_stages_use_the_same_checkpoint_format() {
+        let mut buffer = Buffer::default();
+        Logger::new(&mut buffer, "bootloader").info(format_args!("slot {}", 0));
+        Logger::new(&mut buffer, "kernel").error(format_args!("invalid handoff"));
+        assert_eq!(buffer.0, b"[bootloader] INFO slot 0\r\n[kernel] ERROR invalid handoff\r\n");
     }
 
     #[test]

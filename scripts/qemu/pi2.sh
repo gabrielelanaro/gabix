@@ -2,7 +2,8 @@
 # Run an ARM kernel as a Raspberry Pi 2B in QEMU.
 #
 # Usage:
-#   ./scripts/qemu/pi2.sh [path/to/kernel7.img]
+#   ./scripts/qemu/pi2.sh [path/to/kernel.elf or raw SD-slot kernel image]
+# Direct launch: one MiB is the Pi kernel address, not the FAT bootloader's 0x8000.
 #
 # Environment:
 #   QEMU_SYSTEM_ARM  Override the qemu-system-arm executable.
@@ -32,7 +33,7 @@ fi
 
 if [ ! -f "$KERNEL" ]; then
     echo "ARM kernel image not found: $KERNEL" >&2
-    echo "Build the ARM port first, then pass its kernel7.img path." >&2
+    echo "Pass the kernel ELF or raw slot payload, not the FAT bootloader." >&2
     exit 1
 fi
 
@@ -43,7 +44,7 @@ fi
 
 set -- "$QEMU" \
     -M raspi2b \
-    -kernel "$KERNEL" \
+    -device "loader,file=$KERNEL,addr=0x100000,cpu-num=0" \
     -serial "${QEMU_SERIAL:-stdio}" \
     -display "${QEMU_DISPLAY:-gtk}" \
     -no-reboot

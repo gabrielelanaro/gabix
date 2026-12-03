@@ -16,10 +16,13 @@ use gabix_kernel::{fs::ext2::Ext2, Platform};
 #[global_allocator]
 static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
-pub(crate) extern "C" fn start_kernel() {
+#[unsafe(no_mangle)]
+extern "C" fn start_kernel() {
+    unsafe { super::early_console::initialize() };
     let mut console = Pl011::new(UART_BASE);
     gabix_kernel::announce_boot(&mut console, Platform::ArmVirt);
     unsafe { boot_virt(&mut console) };
+    gabix_armv7::semihosting::exit_qemu()
 }
 
 unsafe fn boot_virt(console: &mut impl serial::Write) {
@@ -67,7 +70,8 @@ unsafe fn boot_virt(console: &mut impl serial::Write) {
     }
 }
 
-pub(crate) extern "C" fn arm_irq_entry() {
+#[unsafe(no_mangle)]
+extern "C" fn arm_irq_entry(_interrupted_status: u32) {
     unsafe {
         if drivers::timer::handle_interrupt() {
             scheduler::preempt_on_timer();
@@ -75,7 +79,8 @@ pub(crate) extern "C" fn arm_irq_entry() {
     }
 }
 
-pub(crate) extern "C" fn arm_svc_entry(frame: *mut syscall::UserFrame) {
+#[unsafe(no_mangle)]
+extern "C" fn arm_svc_entry(frame: *mut syscall::UserFrame) {
     unsafe {
         syscall::dispatch(
             &mut *frame,
@@ -85,7 +90,8 @@ pub(crate) extern "C" fn arm_svc_entry(frame: *mut syscall::UserFrame) {
     };
 }
 
-pub(crate) unsafe extern "C" fn arm_memory_abort_entry(
+#[unsafe(no_mangle)]
+unsafe extern "C" fn arm_memory_abort_entry(
     address: u32,
     status: u32,
     saved_status: u32,

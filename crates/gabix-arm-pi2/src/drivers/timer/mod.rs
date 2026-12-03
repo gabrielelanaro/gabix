@@ -5,7 +5,8 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(not(target_vendor = "qemu"))]
-pub use bcm2835_system::{delay_us, uptime_millis};
+pub use bcm2835_system::delay_us;
+pub use bcm2835_system::uptime_millis;
 
 const LOCAL_CONTROL_BASE: usize = 0x4000_0000;
 const LOCAL_TIMER_ROUTE: usize = LOCAL_CONTROL_BASE + 0x24;
@@ -16,7 +17,6 @@ const LOCAL_TIMER_ACK: usize = LOCAL_CONTROL_BASE + 0x38;
 const LOCAL_TIMER_COUNTS_PER_SECOND: u32 = 38_400_000;
 const TICKS_PER_SECOND: u32 = 100;
 const TIMER_RELOAD: u32 = LOCAL_TIMER_COUNTS_PER_SECOND / TICKS_PER_SECOND;
-#[cfg(not(target_vendor = "qemu"))]
 pub mod bcm2835_system;
 const ROUTE_TO_CORE_ZERO_IRQ: u32 = 0;
 const TIMER_INTERRUPT_FLAG: u32 = 1 << 31;

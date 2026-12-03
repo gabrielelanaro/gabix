@@ -107,22 +107,11 @@ impl BootHandoff {
         })
     }
 
-    /// Return the record sector and copy index if the running image matches.
-    pub fn match_image(self, image: &[u8], mut on_progress: impl FnMut()) -> Option<(u64, u32)> {
-        const CHECKPOINT_BYTES: usize = 16 * 1024;
-        if image.len() != self.image_length() {
-            return None;
-        }
-        let mut crc = !0;
-        for chunk in image.chunks(CHECKPOINT_BYTES) {
-            crc = update_crc(crc, chunk);
-            on_progress();
-        }
-        (!crc == self.image_crc).then_some((self.record_sector, self.copy_index))
-    }
-
-    pub fn image_length(&self) -> usize {
-        self.image_bytes as usize
+    /// Confirm only the loader's attempt, on the same partition and for the same descriptor.
+    pub fn confirm_record(self, sector: u64, record: &mut BootRecord) -> bool {
+        let copy = record.copies[self.copy_index as usize];
+        self.record_sector == sector && copy.image_bytes == self.image_bytes
+            && copy.image_crc32 == self.image_crc && record.confirm(self.copy_index)
     }
 }
 
@@ -265,7 +254,7 @@ impl BootRecord {
 
     /// Promote the selected attempt and clear trial state in memory. The caller
     /// must write the encoded record to make confirmation survive a reset.
-    pub fn confirm(&mut self, index: u32) -> bool {
+    fn confirm(&mut self, index: u32) -> bool {
         if index > 1 || self.running_copy != index || self.attempted_mask & (1 << index) == 0 {
             return false;
         }
@@ -449,37 +438,23 @@ mod tests {
     }
 
     #[test]
-    fn handoff_verifies_every_byte_across_watchdog_checkpoints() {
-        let mut image = [0x5a; 32 * 1024 + 1];
-        let copy = KernelCopy {
-            offset_sectors: 2048,
-            capacity_sectors: 65536,
-            image_bytes: image.len() as u32,
-            image_crc32: crc32(&image),
-        };
-        let bytes = BootHandoff::encode(131072, 1, copy);
-        let mut checkpoints = 0;
-        let matched = BootHandoff::decode(&bytes).unwrap().match_image(&image, || checkpoints += 1);
-        assert_eq!(matched, Some((131072, 1)));
-        assert_eq!(checkpoints, 3);
-        *image.last_mut().unwrap() ^= 1;
-        assert_eq!(BootHandoff::decode(&bytes).unwrap().match_image(&image, || {}), None);
-    }
-
-    #[test]
-    fn test_handoff_rejects_stale_image() {
-        let image = b"kernel image";
-        let copy = KernelCopy {
-            offset_sectors: 2048,
-            capacity_sectors: 65536,
-            image_bytes: image.len() as u32,
-            image_crc32: crc32(image),
-        };
-        let bytes = BootHandoff::encode(131072, 1, copy);
-        let handoff = BootHandoff::decode(&bytes).unwrap();
-        assert_eq!(handoff.match_image(image, || {}), Some((131072, 1)));
-        let handoff = BootHandoff::decode(&bytes).unwrap();
-        assert_eq!(handoff.match_image(b"other kernel", || {}), None);
+    fn readiness_confirms_only_the_matching_record_and_attempt() {
+        let mut state = BootRecord::decode(&record(), 262144).unwrap();
+        let bytes = BootHandoff::encode(131072, 1, state.copies[1]);
+        let handoff = || BootHandoff::decode(&bytes).unwrap();
+        assert!(!handoff().confirm_record(131072, &mut state));
+        state.mark_attempt(1);
+        assert!(!handoff().confirm_record(131073, &mut state));
+        state.copies[1].image_crc32 ^= 1;
+        assert!(!handoff().confirm_record(131072, &mut state));
+        state.copies[1].image_crc32 ^= 1;
+        state.copies[1].image_bytes += 1;
+        assert!(!handoff().confirm_record(131072, &mut state));
+        state.copies[1].image_bytes -= 1;
+        assert!(handoff().confirm_record(131072, &mut state));
+        assert_eq!(state.active_copy, 1);
+        assert_eq!(state.attempted_mask, 0);
+        assert!(!handoff().confirm_record(131072, &mut state));
         let mut corrupted = bytes;
         corrupted[4] ^= 1;
         assert!(BootHandoff::decode(&corrupted).is_none());

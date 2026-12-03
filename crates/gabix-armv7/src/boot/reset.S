@@ -2,22 +2,14 @@
     .arm
     .arch armv7-a
     .arch_extension virt
-    .section .text.boot, "ax"
-    .global _start
-
-    .equ UART_BASE, {uart_base}
-    .equ STACK_TOP, {stack_top}
-    .equ IRQ_STACK_TOP, {irq_stack_top}
-    .equ SEMIHOSTING, {semihosting}
+    .section .text.armv7_kernel_start, "ax"
+    .weak _start                      @ Standalone loaders provide their own entry.
 
     .equ CPSR_MODE_MASK, 0x1f
     .equ MODE_HYPERVISOR, 0x1a
     .equ MODE_SUPERVISOR, 0x13
     .equ MODE_IRQ, 0x12
     .equ CORE_INDEX_MASK, 3
-    .equ SEMIHOST_EXIT_EXTENDED, 0x20
-    .equ SEMIHOST_SVC, 0x123456
-    .equ SEMIHOST_APPLICATION_EXIT, 0x20026
 
 _start:
     cpsid if
@@ -47,10 +39,11 @@ _start:
     mcr p15, 0, r0, c12, c0, 0
     isb
 
+    ldr r0, =ARM_BOOT_LAYOUT
     cps #MODE_IRQ
-    ldr sp, =IRQ_STACK_TOP
+    ldr sp, [r0, #{irq_stack}]
     cps #MODE_SUPERVISOR
-    ldr sp, =STACK_TOP
+    ldr sp, [r0, #{svc_stack}]
 
     ldr r0, =__bss_start
     ldr r1, =__bss_end
@@ -60,16 +53,8 @@ _start:
     strlo r2, [r0], #4
     blo .Lzero_bss
 
-    bl {init_console}
-    bl {rust_entry}
-
-.Lexit:
-    .if SEMIHOSTING
-    mov r0, #SEMIHOST_EXIT_EXTENDED
-    adr r1, .Lexit_block
-    svc #SEMIHOST_SVC
-    .endif
-    b .Lpark
+    bl start_kernel
+    @ Park if the board returns.
 
 .Lpark:
     wfe

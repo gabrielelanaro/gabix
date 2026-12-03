@@ -28,17 +28,6 @@ pub enum UartError {
     InvalidBaudRate,
 }
 
-/// Entry point for the kernel's startup assembly, before its Rust entry.
-///
-/// # Safety
-/// The Pi 2 UART and GPIO registers must be mapped and exclusively owned.
-pub unsafe extern "C" fn initialize_boot_uart() {
-    let settings = UartSettings { baud_rate: 115_200, format: UartFormat::EightNOne };
-    if setup_uart(UartPins::Gpio14And15, settings).is_err() {
-        loop { core::hint::spin_loop(); }
-    }
-}
-
 /// Configure the Pi 2 GPIO route and PL011, returning a serial port.
 ///
 /// # Safety

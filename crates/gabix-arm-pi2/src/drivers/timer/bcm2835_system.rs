@@ -3,6 +3,7 @@ const SYSTEM_TIMER_HIGH: *const u32 = 0x3f00_3008 as *const u32;
 const MICROSECONDS_PER_MILLISECOND: u64 = 1_000;
 /// Busy-wait on the system timer. Wrapping subtraction handles a low-word
 /// rollover during a short delay; this function does not yield the CPU.
+#[cfg(not(target_vendor = "qemu"))]
 pub fn delay_us(microseconds: u32) {
     let started = unsafe { core::ptr::read_volatile(SYSTEM_TIMER_LOW) };
     while unsafe { core::ptr::read_volatile(SYSTEM_TIMER_LOW) }.wrapping_sub(started) < microseconds

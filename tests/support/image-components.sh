@@ -51,6 +51,16 @@ arm_kernel() (
         raspi2b)
             target="$repo_root/crates/gabix-arm-pi2/armv7a-raspi2b-qemu.json"
             image_name=kernel-raspi2b.img
+            # Never embed the developer's production key in a QEMU fixture.
+            if [ -n "${GABIX_QEMU_MANAGEMENT_KEY:-}" ]; then
+                GABIX_PI_MANAGEMENT_KEY=$GABIX_QEMU_MANAGEMENT_KEY
+            else
+                fixture_dir=$(mktemp -d "${TMPDIR:-/tmp}/gabix-qemu-key.XXXXXXXX")
+                trap 'rm -rf "$fixture_dir"' EXIT
+                GABIX_PI_MANAGEMENT_KEY=$fixture_dir/management.key
+                dd if=/dev/urandom of="$GABIX_PI_MANAGEMENT_KEY" bs=32 count=1 2>/dev/null
+            fi
+            export GABIX_PI_MANAGEMENT_KEY
             ;;
         pi2-ab-bootloader)
             manifest="$repo_root/crates/pi2-ab-bootloader/Cargo.toml"
@@ -106,8 +116,14 @@ arm_kernel() (
     fi
     RUSTFLAGS="$rustflags" "$@"
 
-    "$llvm_objcopy" -O binary "$elf" "$image"
-    printf '%s\n' "$image"
+    # QEMU -kernel loads ELF at its linked address. A raw -kernel image would
+    # instead be placed at 0x10000, overlapping the loader's handoff memory.
+    if [ "$platform" = raspi2b ]; then
+        printf '%s\n' "$elf"
+    else
+        "$llvm_objcopy" -O binary "$elf" "$image"
+        printf '%s\n' "$image"
+    fi
 )
 
 create_root_fs() (

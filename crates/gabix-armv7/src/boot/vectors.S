@@ -39,7 +39,7 @@
     ldr r2, [sp, #ABORT_SAVED_STATUS_OFFSET]
     mov r3, #FAULT_IS_INSTRUCTION
     bic sp, sp, #CALL_STACK_ALIGNMENT_MASK
-    bl {memory_abort_entry}
+    bl arm_memory_abort_entry
     b .Lpark
 
 .Ldata_abort:
@@ -55,11 +55,12 @@
     ldr r2, [sp, #ABORT_SAVED_STATUS_OFFSET]            @ saved CPSR after 14 regs and return PC
     bic sp, sp, #CALL_STACK_ALIGNMENT_MASK
     mov r3, #FAULT_IS_DATA
-    bl {memory_abort_entry}        @ terminates user process; kernel fault halts
+    bl arm_memory_abort_entry      @ terminates user process; kernel fault halts
     b .Lpark
 
 .Lfault_putc:
-    ldr r0, =UART_BASE
+    ldr r0, =ARM_BOOT_LAYOUT
+    ldr r0, [r0, #{fault_uart}]
 .Lfault_wait:
     ldr r1, [r0, #UART_FLAGS]
     tst r1, #UART_TX_FIFO_FULL
@@ -87,7 +88,7 @@
     @ no nested SVC. IRQ entry below preserves SPSR_svc across preemption.
     stmdb sp!, {{r0-r12, lr}}
     mov r0, sp
-    bl {svc_entry}
+    bl arm_svc_entry
     ldmia sp!, {{r0-r12, lr}}
     @ Restore PC from LR and processor status from SPSR_svc together.
     movs pc, lr
@@ -111,19 +112,12 @@
     @ r4 points to two saved words, then r0-r12 and LR; SRS saved CPSR
     @ immediately after the interrupted PC. Pass that CPSR to the board.
     ldr r0, [r4, #(2 * 4 + 14 * 4 + 4)]
-    bl {irq_entry}
+    bl arm_irq_entry
     mov sp, r4
     pop {{r0, r1}}
     msr spsr_cxsf, r0
     ldmia sp!, {{r0-r12, lr}}
     @ SRS's saved PC/status pair restores the interrupted mode and IRQ mask.
     rfeia sp!
-
-    .align 2
-.Lexit_block:
-    .if SEMIHOSTING
-    .word SEMIHOST_APPLICATION_EXIT
-    .word 0
-    .endif
 
     .ltorg

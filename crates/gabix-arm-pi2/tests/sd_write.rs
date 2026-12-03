@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+use gabix_armv7::boot::BootLayout;
 use gabix_armv7::memory::heap::KernelHeap;
 use gabix_arm_pi2::drivers::{mmc::sdhci, serial as pi_serial, watchdog::bcm2835 as reset};
 use gabix_armv7::drivers::serial::pl011::Pl011;
@@ -10,18 +11,23 @@ use gabix_kernel::serial::{self, Write};
 #[global_allocator]
 static ALLOCATOR: KernelHeap = KernelHeap::empty();
 
-gabix_armv7::entry_point!(
-    check, "../../gabix-armv7/src/boot", pi_serial::UART_BASE, pi_serial::initialize_boot_uart, 0x0800_0000u32,
-    0x07ff_0000u32, 0u32, fault, fault, fault
-);
+#[unsafe(no_mangle)]
+static ARM_BOOT_LAYOUT: BootLayout = BootLayout {
+    supervisor_stack_top: 0x0800_0000,
+    irq_stack_top: 0x07ff_0000,
+    fault_uart_base: pi_serial::UART_BASE,
+};
 fn hex(console: &mut impl serial::Write, value: u32) {
     for shift in (0..8).rev() {
         console.write(&[b"0123456789abcdef"[((value >> (shift * 4)) & 15) as usize]]);
     }
     console.write(b" ");
 }
-extern "C" fn check() {
-    let mut console = Pl011::new(pi_serial::UART_BASE);
+#[unsafe(no_mangle)]
+extern "C" fn start_kernel() {
+    let settings = pi_serial::UartSettings { baud_rate: 115_200, format: pi_serial::UartFormat::EightNOne };
+    let mut console = unsafe { pi_serial::setup_uart(pi_serial::UartPins::Gpio14And15, settings) }
+        .expect("invalid Pi SD-check UART settings");
     reset::arm_deadman(15);
     console.write_line(b"SD check: initialize");
     if let Some(mut card) = unsafe { sdhci::SdCard::initialize() } {
@@ -146,9 +152,12 @@ extern "C" fn check() {
     drain_uart();
     reset::reset();
 }
-extern "C" fn fault() {
-    reset::reset();
-}
+#[unsafe(no_mangle)]
+extern "C" fn arm_irq_entry(_: u32) -> ! { reset::reset() }
+#[unsafe(no_mangle)]
+extern "C" fn arm_svc_entry(_: *mut gabix_armv7::userspace::syscall::UserFrame) -> ! { reset::reset() }
+#[unsafe(no_mangle)]
+extern "C" fn arm_memory_abort_entry(_: u32, _: u32, _: u32, _: u32) -> ! { reset::reset() }
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     let mut console = Pl011::new(pi_serial::UART_BASE);

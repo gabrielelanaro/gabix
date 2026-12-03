@@ -1,3 +1,5 @@
+/* Pull the shared reset code from the ARM library unless the binary defines _start. */
+EXTERN(_start)
 ENTRY(_start)
 
 SECTIONS
@@ -6,6 +8,7 @@ SECTIONS
 
     .text : {
         KEEP(*(.text.boot))
+        *(.text.armv7_kernel_start)
         *(.text*)
     }
 

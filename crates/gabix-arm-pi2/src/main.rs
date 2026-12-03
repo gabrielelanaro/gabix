@@ -1,25 +1,30 @@
 #![no_std]
 #![no_main]
-#![feature(alloc_error_handler)]
 
 extern crate alloc;
 
-use board::{platform::*, startup::*};
+use board::platform::PLATFORM;
+use board::startup::{boot_pi, initialize_pi_memory};
+use gabix_arm_pi2::drivers::serial::{setup_uart, UartFormat, UartPins, UartSettings};
+use gabix_kernel::announce_boot;
 
 mod board;
 mod drivers;
-#[cfg(not(target_vendor = "qemu"))]
 mod boot;
-#[cfg(not(target_vendor = "qemu"))]
 mod diagnostics;
-#[cfg(not(target_vendor = "qemu"))]
 mod management;
-#[cfg(not(target_vendor = "qemu"))]
 mod update;
 mod user_program;
 
-gabix_armv7::entry_point!(
-    start_kernel, "../../gabix-armv7/src/boot",
-    UART_BASE, gabix_arm_pi2::drivers::serial::initialize_boot_uart, SVC_STACK_TOP, IRQ_STACK_TOP, SEMIHOSTING,
-    arm_irq_entry, arm_svc_entry, arm_memory_abort_entry
-);
+// ARM reset assembly has set the stacks and cleared .bss. Only core 0 enters Rust.
+#[unsafe(no_mangle)]
+extern "C" fn start_kernel() {
+    let settings = UartSettings { baud_rate: 115_200, format: UartFormat::EightNOne };
+    let mut console = unsafe { setup_uart(UartPins::Gpio14And15, settings) }
+        .expect("invalid Pi boot UART settings");
+    announce_boot(&mut console, PLATFORM);
+    unsafe {
+        initialize_pi_memory(&mut console);
+        boot_pi(&mut console);
+    }
+}

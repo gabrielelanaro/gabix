@@ -23,6 +23,9 @@ const REBOOT_DELAY_TICKS: u32 = 10; // Approximately 150 microseconds.
 /// the hardware time field holds 20 bits, and this function masks excess bits
 /// rather than clamping to the maximum duration.
 pub fn arm_deadman(seconds: u32) {
+    // QEMU's Pi power manager resets immediately on FULL_RESET instead of
+    // counting down. It supports explicit reset(), but not a deadman timer.
+    if cfg!(target_vendor = "qemu") { return; }
     let ticks = seconds.saturating_mul(WATCHDOG_TICKS_PER_SECOND) & WATCHDOG_TICKS_MASK;
     unsafe {
         // Load the countdown before selecting full-board reset on expiry.

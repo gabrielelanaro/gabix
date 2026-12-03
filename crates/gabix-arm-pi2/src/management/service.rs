@@ -1,6 +1,6 @@
 //! Bounded Ethernet uploads into staging storage or the inactive kernel copy.
 //! UDP retries acknowledge only sectors already written and read back.
-use crate::{boot::trial::KernelTarget, drivers::mmc::shared_card::SharedCard, update::sd_install};
+use crate::{drivers::mmc::shared_card::SharedCard, update::{kernel_target::KernelTarget, sd_install}};
 use crate::update::staging::{self, DATA_SECTOR, MAX_BYTES, SECTOR_BYTES};
 use gabix_kernel::boot_record::crc32;
 use gabix_kernel::device::BlockDevice;
@@ -626,10 +626,6 @@ impl Receiver {
                 self.status[at..at + 4].copy_from_slice(&value.to_le_bytes());
             }
         }
-    }
-
-    pub(crate) fn confirm_boot(&mut self) -> bool {
-        crate::boot::trial::confirm(&mut self.card)
     }
 
     // A failed read-back may follow a completed write. Callers latch I/O failure.

@@ -1,19 +1,15 @@
 use core::arch::asm;
-#[cfg(not(target_vendor = "qemu"))]
 use super::startup::flush_diagnostics;
 use crate::drivers;
 #[cfg(not(target_vendor = "qemu"))]
-use crate::boot::trial as boot_trial;
-#[cfg(not(target_vendor = "qemu"))]
+use crate::boot;
 use crate::diagnostics::journal as diagnostics;
-#[cfg(not(target_vendor = "qemu"))]
 use crate::management::service as sd_transfer;
 use super::startup::write_line;
 use gabix_kernel::net::dhcp_client as network;
 use gabix_kernel::serial;
 use gabix_kernel::device::FrameDevice;
 use network::{DhcpSession, NetworkEvent};
-#[cfg(not(target_vendor = "qemu"))]
 pub(super) static mut PI_SD_TRANSFER: Option<sd_transfer::Receiver> = None;
 // Fixed transaction ID used by the boot diagnostics on both platforms.
 const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
@@ -109,7 +105,9 @@ unsafe fn poll_pi_boot_network(console: &mut impl serial::Write, network: &mut d
             session.poll(network, drivers::timer::uptime_millis()/1000, link);
             session.poll_discovery(network, drivers::timer::uptime_millis());
             record_network_progress(&session.status());
-            boot_trial::refresh();
+            if boot::pending() {
+                drivers::watchdog::bcm2835::arm_deadman(boot::WATCHDOG_SECONDS);
+            }
             flush_diagnostics(false);
         }
         #[cfg(target_vendor = "qemu")]
@@ -188,26 +186,23 @@ pub(crate) fn poll_ethernet_and_reply(console: &mut impl serial::Write, _next_dh
                 // link pauses them; DHCP consumes seconds rather than milliseconds.
                 session.poll(network, now / 1000, LINK_STATUS != LINK_DOWN);
                 session.poll_discovery(network, now);
-                let status = session.status();
-                record_network_progress(&status);
-                if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
-                    receiver.network_status(&status, LINK_STATUS);
-                }
+            }
+            let status = session.status();
+            record_network_progress(&status);
+            if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
+                receiver.network_status(&status, LINK_STATUS);
             }
             #[cfg(target_vendor = "qemu")]
             if !session.is_configured() && current_tick >= *_next_dhcp_discover_tick {
                 session.send_discover(network);
                 *_next_dhcp_discover_tick = current_tick + DHCP_DISCOVER_INTERVAL_TICKS;
             }
-            #[cfg(not(target_vendor = "qemu"))]
             crate::board::socket_hooks::flush(network, session.address());
             // Give the update/management protocol first access to this frame.
             // A handled request returns immediately, postponing Wi-Fi event logging
             // until a later call. Other frames go through DHCP/ARP/echo handling.
             if let Some(frame) = network.receive() {
-                #[cfg(not(target_vendor = "qemu"))]
                 crate::board::socket_hooks::receive(session.address(), network.mac_address(), frame.bytes());
-                #[cfg(not(target_vendor = "qemu"))]
                 if let Some(receiver) = (&mut *core::ptr::addr_of_mut!(PI_SD_TRANSFER)).as_mut() {
                     if sd_transfer::handle_frame(session, network, frame.bytes(), receiver) {
                         return;
@@ -231,7 +226,6 @@ pub(crate) fn poll_ethernet_and_reply(console: &mut impl serial::Write, _next_dh
     }
 }
 
-#[cfg(not(target_vendor = "qemu"))]
 // Numeric values are also exposed by the management status packet.
 const LINK_UNKNOWN: u32 = 0;
 #[cfg(not(target_vendor = "qemu"))]
@@ -242,11 +236,9 @@ const LINK_UP: u32 = 2;
 const LINK_CHECK_INTERVAL_MILLIS: u64 = 2000;
 #[cfg(target_vendor = "qemu")]
 const DHCP_DISCOVER_INTERVAL_TICKS: u64 = 100; // One second at the Pi timer's 100 Hz.
-#[cfg(not(target_vendor = "qemu"))]
 static mut LINK_STATUS: u32 = LINK_UNKNOWN;
 #[cfg(not(target_vendor = "qemu"))]
 static mut NEXT_LINK_CHECK_MILLIS: u64 = 0;
-#[cfg(not(target_vendor = "qemu"))]
 fn record_network_progress(status: &network::DhcpStatus) {
     const ATTEMPT_SUMMARY_INTERVAL: u32 = 64;
     const LEASE_INCREASE_THRESHOLD_SECONDS: u64 = 2;

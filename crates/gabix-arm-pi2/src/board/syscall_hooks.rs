@@ -1,39 +1,37 @@
 use gabix_armv7::userspace::syscall::{SyscallHooks, UserFrame};
 
 // Managed TCP uses 3 for the listener and 4 for the stream.
-pub(crate) const FIRST_FILE_FD: usize = if cfg!(not(target_vendor = "qemu")) {
-    5
-} else {
-    3
-};
+pub(crate) const FIRST_FILE_FD: usize = 5;
 
 pub const HOOKS: SyscallHooks = SyscallHooks {
     reset: crate::board::platform::reset,
     exit,
-    #[cfg(not(target_vendor = "qemu"))]
     extension: Some(dispatch_extension),
-    #[cfg(target_vendor = "qemu")]
-    extension: None,
 };
 
 unsafe fn exit(frame: &mut UserFrame) -> u32 {
-    #[cfg(not(target_vendor = "qemu"))]
     crate::drivers::watchdog::bcm2835::stop_deadman();
-    #[cfg(not(target_vendor = "qemu"))]
     crate::user_program::managed_execution::exited(frame.argument(0));
     frame.resume_in_supervisor(crate::board::startup::arm_kernel_after_user_trampoline as *const () as usize as u32);
     0
 }
 
-#[cfg(not(target_vendor = "qemu"))]
 unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
-    use gabix_armv7::memory;
-    use crate::{drivers::gpu::vc4_v3d as v3d, user_program::managed_execution as wifi};
-
     if let Some(result) = dispatch_socket(frame) {
         return Some(result);
     }
-    if frame.number() != 0x4703 || !wifi::running() {
+    #[cfg(not(target_vendor = "qemu"))]
+    if frame.number() == 0x4703 {
+        return dispatch_gpu(frame);
+    }
+    None
+}
+
+#[cfg(not(target_vendor = "qemu"))]
+unsafe fn dispatch_gpu(frame: &UserFrame) -> Option<u32> {
+    use gabix_armv7::memory;
+    use crate::{drivers::gpu::vc4_v3d as v3d, user_program::managed_execution as wifi};
+    if !wifi::running() {
         return None;
     }
     let destination = frame.argument(0);
@@ -48,7 +46,6 @@ unsafe fn dispatch_extension(frame: &UserFrame) -> Option<u32> {
     }
 }
 
-#[cfg(not(target_vendor = "qemu"))]
 fn dispatch_socket(frame: &UserFrame) -> Option<u32> {
     use crate::{board::socket_hooks as tcp, user_program::managed_execution as wifi};
     use gabix_armv7::drivers::serial::pl011::Pl011;
