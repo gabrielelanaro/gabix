@@ -17,6 +17,18 @@ _start:
     ands r0, r0, #CORE_INDEX_MASK
     bne .Lpark
 
+    @ Invalidate all entries in this core's instructions caches
+    mov r0, #0
+    mcr p15, 0, r0, c7, c5, 0       @ ICIALLU
+    dsb sy
+    isb
+
+    @ Enable instruction cache
+    mrc p15, 0, r0, c1, c0, 0
+    orr r0, r0, #(1 << 12)          @ SCTLR.I
+    mcr p15, 0, r0, c1, c0, 0
+    isb
+
     ldr sp, =STACK_TOP               @ Set the stack pointer; the stack grows down from here.
 
     @ Set .bss (zero initialized statics) to zero because our linker.ld does not

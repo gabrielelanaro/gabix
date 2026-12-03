@@ -2,6 +2,8 @@
 use crate::drivers::{watchdog::bcm2835 as reset, mmc::shared_card::SharedCard};
 use gabix_kernel::boot_record::{find_partition, BootHandoff, BootRecord, HANDOFF_ADDRESS};
 use gabix_kernel::device::{BlockDevice, WritableBlockDevice};
+use gabix_kernel::serial;
+use core::fmt::Write as _;
 const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
 const TRIAL_WATCHDOG_SECONDS: u32 = 15;
 // Single-core boot/service state. A failed confirmation keeps the trial active.
@@ -9,7 +11,7 @@ static mut TRIAL: Option<(u64, u32)> = None;
 
 /// Consume the RAM handoff once, validate it and match its CRC to this image.
 /// Safety: boot-time exclusive access; the handoff and image RAM must be readable.
-pub(crate) unsafe fn begin() {
+pub(crate) unsafe fn begin(console: &mut impl serial::Write) {
     let mut bytes = [0u8; BootHandoff::BYTE_LEN];
     for (i, byte) in bytes.iter_mut().enumerate() {
         *byte = core::ptr::read_volatile((HANDOFF_ADDRESS + i) as *const u8);
@@ -24,9 +26,18 @@ pub(crate) unsafe fn begin() {
         DEVELOPMENT_KERNEL_ADDRESS as *const u8,
         handoff.image_length(),
     );
-    let Some(attempt) = handoff.match_image(image) else {
+    let _ = writeln!(serial::Text(console), "[kernel] Checking SD handoff: {} bytes", image.len());
+    console.flush();
+    let started = crate::drivers::timer::uptime_millis();
+    let attempt = handoff.match_image(image, || reset::arm_deadman(TRIAL_WATCHDOG_SECONDS));
+    let elapsed = crate::drivers::timer::uptime_millis() - started;
+    let Some(attempt) = attempt else {
+        let _ = writeln!(serial::Text(console), "[kernel] SD handoff checksum mismatch after {elapsed} ms");
+        console.flush();
         return;
     };
+    let _ = writeln!(serial::Text(console), "[kernel] SD handoff verified in {elapsed} ms");
+    console.flush();
     TRIAL = Some(attempt);
     reset::arm_deadman(TRIAL_WATCHDOG_SECONDS);
 }

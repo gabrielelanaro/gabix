@@ -28,11 +28,11 @@ static ALLOCATOR: KernelHeap = KernelHeap::empty();
 pub(super) const BOOT_WATCHDOG_SECONDS: u32 = 15;
 const LINUX_PARTITION_TYPE: u8 = 0x83;
 pub extern "C" fn start_kernel() {
+    let mut console = Pl011::new(UART_BASE);
     #[cfg(not(target_vendor = "qemu"))]
     unsafe {
-        boot_trial::begin();
+        boot_trial::begin(&mut console);
     }
-    let mut console = Pl011::new(UART_BASE);
     gabix_kernel::announce_boot(&mut console, PLATFORM);
 
     unsafe {

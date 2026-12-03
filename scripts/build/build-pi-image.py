@@ -173,7 +173,7 @@ def build_pi_kernel(wifi_firmware: Path, wifi_config: WifiConfiguration, managem
 
 
 def compile_pi(binary: str, build_dir: Path, env: Mapping[str, str]) -> Path:
-    profile = env.get('GABIX_ARM_PROFILE') or 'debug'
+    profile = env.get('GABIX_ARM_PROFILE') or 'release'
     if profile not in ('debug', 'release'):
         raise ValueError('GABIX_ARM_PROFILE must be debug or release')
     command = ['cargo', 'build', '--package', binary, '--target', ARM,

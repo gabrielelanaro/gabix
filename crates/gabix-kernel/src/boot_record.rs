@@ -108,9 +108,17 @@ impl BootHandoff {
     }
 
     /// Return the record sector and copy index if the running image matches.
-    pub fn match_image(self, image: &[u8]) -> Option<(u64, u32)> {
-        (image.len() == self.image_length() && crc32(image) == self.image_crc)
-            .then_some((self.record_sector, self.copy_index))
+    pub fn match_image(self, image: &[u8], mut on_progress: impl FnMut()) -> Option<(u64, u32)> {
+        const CHECKPOINT_BYTES: usize = 16 * 1024;
+        if image.len() != self.image_length() {
+            return None;
+        }
+        let mut crc = !0;
+        for chunk in image.chunks(CHECKPOINT_BYTES) {
+            crc = update_crc(crc, chunk);
+            on_progress();
+        }
+        (!crc == self.image_crc).then_some((self.record_sector, self.copy_index))
     }
 
     pub fn image_length(&self) -> usize {
@@ -318,13 +326,27 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 /// the last chunk; crc32 supplies those steps for a complete byte slice.
 pub fn update_crc(mut crc: u32, bytes: &[u8]) -> u32 {
     for &byte in bytes {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (CRC32_REFLECTED_POLYNOMIAL & 0u32.wrapping_sub(crc & 1));
-        }
+        crc = (crc >> 8) ^ CRC32_TABLE[((crc as u8) ^ byte) as usize];
     }
     crc
 }
+// Compile-time table for the same reflected IEEE CRC used by the host/image builder.
+const CRC32_TABLE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < table.len() {
+        let mut crc = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = (crc >> 1) ^ (CRC32_REFLECTED_POLYNOMIAL & 0u32.wrapping_sub(crc & 1));
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
 fn copy_at(bytes: &[u8], offset: usize) -> KernelCopy {
     KernelCopy {
         offset_sectors: u64::from_le_bytes(
@@ -417,6 +439,34 @@ mod tests {
         assert_eq!(state.boot_order(), None);
     }
     #[test]
+    fn crc_matches_ieee_check_value_across_any_split() {
+        let bytes = b"123456789";
+        assert_eq!(crc32(b""), 0);
+        for split in 0..=bytes.len() {
+            let first = update_crc(!0, &bytes[..split]);
+            assert_eq!(!update_crc(first, &bytes[split..]), 0xcbf4_3926);
+        }
+    }
+
+    #[test]
+    fn handoff_verifies_every_byte_across_watchdog_checkpoints() {
+        let mut image = [0x5a; 32 * 1024 + 1];
+        let copy = KernelCopy {
+            offset_sectors: 2048,
+            capacity_sectors: 65536,
+            image_bytes: image.len() as u32,
+            image_crc32: crc32(&image),
+        };
+        let bytes = BootHandoff::encode(131072, 1, copy);
+        let mut checkpoints = 0;
+        let matched = BootHandoff::decode(&bytes).unwrap().match_image(&image, || checkpoints += 1);
+        assert_eq!(matched, Some((131072, 1)));
+        assert_eq!(checkpoints, 3);
+        *image.last_mut().unwrap() ^= 1;
+        assert_eq!(BootHandoff::decode(&bytes).unwrap().match_image(&image, || {}), None);
+    }
+
+    #[test]
     fn test_handoff_rejects_stale_image() {
         let image = b"kernel image";
         let copy = KernelCopy {
@@ -427,9 +477,9 @@ mod tests {
         };
         let bytes = BootHandoff::encode(131072, 1, copy);
         let handoff = BootHandoff::decode(&bytes).unwrap();
-        assert_eq!(handoff.match_image(image), Some((131072, 1)));
+        assert_eq!(handoff.match_image(image, || {}), Some((131072, 1)));
         let handoff = BootHandoff::decode(&bytes).unwrap();
-        assert_eq!(handoff.match_image(b"other kernel"), None);
+        assert_eq!(handoff.match_image(b"other kernel", || {}), None);
         let mut corrupted = bytes;
         corrupted[4] ^= 1;
         assert!(BootHandoff::decode(&corrupted).is_none());

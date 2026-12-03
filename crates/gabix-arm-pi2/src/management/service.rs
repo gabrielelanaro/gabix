@@ -172,10 +172,6 @@ impl Receiver {
                 record.running_copy
             ));
         }
-        crate::diagnostics::journal::event(format_args!(
-            "reset_status_raw={:#x}",
-            crate::drivers::watchdog::bcm2835::status()
-        ));
 
         let authentication = crate::management::auth::Authentication::new(boot_number);
         Some(Self {
