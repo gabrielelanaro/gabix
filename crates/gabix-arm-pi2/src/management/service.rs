@@ -365,7 +365,7 @@ impl Receiver {
             && argument > 0
             && argument
                 <= if operation == BEGIN_KERNEL {
-                    gabix_kernel::loader_protocol::MAX_KERNEL_SIZE
+                    gabix_kernel::loader_protocol::KERNEL_LOAD_CAPACITY_BYTES
                 } else {
                     MAX_BYTES
                 }
@@ -608,7 +608,7 @@ impl Receiver {
             (status_field::RESET_STATUS, crate::drivers::watchdog::bcm2835::status()),
             (
                 status_field::KERNEL_LIMIT_BYTES,
-                gabix_kernel::loader_protocol::MAX_KERNEL_SIZE,
+                gabix_kernel::loader_protocol::KERNEL_LOAD_CAPACITY_BYTES,
             ),
             (status_field::LOG_CAPACITY_SECTORS, journal.capacity_sectors),
             (status_field::AUTH_ENABLED, authenticated),

@@ -11,7 +11,7 @@ use gabix_arm_pi2::drivers::{mmc::sdhci, serial as pi_serial, watchdog::bcm2835 
 use gabix_kernel::boot_record::{find_partition, update_crc, BootHandoff, BootRecord, KernelCopy, HANDOFF_ADDRESS};
 use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 use gabix_kernel::serial;
-use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver, MAX_KERNEL_SIZE};
+use gabix_kernel::loader_protocol::{UploadEvent, UploadFailure, UploadReceiver, KERNEL_LOAD_CAPACITY_BYTES};
 
 use logger::Logger;
 
@@ -32,29 +32,41 @@ extern "C" fn start_bootloader() -> ! {
     {
         let mut log = Logger::new(&mut console);
         log.info(format_args!("UART set up successfully"));
+        log_watchdog_reset_status(&mut log);
         let Err(error) = boot_from_sd(&mut log);
-        log.error(format_args!("SD boot failed: {error}"));
+        log.error(format_args!("SD boot failed: {error}; watchdog stopped, entering UART recovery"));
     }
     serve_uart(&mut console)
 }
 
+// Expiry resets the CPU; report the hardware evidence on the next boot.
+// Read without clearing: management also reports PM_RSTS, and firmware uses some bits.
+fn log_watchdog_reset_status(log: &mut Logger<'_, impl serial::Write>) {
+    let status = reset::status();
+    let recorded = if status & reset::HAD_WATCHDOG_FULL_RESET != 0 { "yes" } else { "no" };
+    log.info(format_args!("Watchdog Reset Status: full reset recorded={recorded} (PM_RSTS={status:#010x})"));
+}
+
 fn boot_from_sd(log: &mut Logger<'_, impl serial::Write>) -> Result<Infallible, BootError> {
     log.info(format_args!("Booting from SD"));
-    let _watchdog = SdBootWatchdog::arm();
+    let mut watchdog = SdBootWatchdog::arm();
+    log.info(format_args!("SD boot watchdog armed for {BOOT_WATCHDOG_SECONDS}s"));
     let mut card = unsafe { sdhci::SdCard::initialize() }.ok_or(BootError::CardInit)?;
     let mut record = load_kernel_boot_record(&mut card)?;
+    log.info(format_args!("Boot record: confirmed slot {}, previously attempted mask {:#04b}",
+        record.record.active_copy, record.record.attempted_mask));
     let (first, fallback) = record.boot_order().ok_or(BootError::CopiesExhausted)?;
 
     record.save_attempt(&mut card, first)?;
     log.info(format_args!("Trying SD kernel slot {}", first.index));
-    let Err(error) = load_kernel(&mut card, first).and_then(|kernel| start_kernel(kernel, log));
+    let Err(error) = load_kernel(&mut card, first, &mut watchdog, log).and_then(|kernel| start_kernel(kernel, &mut watchdog, log));
     log.error(format_args!("Slot {}: {error}", first.index));
 
     let fallback = fallback.ok_or(error)?;
     record.save_attempt(&mut card, fallback)?;
     log.info(format_args!("Trying fallback SD kernel slot {}", fallback.index));
-    let kernel = load_kernel(&mut card, fallback)?;
-    start_kernel(kernel, log)
+    let kernel = load_kernel(&mut card, fallback, &mut watchdog, log)?;
+    start_kernel(kernel, &mut watchdog, log)
 }
 
 fn load_kernel_boot_record(card: &mut sdhci::SdCard) -> Result<SdBootRecord, BootError> {
@@ -98,42 +110,80 @@ impl SdBootRecord {
 
 struct VerifiedKernel(KernelSlot);
 
-fn load_kernel(card: &mut sdhci::SdCard, slot: KernelSlot) -> Result<VerifiedKernel, BootError> {
-    const SECTOR_BYTES: u32 = 512;
-    const WATCHDOG_REFRESH_BYTES: u32 = 32 * SECTOR_BYTES;
-    let size = slot.copy.image_bytes;
-    if size > MAX_KERNEL_SIZE {
+const KERNEL_LOAD_ADDRESS: usize = 0x0010_0000;
+
+fn load_kernel(
+    card: &mut impl BlockDevice,
+    slot: KernelSlot,
+    watchdog: &mut SdBootWatchdog,
+    log: &mut Logger<'_, impl serial::Write>,
+) -> Result<VerifiedKernel, BootError> {
+    if slot.copy.image_bytes > KERNEL_LOAD_CAPACITY_BYTES {
         return Err(BootError::ImageTooLarge);
     }
-    let start = slot.record_sector + slot.copy.offset_sectors;
-    let mut crc = !0;
-    for offset in (0..size).step_by(SECTOR_BYTES as usize) {
-        if offset % WATCHDOG_REFRESH_BYTES == 0 {
-            reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
-        }
-        let sector = card.read_sector(start + u64::from(offset / SECTOR_BYTES)).map_err(BootError::ImageRead)?;
-        let count = (size - offset).min(SECTOR_BYTES) as usize;
-        crc = update_crc(crc, &sector[..count]);
-        for (i, &byte) in sector[..count].iter().enumerate() {
-            write_kernel_byte(offset + i as u32, byte);
-        }
+    // The loader reserves KERNEL_LOAD_CAPACITY_BYTES bytes at KERNEL_LOAD_ADDRESS for this image.
+    let actual = unsafe { copy_kernel_to_ram(card, slot, KERNEL_LOAD_ADDRESS, watchdog, log) }?;
+    let expected = slot.copy.image_crc32;
+    if actual != expected {
+        return Err(BootError::ImageChecksum { expected, actual });
     }
-    if !crc != slot.copy.image_crc32 {
-        return Err(BootError::ImageChecksum);
-    }
+    log.info(format_args!("SD kernel verified"));
     Ok(VerifiedKernel(slot))
 }
 
-fn start_kernel(VerifiedKernel(slot): VerifiedKernel, log: &mut Logger<'_, impl serial::Write>) -> Result<Infallible, BootError> {
+/// Copy exactly the image bytes and return their CRC32, excluding padding in the last sector.
+/// # Safety
+/// `destination` must identify writable RAM owned by the loader for `slot.copy.image_bytes` bytes.
+unsafe fn copy_kernel_to_ram(
+    card: &mut impl BlockDevice,
+    slot: KernelSlot,
+    destination: usize,
+    watchdog: &mut SdBootWatchdog,
+    log: &mut Logger<'_, impl serial::Write>,
+) -> Result<u32, BootError> {
+    const SECTOR_BYTES: u32 = 512;
+    const PROGRESS_BYTES: u32 = 256 * 1024;
+    const WATCHDOG_REFRESH_BYTES: u32 = 32 * SECTOR_BYTES;
+    let size = slot.copy.image_bytes;
+    let start = slot.record_sector + slot.copy.offset_sectors;
+    log.info(format_args!("Loading {size} bytes from slot {} (first sector {start})", slot.index));
+    let mut crc = !0;
+    for offset in (0..size).step_by(SECTOR_BYTES as usize) {
+        if offset % WATCHDOG_REFRESH_BYTES == 0 {
+            watchdog.refresh();
+        }
+        let lba = start + u64::from(offset / SECTOR_BYTES);
+        if offset == 0 {
+            log.info(format_args!("Reading first kernel sector {lba}"));
+        }
+        let sector = card.read_sector(lba).map_err(|error| BootError::ImageRead { lba, error })?;
+        if offset == 0 {
+            log.info(format_args!("First kernel sector read; copying to RAM and checksumming"));
+        }
+        let count = (size - offset).min(SECTOR_BYTES) as usize;
+        let image_bytes = &sector[..count];
+        for (i, &byte) in image_bytes.iter().enumerate() {
+            core::ptr::write_volatile((destination + offset as usize + i) as *mut u8, byte);
+        }
+        crc = update_crc(crc, image_bytes);
+        let copied = offset + count as u32;
+        if offset == 0 || copied.is_multiple_of(PROGRESS_BYTES) || copied == size {
+            log.info(format_args!("Copied {copied}/{size} kernel bytes"));
+        }
+    }
+    Ok(!crc)
+}
+
+fn start_kernel(VerifiedKernel(slot): VerifiedKernel, watchdog: &mut SdBootWatchdog, log: &mut Logger<'_, impl serial::Write>) -> Result<Infallible, BootError> {
+    log.info(format_args!("Writing kernel handoff for slot {}", slot.index));
     let handoff = BootHandoff::encode(slot.record_sector, slot.index as u32, slot.copy);
     for (offset, byte) in handoff.into_iter().enumerate() {
         unsafe { core::ptr::write_volatile((HANDOFF_ADDRESS + offset) as *mut u8, byte) };
     }
-    log.info(format_args!("SD kernel verified"));
-    log.flush();
     // Discard cached instructions before branching to the verified image.
     unsafe { asm!("dsb sy", "mcr p15, 0, {zero}, c7, c5, 0", "isb", zero = in(reg) 0u32) };
-    reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
+    watchdog.refresh();
+    log.info(format_args!("Jumping to SD kernel at {KERNEL_LOAD_ADDRESS:#010x}"));
     call_development_kernel();
     clear_boot_handoff();
     Err(BootError::KernelReturned)
@@ -146,6 +196,10 @@ impl SdBootWatchdog {
     fn arm() -> Self {
         reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
         Self
+    }
+
+    fn refresh(&mut self) {
+        reset::arm_deadman(BOOT_WATCHDOG_SECONDS);
     }
 }
 
@@ -167,8 +221,8 @@ enum BootError {
     RecordMismatch,
     CopiesExhausted,
     ImageTooLarge,
-    ImageRead(BlockError),
-    ImageChecksum,
+    ImageRead { lba: u64, error: BlockError },
+    ImageChecksum { expected: u32, actual: u32 },
     KernelReturned,
 }
 
@@ -184,8 +238,8 @@ impl fmt::Display for BootError {
             Self::RecordMismatch => "slot attempt read-back mismatch",
             Self::CopiesExhausted => "no bootable kernel slots remain",
             Self::ImageTooLarge => "kernel exceeds executable-size limit",
-            Self::ImageRead(error) => return write!(f, "cannot read kernel image: {error:?}"),
-            Self::ImageChecksum => "kernel image checksum mismatch",
+            Self::ImageRead { lba, error } => return write!(f, "cannot read kernel sector {lba}: {error:?}"),
+            Self::ImageChecksum { expected, actual } => return write!(f, "kernel CRC mismatch: expected {expected:#010x}, got {actual:#010x}"),
             Self::KernelReturned => "kernel unexpectedly returned",
         })
     }
@@ -212,8 +266,6 @@ fn serve_uart(uart: &mut (impl serial::Read + serial::Write)) -> ! {
     }
 }
 
-const DEVELOPMENT_KERNEL_ADDRESS: usize = 0x0010_0000;
-
 fn handle_event(uart: &mut impl serial::Write, event: UploadEvent) {
     match event {
         UploadEvent::Waiting => {}
@@ -223,11 +275,11 @@ fn handle_event(uart: &mut impl serial::Write, event: UploadEvent) {
             uart.write(b"UPLOAD CRC OK\r\n");
             uart.write(b"UPLOAD OK\r\n");
             uart.write(b"HANDOFF ADDRESS ");
-            write_hex32(uart, DEVELOPMENT_KERNEL_ADDRESS as u32);
+            write_hex32(uart, KERNEL_LOAD_ADDRESS as u32);
             uart.write(b"\r\nHANDOFF LENGTH ");
             write_hex32(uart, offset + 1);
             uart.write(b"\r\nHANDOFF FIRST WORD ");
-            write_hex32(uart, unsafe { read32(DEVELOPMENT_KERNEL_ADDRESS) });
+            write_hex32(uart, unsafe { read32(KERNEL_LOAD_ADDRESS) });
             uart.write(b"\r\nHANDOFF SCTLR ");
             write_hex32(uart, read_sctlr());
             uart.write(b"\r\nHANDOFF CPSR ");
@@ -263,7 +315,7 @@ fn clear_boot_handoff() {
 fn write_kernel_byte(offset: u32, byte: u8) {
     unsafe {
         core::ptr::write_volatile(
-            (DEVELOPMENT_KERNEL_ADDRESS + offset as usize) as *mut u8,
+            (KERNEL_LOAD_ADDRESS + offset as usize) as *mut u8,
             byte,
         );
     }
@@ -273,7 +325,7 @@ fn call_development_kernel() {
     unsafe {
         asm!(
             "blx {entry}",
-            entry = in(reg) DEVELOPMENT_KERNEL_ADDRESS,
+            entry = in(reg) KERNEL_LOAD_ADDRESS,
             clobber_abi("C"),
         );
     }

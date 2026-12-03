@@ -12,6 +12,9 @@ const WATCHDOG: *mut u32 = (POWER_BASE + 0x24) as *mut u32;
 const REGISTER_WRITE_KEY: u32 = 0x5a00_0000;
 const RESET_CONFIG_BITS: u32 = 0x30; // PM_RSTC.WRCFG bits 5:4.
 const FULL_RESET: u32 = 0x20;
+/// PM_RSTS.HADWRF (Raspberry Pi Linux, mach-bcm2708/include/mach/platform.h).
+/// Both deadman expiry and an intentional `reset()` use a full watchdog reset.
+pub const HAD_WATCHDOG_FULL_RESET: u32 = 1 << 5;
 // PM_RSTC_RESET: the reference watchdog-stop control word.
 const STOP_RESET: u32 = 0x102;
 const WATCHDOG_TICKS_MASK: u32 = 0x000f_ffff;

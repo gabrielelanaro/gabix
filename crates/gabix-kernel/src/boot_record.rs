@@ -93,7 +93,7 @@ impl BootHandoff {
             || word(handoff_field::CHECKSUM) != crc32(&bytes[handoff_field::CHECKSUM_INPUT])
             || copy_index as usize >= COPY_COUNT
             || image_bytes == 0
-            || image_bytes > crate::loader_protocol::MAX_KERNEL_SIZE
+            || image_bytes > crate::loader_protocol::KERNEL_LOAD_CAPACITY_BYTES
         {
             return None;
         }

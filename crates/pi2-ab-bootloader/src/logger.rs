@@ -20,9 +20,7 @@ impl<'a, W: serial::Write> Logger<'a, W> {
 
     fn line(&mut self, level: &str, message: fmt::Arguments<'_>) {
         let _ = writeln!(serial::Text(&mut *self.output), "[bootloader] {level} {message}");
-    }
-
-    pub(super) fn flush(&mut self) {
+        // A checkpoint must leave the UART before the next operation can hang or reset.
         self.output.flush();
     }
 }

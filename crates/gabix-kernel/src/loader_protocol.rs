@@ -5,7 +5,8 @@
 
 const UPLOAD_MARKER: &[u8; 9] = b"GABIXLOAD";
 const PROTOCOL_VERSION: u32 = 1;
-pub const MAX_KERNEL_SIZE: u32 = 16 * 1024 * 1024;
+/// Maximum image bytes accepted for the kernel's RAM load region.
+pub const KERNEL_LOAD_CAPACITY_BYTES: u32 = 16 * 1024 * 1024;
 
 const HEADER_LEN: usize = 12;
 const VERSION_BYTES: core::ops::Range<usize> = 0..4;
@@ -70,7 +71,7 @@ impl Default for UploadReceiver {
 
 impl UploadReceiver {
     pub const fn new() -> Self {
-        Self::with_max_size(MAX_KERNEL_SIZE)
+        Self::with_max_size(KERNEL_LOAD_CAPACITY_BYTES)
     }
 
     pub const fn with_max_size(max_size: u32) -> Self {
