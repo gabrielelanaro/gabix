@@ -1,47 +1,62 @@
-//! Small network protocol helpers.
+//! x86_64 network runtime state backed by `gabix_kernel::net`.
 
-use crate::arch::interrupts::IrqMutex;
+use crate::arch::interrupts::{IrqGuard, IrqMutex};
+use crate::process::Pid;
+use alloc::sync::Arc;
+use gabix_kernel::net::arp::{ArpCache, ArpPacket};
+use gabix_kernel::net::udp_socket::{Endpoint, UdpSocket as SharedUdpSocket, UdpTable};
+use gabix_kernel::net::NetworkConfig;
 
-pub mod arp;
 pub mod device;
-pub mod ethernet;
-pub mod icmp;
-pub mod ipv4;
-pub(crate) mod socket;
 pub mod tcp;
-pub mod udp;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct NetworkConfig {
-    pub address: [u8; 4],
-    pub subnet_mask: [u8; 4],
-    pub gateway: [u8; 4],
-    pub dns: [u8; 4],
-    pub lease_seconds: u32,
-}
+pub(crate) type UdpSocket = SharedUdpSocket<IrqGuard, Pid>;
 
 static CONFIG: IrqMutex<Option<NetworkConfig>> = IrqMutex::new(None);
+static ARP_CACHE: IrqMutex<ArpCache> = IrqMutex::new(ArpCache::new());
+static UDP_PORTS: UdpTable<IrqGuard, Pid> = UdpTable::new();
 
 /// Replace the stored network settings. lease_seconds is metadata here;
 /// this module does not expire or renew leases, flush ARP, or rebind sockets.
-pub fn configure(config: NetworkConfig) {
+pub(crate) fn configure(config: NetworkConfig) {
     *CONFIG.lock() = Some(config);
 }
 
 /// Use 0.0.0.0 until configured, including initial DHCP transmissions.
-pub fn source_ip() -> [u8; 4] {
+pub(crate) fn source_ip() -> [u8; 4] {
     config().map(|value| value.address).unwrap_or([0; 4])
 }
 
-/// Accept limited broadcast and the configured local address. Subnet-directed
-/// broadcast, multicast and other unicast addresses are not accepted here.
+/// Accept limited broadcast and the configured local address.
 pub(crate) fn accepts_destination(address: [u8; 4]) -> bool {
     address == [255; 4]
         || config()
-            .map(|value| value.address == address)
+            .map(|value| value.accepts_destination(address))
             .unwrap_or(false)
 }
 
-pub fn config() -> Option<NetworkConfig> {
+pub(crate) fn next_hop_for(dst_ip: [u8; 4]) -> [u8; 4] {
+    config()
+        .map(|value| value.next_hop_for(dst_ip))
+        .unwrap_or(dst_ip)
+}
+
+pub(crate) fn config() -> Option<NetworkConfig> {
     *CONFIG.lock()
+}
+
+pub(crate) fn arp_lookup(ip: [u8; 4]) -> Option<[u8; 6]> {
+    ARP_CACHE.lock().lookup(ip)
+}
+
+pub(crate) fn arp_merge(packet: &ArpPacket) -> Option<[u8; 6]> {
+    ARP_CACHE.lock().merge(packet)
+}
+
+pub(crate) fn bind_udp(socket: &Arc<UdpSocket>, port: u16) -> bool {
+    socket.bind(&UDP_PORTS, port)
+}
+
+pub(crate) fn deliver_udp(port: u16, sender: Endpoint, payload: &[u8]) -> bool {
+    UDP_PORTS.deliver(port, sender, payload, crate::task::wake)
 }

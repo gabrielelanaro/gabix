@@ -9,6 +9,9 @@ use crate::println;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
+use gabix_kernel::net::ipv4;
+use gabix_kernel::net::udp_socket::Endpoint;
+use gabix_kernel::net::NetworkConfig;
 
 use super::user::is_low_half_range;
 
@@ -134,7 +137,7 @@ pub(super) fn bind(fd: u64, addr: u64, addr_len: u64) -> u64 {
     }
     let bound = crate::task::with_current_fd_table(|fdt| {
         if let Some(socket) = fdt.get_socket(fd) {
-            return socket.bind(endpoint.port).is_ok();
+            return net::bind_udp(&socket, endpoint.port);
         }
         if let Some(socket) = fdt.get_tcp_socket(fd) {
             return socket.bind(endpoint.port).is_ok();
@@ -171,7 +174,7 @@ pub(super) fn sendto(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_l
 
 // The numeric range check does not verify that these bytes are mapped and
 // readable. The ABI decoder currently relies on that caller requirement.
-fn read_sockaddr(ptr: u64, len: u64) -> Option<net::socket::Endpoint> {
+fn read_sockaddr(ptr: u64, len: u64) -> Option<Endpoint> {
     if len < sockaddr_in::BYTE_LEN as u64 || !is_low_half_range(ptr, sockaddr_in::BYTE_LEN as u64) {
         return None;
     }
@@ -179,7 +182,7 @@ fn read_sockaddr(ptr: u64, len: u64) -> Option<net::socket::Endpoint> {
     if u16::from_ne_bytes(bytes[sockaddr_in::FAMILY].try_into().unwrap()) != AF_INET as u16 {
         return None;
     }
-    Some(net::socket::Endpoint {
+    Some(Endpoint {
         port: u16::from_be_bytes(bytes[sockaddr_in::PORT].try_into().unwrap()),
         ip: bytes[sockaddr_in::ADDRESS].try_into().unwrap(),
     })
@@ -228,7 +231,7 @@ pub(super) fn recvfrom(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr
 // Two null pointers request no sender address. Otherwise len_ptr must refer
 // to an aligned, writable u32 and ptr to a writable full sockaddr_in. Short
 // buffers are rejected rather than receiving a truncated address.
-fn write_sockaddr(ptr: u64, len_ptr: u64, endpoint: net::socket::Endpoint) -> bool {
+fn write_sockaddr(ptr: u64, len_ptr: u64, endpoint: Endpoint) -> bool {
     if ptr == 0 && len_ptr == 0 {
         return true;
     }
@@ -260,13 +263,13 @@ pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
     }
     match base_kind {
         SOCK_DGRAM
-            if protocol == DEFAULT_PROTOCOL || protocol == net::ipv4::PROTOCOL_UDP as u64 =>
+            if protocol == DEFAULT_PROTOCOL || protocol == ipv4::PROTOCOL_UDP as u64 =>
         {
-            let socket = net::socket::UdpSocket::new(kind & SOCK_NONBLOCK != 0);
+            let socket = net::UdpSocket::new(kind & SOCK_NONBLOCK != 0);
             crate::task::with_current_fd_table(|fdt| fdt.open_socket(socket))
         }
         SOCK_STREAM
-            if protocol == DEFAULT_PROTOCOL || protocol == net::ipv4::PROTOCOL_TCP as u64 =>
+            if protocol == DEFAULT_PROTOCOL || protocol == ipv4::PROTOCOL_TCP as u64 =>
         {
             let socket = net::tcp::TcpSocket::new();
             crate::task::with_current_fd_table(|fdt| fdt.open_tcp_socket(socket))
@@ -334,7 +337,7 @@ pub(super) fn net_configure(config_ptr: u64, operation: u64) -> u64 {
         NET_CONFIG_INSTALL_LEASE
             if config.address != IPV4_UNSPECIFIED && config.subnet_mask != [0; 4] =>
         {
-            net::configure(net::NetworkConfig {
+            net::configure(NetworkConfig {
                 address: config.address,
                 subnet_mask: config.subnet_mask,
                 gateway: config.gateway,
@@ -369,7 +372,7 @@ pub(super) fn poll(fds_ptr: u64, nfds: u64, timeout: u64) -> u64 {
     }
 
     let pollfds = unsafe { core::slice::from_raw_parts_mut(fds_ptr as *mut PollFd, nfds as usize) };
-    let sockets: Vec<Option<Arc<net::socket::UdpSocket>>> = pollfds
+    let sockets: Vec<Option<Arc<net::UdpSocket>>> = pollfds
         .iter()
         .map(|entry| {
             if entry.fd < 0 {

@@ -1,4 +1,4 @@
-//! Address Resolution Protocol (ARP) packet parsing and building.
+//! Address Resolution Protocol (ARP) packet parsing, building, and neighbor cache.
 //!
 //! For Ethernet/IPv4, ARP asks which MAC address owns an IP address. The
 //! eight-byte prefix identifies hardware/protocol types, address lengths,
@@ -8,6 +8,8 @@
 //! types; hlen/plen are address lengths; sha/spa are sender hardware/protocol
 //! addresses; tha/tpa are target hardware/protocol addresses.
 
+use alloc::collections::BTreeMap;
+
 pub const ARP_PACKET_LEN: usize = 28;
 const HTYPE_ETHERNET: u16 = 1;
 const PTYPE_IPV4: u16 = 0x0800;
@@ -15,6 +17,40 @@ const HLEN_ETHERNET: u8 = 6;
 const PLEN_IPV4: u8 = 4;
 pub const OPER_REQUEST: u16 = 1;
 const OPER_REPLY: u16 = 2;
+
+/// IPv4-to-Ethernet neighbor cache. Entries have no expiration, capacity bound,
+/// or interface identifier.
+pub struct ArpCache {
+    entries: BTreeMap<[u8; 4], [u8; 6]>,
+}
+
+impl Default for ArpCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ArpCache {
+    pub const fn new() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+
+    /// Return the most recently stored mapping for `ip`.
+    pub fn lookup(&self, ip: [u8; 4]) -> Option<[u8; 6]> {
+        self.entries.get(&ip).copied()
+    }
+
+    /// Store the sender IP/MAC of an Ethernet/IPv4 ARP packet and return the
+    /// previous MAC, if any. None also represents a rejected packet.
+    pub fn merge(&mut self, packet: &ArpPacket) -> Option<[u8; 6]> {
+        if !packet.is_ipv4_over_ethernet() {
+            return None;
+        }
+        self.entries.insert(packet.spa, packet.sha)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ArpPacket {

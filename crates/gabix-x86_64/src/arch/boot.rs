@@ -64,7 +64,7 @@ fn start_network() {
     };
 
     // Fixed initial configuration for QEMU user networking.
-    crate::net::configure(crate::net::NetworkConfig {
+    crate::net::configure(gabix_kernel::net::NetworkConfig {
         address: [10, 0, 2, 15],
         subnet_mask: [255, 255, 255, 0],
         gateway: [10, 0, 2, 2],

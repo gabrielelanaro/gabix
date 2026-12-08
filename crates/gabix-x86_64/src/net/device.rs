@@ -2,15 +2,16 @@
 
 use crate::drivers::FrameDevice;
 use crate::net;
-use crate::net::arp::{self, ArpPacket, ARP_PACKET_LEN, OPER_REQUEST};
-use crate::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_ARP, ETHERTYPE_IPV4};
-use crate::net::ipv4::{Ipv4Header, IPV4_HEADER_LEN};
-use crate::net::socket::Endpoint;
 use crate::net::tcp::Outbound;
-use crate::net::udp::{self, UdpDatagram};
 use crate::println;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use gabix_kernel::net::arp::{ArpPacket, ARP_PACKET_LEN, OPER_REQUEST};
+use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_ARP, ETHERTYPE_IPV4};
+use gabix_kernel::net::icmp;
+use gabix_kernel::net::ipv4::{self, Ipv4Header, IPV4_HEADER_LEN};
+use gabix_kernel::net::udp::{self, UdpDatagram};
+use gabix_kernel::net::udp_socket::Endpoint;
 
 const ETHERNET_MTU: usize = 1500;
 const UNREGISTERED_NET_TASK: u64 = u64::MAX;
@@ -48,7 +49,7 @@ pub(crate) fn mac_address() -> Option<[u8; 6]> {
 
 /// Transmit a TCP segment from syscall context.
 pub(crate) fn send_tcp(outbound: Outbound) -> bool {
-    if !wait_for_arp(next_hop_for(outbound.dst_ip)) {
+    if !wait_for_arp(net::next_hop_for(outbound.dst_ip)) {
         return false;
     }
     with_net_device(|device| device.send_tcp(&outbound))
@@ -58,7 +59,7 @@ pub(crate) fn send_tcp(outbound: Outbound) -> bool {
 
 /// Transmit a UDP datagram from syscall context.
 pub(crate) fn send_udp(dst: Endpoint, src_port: u16, payload: &[u8]) -> bool {
-    if dst.ip != IPV4_LIMITED_BROADCAST && !wait_for_arp(next_hop_for(dst.ip)) {
+    if dst.ip != IPV4_LIMITED_BROADCAST && !wait_for_arp(net::next_hop_for(dst.ip)) {
         return false;
     }
     with_net_device(|device| device.send_udp(dst, src_port, payload))
@@ -73,7 +74,7 @@ pub(crate) fn send_udp(dst: Endpoint, src_port: u16, payload: &[u8]) -> bool {
 /// A cache-miss path enables interrupts before returning; it does not restore
 /// the caller's previous interrupt state.
 fn wait_for_arp(ip: [u8; 4]) -> bool {
-    if arp::lookup(ip).is_some() {
+    if net::arp_lookup(ip).is_some() {
         return true;
     }
 
@@ -85,7 +86,7 @@ fn wait_for_arp(ip: [u8; 4]) -> bool {
 
     for _ in 0..ARP_WAIT_ITERATIONS {
         crate::arch::interrupts::disable();
-        if let Some(mac) = arp::lookup(ip) {
+        if let Some(mac) = net::arp_lookup(ip) {
             crate::arch::interrupts::enable();
             println!(
                 "[arp] {}.{}.{}.{} is at {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
@@ -239,19 +240,19 @@ impl NetDevice {
 
         let payload = &packet[IPV4_HEADER_LEN..header.total_len as usize];
         match header.protocol {
-            net::ipv4::PROTOCOL_TCP => {
+            ipv4::PROTOCOL_TCP => {
                 if let Some(reply) = net::tcp::receive(header.src_ip, header.dst_ip, payload) {
                     let _ = self.send_tcp(&reply);
                 }
             }
-            net::ipv4::PROTOCOL_UDP => Self::deliver_udp(&header, payload),
-            net::ipv4::PROTOCOL_ICMP => self.handle_icmp(&header, payload),
+            ipv4::PROTOCOL_UDP => Self::deliver_udp(&header, payload),
+            ipv4::PROTOCOL_ICMP => self.handle_icmp(&header, payload),
             _ => {}
         }
     }
 
     fn send_tcp(&mut self, outbound: &Outbound) -> Option<()> {
-        self.send_ipv4_packet(net::ipv4::PROTOCOL_TCP, outbound.dst_ip, &outbound.bytes)
+        self.send_ipv4_packet(ipv4::PROTOCOL_TCP, outbound.dst_ip, &outbound.bytes)
     }
 
     /// Build and send one UDP datagram through the IPv4 and Ethernet paths.
@@ -265,19 +266,19 @@ impl NetDevice {
             dst.port,
             payload,
         )?;
-        self.send_ipv4_packet(net::ipv4::PROTOCOL_UDP, dst.ip, &datagram[..datagram_len])
+        self.send_ipv4_packet(ipv4::PROTOCOL_UDP, dst.ip, &datagram[..datagram_len])
     }
 
     fn handle_icmp(&mut self, header: &Ipv4Header, payload: &[u8]) {
-        let Some(request) = net::icmp::EchoMessage::parse(payload) else {
+        let Some(request) = icmp::EchoMessage::parse(payload) else {
             return;
         };
-        if request.message_type != net::icmp::ECHO_REQUEST || request.code != net::icmp::ECHO_CODE {
+        if request.message_type != icmp::ECHO_REQUEST || request.code != icmp::ECHO_CODE {
             return;
         }
 
         let mut reply = [0u8; ETHERNET_MTU - IPV4_HEADER_LEN];
-        let reply_len = net::icmp::write_echo_reply(
+        let reply_len = icmp::write_echo_reply(
             &mut reply,
             request.identifier,
             request.sequence,
@@ -285,7 +286,7 @@ impl NetDevice {
         )
         .expect("maximum IPv4 payload fits in an Ethernet frame");
         if self
-            .send_ipv4_packet(net::ipv4::PROTOCOL_ICMP, header.src_ip, &reply[..reply_len])
+            .send_ipv4_packet(ipv4::PROTOCOL_ICMP, header.src_ip, &reply[..reply_len])
             .is_some()
         {
             println!(
@@ -313,7 +314,7 @@ impl NetDevice {
         );
 
         let broadcast = dst_ip == IPV4_LIMITED_BROADCAST;
-        let next_hop_ip = next_hop_for(dst_ip);
+        let next_hop_ip = net::next_hop_for(dst_ip);
         // The syscall path resolves ARP before locking the device. Sleeping
         // here would deadlock: the network task needs this
         // same device lock to deliver the ARP reply we're waiting for.
@@ -321,7 +322,7 @@ impl NetDevice {
         // packet — the caller's retry or the next packet gets through.
         let next_hop_mac = if broadcast {
             ETHERNET_BROADCAST
-        } else if let Some(mac) = arp::lookup(next_hop_ip) {
+        } else if let Some(mac) = net::arp_lookup(next_hop_ip) {
             mac
         } else {
             println!(
@@ -386,7 +387,7 @@ impl NetDevice {
             return;
         }
 
-        arp::merge(&packet);
+        net::arp_merge(&packet);
         println!(
             "[arp] learned {}.{}.{}.{} -> {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
             packet.spa[0],
@@ -471,7 +472,7 @@ impl NetDevice {
             datagram.header.length,
             datagram.payload.len()
         );
-        net::socket::deliver(
+        net::deliver_udp(
             datagram.header.dst_port,
             Endpoint {
                 ip: ip.src_ip,
@@ -479,22 +480,5 @@ impl NetDevice {
             },
             datagram.payload,
         );
-    }
-}
-
-fn next_hop_for(dst_ip: [u8; 4]) -> [u8; 4] {
-    let config = net::config();
-    if let Some(value) = config {
-        if dst_ip[0] & value.subnet_mask[0] == value.address[0] & value.subnet_mask[0]
-            && dst_ip[1] & value.subnet_mask[1] == value.address[1] & value.subnet_mask[1]
-            && dst_ip[2] & value.subnet_mask[2] == value.address[2] & value.subnet_mask[2]
-            && dst_ip[3] & value.subnet_mask[3] == value.address[3] & value.subnet_mask[3]
-        {
-            dst_ip
-        } else {
-            value.gateway
-        }
-    } else {
-        dst_ip
     }
 }
