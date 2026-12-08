@@ -14,7 +14,6 @@ use core::panic::PanicInfo;
 mod allocator;
 mod arch;
 mod drivers;
-mod elf;
 mod exec;
 mod frame_allocator;
 mod fs;

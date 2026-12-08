@@ -2,7 +2,7 @@
 //! the foreground service enters user mode after the signed reply is cached.
 use gabix_armv7::{memory, userspace::exec as user};
 use core::ptr::addr_of_mut;
-use gabix_kernel::{boot_record::crc32, elf::Elf32};
+use gabix_kernel::{boot_record::crc32, elf::{Elf, Target}};
 
 const BEGIN: u32 = 24;
 const WRITE: u32 = 25;
@@ -84,7 +84,13 @@ pub fn command(
             let bytes = &image[..upload.size];
             if crc32(bytes) != upload.checksum {
                 Err(CHECKSUM)
-            } else if Elf32::parse(bytes).is_some_and(|elf| elf.validate_arm_entry(memory::PROCESS_BASE..memory::PROCESS_END)) {
+            } else if Elf::parse(bytes, Target::Arm32).is_ok_and(|elf| {
+                elf.validate_entry(
+                    u64::from(memory::PROCESS_BASE)..u64::from(memory::PROCESS_END),
+                    user::ARM_INSTRUCTION_BYTES,
+                    user::ARM_INSTRUCTION_BYTES as usize,
+                )
+            }) {
                 upload.state = State::Ready;
                 Ok(0)
             } else {
@@ -120,10 +126,14 @@ pub(crate) fn run_pending() {
 }
 
 fn load(bytes: &[u8]) -> Option<u32> {
-    let elf = Elf32::parse(bytes)?;
+    let elf = Elf::parse(bytes, Target::Arm32).ok()?;
     // Validate every segment before copying any. The bootstrap ABI runs ARM
     // instructions and accepts only the user image range supported by write().
-    if !elf.validate_arm_entry(memory::PROCESS_BASE..memory::PROCESS_END) {
+    if !elf.validate_entry(
+        u64::from(memory::PROCESS_BASE)..u64::from(memory::PROCESS_END),
+        user::ARM_INSTRUCTION_BYTES,
+        user::ARM_INSTRUCTION_BYTES as usize,
+    ) {
         return None;
     }
     unsafe { user::load_elf_image(elf) }

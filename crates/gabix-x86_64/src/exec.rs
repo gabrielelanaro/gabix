@@ -11,11 +11,11 @@
 //! This loader assumes trusted build output: table/segment ranges and address
 //! arithmetic are not fully validated and malformed files can panic.
 
-use crate::elf::{Elf64, LoadSegment};
 use crate::frame_allocator;
 use crate::fs;
 use crate::memory::{self, AddressSpace};
 use crate::println;
+use gabix_kernel::elf::{Elf, LoadSegment, Target};
 use gabix_kernel::memory::FRAME_SIZE;
 use x86_64::structures::paging::PageTableFlags;
 use x86_64::{PhysAddr, VirtAddr};
@@ -70,7 +70,7 @@ fn exec_elf_with(path: &str, replace_existing: bool) -> Result<ExecContext, &'st
     println!("[exec]   {} bytes via VFS", bytes.len());
 
     // 2. Parse and validate the ELF header (Lesson 15).
-    let image = Elf64::parse(&bytes)?;
+    let image = Elf::parse(&bytes, Target::X86_64)?;
     println!("[exec]   {}", image);
 
     // 3. Clone the current mappings so the kernel can still reach its heap,
