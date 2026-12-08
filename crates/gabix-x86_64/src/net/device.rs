@@ -2,7 +2,6 @@
 
 use crate::drivers::FrameDevice;
 use crate::net;
-use crate::net::tcp::Outbound;
 use crate::println;
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,6 +9,7 @@ use gabix_kernel::net::arp::{ArpPacket, ARP_PACKET_LEN, OPER_REQUEST};
 use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_ARP, ETHERTYPE_IPV4};
 use gabix_kernel::net::icmp;
 use gabix_kernel::net::ipv4::{self, Ipv4Header, IPV4_HEADER_LEN};
+use gabix_kernel::net::tcp_socket::Outbound;
 use gabix_kernel::net::udp::{self, UdpDatagram};
 use gabix_kernel::net::udp_socket::Endpoint;
 
@@ -131,8 +131,7 @@ unsafe extern "C" fn network_task() {
         crate::arch::interrupts::without_interrupts(|| {
             if with_available_net_device(|device| {
                 while device.poll_rx() {}
-                if let Some(outbound) = crate::net::tcp::poll_retransmit(crate::arch::timer_ticks())
-                {
+                for outbound in net::poll_tcp_retransmit() {
                     let _ = device.send_tcp(&outbound);
                 }
             })
@@ -241,7 +240,7 @@ impl NetDevice {
         let payload = &packet[IPV4_HEADER_LEN..header.total_len as usize];
         match header.protocol {
             ipv4::PROTOCOL_TCP => {
-                if let Some(reply) = net::tcp::receive(header.src_ip, header.dst_ip, payload) {
+                if let Some(reply) = net::receive_tcp(header.src_ip, header.dst_ip, payload) {
                     let _ = self.send_tcp(&reply);
                 }
             }

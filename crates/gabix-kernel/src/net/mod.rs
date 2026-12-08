@@ -10,7 +10,7 @@ pub mod ipv4;
 pub(crate) mod mdns;
 pub mod stack;
 pub mod tcp;
-pub mod tcp_connection;
+pub mod tcp_socket;
 pub mod udp;
 pub mod udp_socket;
 pub mod wifi;

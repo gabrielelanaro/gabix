@@ -5,13 +5,12 @@
 //! Regular-file writes modify the cached inode data; this path has no disk
 //! writeback. File cursors belong to shared File objects, including after fork.
 
-use super::socket::{active_tcp_recv, active_tcp_send, ACTIVE_TCP_FD};
 use super::user::{is_low_half_range, read_user_path};
+use crate::drivers::serial::uart16550 as serial;
 use crate::fs;
+use crate::net;
 use crate::net::device as net_device;
 use crate::println;
-use crate::drivers::serial::uart16550 as serial;
-use core::sync::atomic::Ordering;
 
 const STANDARD_OUTPUT_FD: u64 = 1;
 const STANDARD_ERROR_FD: u64 = 2;
@@ -26,9 +25,6 @@ pub(super) fn read(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
     }
 
     let output = unsafe { core::slice::from_raw_parts_mut(buffer_ptr as *mut u8, length as usize) };
-    if ACTIVE_TCP_FD.load(Ordering::Acquire) == fd {
-        return active_tcp_recv(output) as u64;
-    }
     if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
         loop {
             if let Some(count) = socket.read(output) {
@@ -59,17 +55,12 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
         }
         return length;
     }
-    if ACTIVE_TCP_FD.load(Ordering::Acquire) == fd {
-        return active_tcp_send(input)
-            .map(|count| count as u64)
-            .unwrap_or(u64::MAX);
-    }
     if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
-        let Some(segments) = socket.send(input) else {
+        let Some((accepted, segments)) = socket.write(input, net::now_ms()) else {
             return u64::MAX;
         };
         if segments.into_iter().all(net_device::send_tcp) {
-            return length;
+            return accepted as u64;
         }
         return u64::MAX;
     }
@@ -85,7 +76,7 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
 
 pub(super) fn close(fd: u64) -> u64 {
     if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
-        if let Some(fin) = socket.close_segment() {
+        if let Some(fin) = socket.close(net::now_ms()) {
             if !net_device::send_tcp(fin) {
                 return u64::MAX;
             }

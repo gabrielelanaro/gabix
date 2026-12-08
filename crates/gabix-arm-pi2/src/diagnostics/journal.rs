@@ -175,7 +175,7 @@ impl Journal {
     /// Move queued bytes into the journal buffer, then flush when critical or due.
     /// Caller must serialize queue access. This returns no success status; inspect
     /// counters or call flush explicitly when confirmation is required.
-    pub fn drain(&mut self, card: &mut SharedCard, now: u64, critical: bool) {
+    pub(crate) fn drain(&mut self, card: &mut SharedCard, now: u64, critical: bool) {
         unsafe {
             let queue = &mut *core::ptr::addr_of_mut!(QUEUE);
             self.dropped_lines = self.dropped_lines.saturating_add(queue.dropped);

@@ -6,8 +6,8 @@ pub const PROTOCOL_TCP: u8 = 6;
 const TCP_HEADER_LEN: usize = 20;
 pub const FLAG_FIN: u8 = 0x01;
 pub const FLAG_SYN: u8 = 0x02;
-pub const FLAG_RST: u8 = 0x04;
-pub const FLAG_PSH: u8 = 0x08;
+pub(crate) const FLAG_RST: u8 = 0x04;
+pub(crate) const FLAG_PSH: u8 = 0x08;
 pub const FLAG_ACK: u8 = 0x10;
 
 // RFC 9293 section 3.1: byte ranges in the fixed TCP header.
@@ -23,12 +23,10 @@ mod header_field {
 }
 const HEADER_WORD_BYTES: usize = 4;
 const DATA_OFFSET_SHIFT: u32 = 4;
-// Advertised values are fixed policy here, independent of receive-queue usage.
-const ADVERTISED_RECEIVE_WINDOW: u16 = 4096;
 const ADVERTISED_MSS: u16 = 1460;
 const MSS_OPTION_KIND: u8 = 2;
 const MSS_OPTION_BYTES: usize = 4;
-pub const SYN_HEADER_BYTES: usize = TCP_HEADER_LEN + MSS_OPTION_BYTES;
+pub(crate) const SYN_HEADER_BYTES: usize = TCP_HEADER_LEN + MSS_OPTION_BYTES;
 
 // IPv4 pseudo-header used only for checksum calculation, not transmitted here.
 mod pseudo_header {
@@ -46,7 +44,7 @@ pub struct TcpHeader {
     pub sequence: u32,
     pub acknowledgment: u32,
     pub flags: u8,
-    pub window: u16,
+    pub(crate) window: u16,
     header_len: usize,
 }
 
@@ -87,26 +85,7 @@ impl<'a> TcpSegment<'a> {
     }
 }
 
-/// Write a TCP segment. SYN segments include the four-byte MSS option.
-pub fn write_segment(
-    out: &mut [u8],
-    endpoints: Endpoints,
-    sequence: u32,
-    acknowledgment: u32,
-    flags: u8,
-    payload: &[u8],
-) -> Option<usize> {
-    write_segment_with_window(
-        out,
-        endpoints,
-        sequence,
-        acknowledgment,
-        flags,
-        payload,
-        ADVERTISED_RECEIVE_WINDOW,
-    )
-}
-
+/// Write a TCP segment with an explicit receive window. SYN segments include the four-byte MSS option.
 pub fn write_segment_with_window(
     out: &mut [u8],
     endpoints: Endpoints,

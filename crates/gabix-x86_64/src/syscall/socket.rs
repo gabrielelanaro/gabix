@@ -8,8 +8,8 @@ use crate::net::device as net_device;
 use crate::println;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
 use gabix_kernel::net::ipv4;
+use gabix_kernel::net::tcp::Endpoints;
 use gabix_kernel::net::udp_socket::Endpoint;
 use gabix_kernel::net::NetworkConfig;
 
@@ -26,7 +26,6 @@ mod sockaddr_in {
 const SOCKET_LENGTH_BYTES: u64 = core::mem::size_of::<u32>() as u64;
 const DEFAULT_PROTOCOL: u64 = 0;
 const IPV4_UNSPECIFIED: [u8; 4] = [0; 4];
-const NO_ACTIVE_TCP_FD: u64 = u64::MAX;
 const ACTIVE_TCP_LOCAL_PORT: u16 = 49152;
 // Existing deterministic initial sequence-number calculation. Timer ticks
 // are predictable; this provides no cryptographic randomness.
@@ -38,14 +37,10 @@ const POLL_WAIT_FOREVER: u64 = (-1i64) as u64;
 const NET_CONFIG_READ_MAC: u64 = 0;
 const NET_CONFIG_INSTALL_LEASE: u64 = 1;
 
-// A single global active-open connection, identified only by descriptor number.
-// The current design does not distinguish equal FD numbers in different tasks.
-pub(super) static ACTIVE_TCP_FD: AtomicU64 = AtomicU64::new(NO_ACTIVE_TCP_FD);
-
 pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
-    if crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)).is_none() {
+    let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) else {
         return u64::MAX;
-    }
+    };
     let Some(remote) = read_sockaddr(address, address_len) else {
         return u64::MAX;
     };
@@ -53,17 +48,12 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
     if local_ip == IPV4_UNSPECIFIED {
         return u64::MAX;
     }
-    if ACTIVE_TCP_FD
-        .compare_exchange(NO_ACTIVE_TCP_FD, fd, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return u64::MAX;
-    }
     let isn = (crate::arch::timer_ticks() as u32)
         .wrapping_mul(INITIAL_SEQUENCE_MULTIPLIER)
         .wrapping_add(INITIAL_SEQUENCE_OFFSET);
-    let Some(syn) = net::tcp::active_open(
-        net::tcp::Endpoints {
+    let Some(syn) = net::connect_tcp(
+        &socket,
+        Endpoints {
             local_ip,
             remote_ip: remote.ip,
             local_port: ACTIVE_TCP_LOCAL_PORT,
@@ -71,46 +61,16 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
         },
         isn,
     ) else {
-        ACTIVE_TCP_FD.store(NO_ACTIVE_TCP_FD, Ordering::Release);
         return u64::MAX;
     };
     if !net_device::send_tcp(syn) {
-        ACTIVE_TCP_FD.store(NO_ACTIVE_TCP_FD, Ordering::Release);
         return u64::MAX;
     }
-    while net::tcp::state() != net::tcp::TcpState::Established {
-        crate::task::block_current_if(net::tcp::register_connect_waiter);
+    while !socket.is_established() {
+        crate::task::block_current_if(|pid| socket.register_connect_waiter(pid));
         crate::task::yield_now();
     }
     0
-}
-
-pub(super) fn active_tcp_send(payload: &[u8]) -> Option<usize> {
-    let (accepted, segments) = net::tcp::send_data(payload)?;
-    for segment in segments {
-        if !net_device::send_tcp(segment) {
-            return None;
-        }
-    }
-    Some(accepted)
-}
-
-pub(super) fn active_tcp_recv(output: &mut [u8]) -> usize {
-    loop {
-        let mut count = 0;
-        while count < output.len() {
-            let Some(byte) = net::tcp::pop_byte() else {
-                break;
-            };
-            output[count] = byte;
-            count += 1;
-        }
-        if count != 0 {
-            return count;
-        }
-        crate::task::block_current_if(net::tcp::register_recv_waiter);
-        crate::task::yield_now();
-    }
 }
 
 const AF_INET: u64 = 2;
@@ -140,7 +100,7 @@ pub(super) fn bind(fd: u64, addr: u64, addr_len: u64) -> u64 {
             return net::bind_udp(&socket, endpoint.port);
         }
         if let Some(socket) = fdt.get_tcp_socket(fd) {
-            return socket.bind(endpoint.port).is_ok();
+            return net::bind_tcp(&socket, endpoint.port);
         }
         false
     });
@@ -271,7 +231,7 @@ pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
         SOCK_STREAM
             if protocol == DEFAULT_PROTOCOL || protocol == ipv4::PROTOCOL_TCP as u64 =>
         {
-            let socket = net::tcp::TcpSocket::new();
+            let socket = net::TcpSocket::new();
             crate::task::with_current_fd_table(|fdt| fdt.open_tcp_socket(socket))
         }
         _ => u64::MAX,
@@ -282,10 +242,7 @@ pub(super) fn listen(fd: u64, backlog: u64) -> u64 {
     let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_tcp_socket(fd)) else {
         return u64::MAX;
     };
-    if socket
-        .listen(backlog.min(MAX_LISTEN_BACKLOG) as usize)
-        .is_ok()
-    {
+    if net::listen_tcp(&socket, backlog.min(MAX_LISTEN_BACKLOG) as usize) {
         0
     } else {
         u64::MAX

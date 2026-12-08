@@ -1,43 +1,46 @@
-//! One passive IPv4 stream for the single foreground ELF. All access runs on
-//! core 0 in supervisor mode. Timer-driven polling only interrupts init in user mode.
+//! Passive IPv4 stream syscall adapter for the foreground ELF, backed by
+//! `gabix_kernel::net::tcp_socket`. All access runs on core 0 in supervisor
+//! mode; timer-driven polling only interrupts init in user mode.
+
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::sync::Arc;
+use gabix_armv7::interrupts::IrqGuard;
 use gabix_kernel::device::FrameDevice;
 use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_IPV4};
 use gabix_kernel::net::ipv4::{Ipv4Header, IPV4_HEADER_LEN};
-use gabix_kernel::net::tcp::*;
-use gabix_kernel::net::tcp_connection::{TcpConnection, MAX_SEND, RX_CAPACITY};
-
-// The foreground ELF has one listener and one accepted stream. These use the
-// existing Gabix socket syscall numbers and sockaddr_in layout.
-
-use gabix_kernel::syscall::{SYS_READ, SYS_WRITE, SYS_CLOSE, SYS_SOCKET, SYS_ACCEPT, SYS_BIND, SYS_LISTEN};
+use gabix_kernel::net::stack::MAX_FRAME_LEN;
+use gabix_kernel::net::tcp::PROTOCOL_TCP;
+use gabix_kernel::net::tcp_socket::{Outbound, TcpSocket, TcpTable, MAX_SEND, RX_CAPACITY};
+use gabix_kernel::syscall::{
+    SYS_ACCEPT, SYS_BIND, SYS_CLOSE, SYS_LISTEN, SYS_READ, SYS_SOCKET, SYS_WRITE,
+};
 
 const AF_INET: u32 = 2;
 const SOCK_STREAM: u32 = 1;
 const LISTENER: u32 = 3;
 const STREAM: u32 = 4;
 const ERROR: u32 = u32::MAX;
-struct Peer {
-    tcp: TcpConnection,
-    accepted: bool,
-}
+const TCP_OFFSET: usize = ETHERNET_HEADER_LEN + IPV4_HEADER_LEN;
 
-#[derive(Default)]
+type PiTcpSocket = TcpSocket<IrqGuard, ()>;
+
+static TCP_TABLE: TcpTable<IrqGuard, ()> = TcpTable::new();
+
 struct Sockets {
-    allocated: bool,
-    listening: bool,
-    port: u16,
-    peer: Option<Peer>,
+    listener: Option<Arc<PiTcpSocket>>,
+    stream: Option<Arc<PiTcpSocket>>,
+    local_ip: [u8; 4],
+    peer_macs: BTreeMap<[u8; 4], [u8; 6]>,
+    pending_tx: VecDeque<Outbound>,
 }
 
 static mut SOCKETS: Sockets = Sockets {
-    allocated: false,
-    listening: false,
-    port: 0,
-    peer: None,
+    listener: None,
+    stream: None,
+    local_ip: [0; 4],
+    peer_macs: BTreeMap::new(),
+    pending_tx: VecDeque::new(),
 };
-pub fn reset() {
-    sockets(|sockets_state| *sockets_state = Sockets::default());
-}
 
 pub fn receive(local_ip: [u8; 4], local_mac: [u8; 6], frame: &[u8]) {
     let Some(eth) = EthernetHeader::parse(frame) else {
@@ -53,64 +56,52 @@ pub fn receive(local_ip: [u8; 4], local_mac: [u8; 6], frame: &[u8]) {
     if ip.protocol != PROTOCOL_TCP || ip.dst_ip != local_ip {
         return;
     }
-    let Some(segment) = TcpSegment::parse(
-        &packet[IPV4_HEADER_LEN..ip.total_len as usize],
-        ip.src_ip,
-        ip.dst_ip,
-    ) else {
+    let Some(tcp_bytes) = packet.get(IPV4_HEADER_LEN..ip.total_len as usize) else {
         return;
     };
-    let header = segment.header;
-    sockets(|sockets_state| {
-        if let Some(peer) = sockets_state.peer.as_mut() {
-            if peer.tcp.endpoints().local_port != header.dst_port
-                || peer.tcp.endpoints().remote_port != header.src_port
-                || peer.tcp.endpoints().remote_ip != ip.src_ip
-            {
-                return;
-            }
-            if header.flags & FLAG_RST != 0 {
-                if header.sequence == peer.tcp.next_sequence() {
-                    sockets_state.peer = None;
-                }
-            } else if header.flags & FLAG_SYN != 0 {
-                peer.tcp.repeat_syn(header.sequence);
-            } else {
-                peer.tcp.receive(segment);
-            }
-        } else if sockets_state.listening
-            && header.dst_port == sockets_state.port
-            && header.flags & (FLAG_SYN | FLAG_RST | FLAG_ACK | FLAG_FIN) == FLAG_SYN
-        {
-            let endpoints = Endpoints {
-                local_ip,
-                remote_ip: ip.src_ip,
-                local_port: sockets_state.port,
-                remote_port: header.src_port,
-            };
-            let initial = (crate::drivers::timer::uptime_millis() as u32).wrapping_mul(1103515245);
-            let peer = Peer {
-                tcp: TcpConnection::passive(endpoints, eth.src, initial, header),
-                accepted: false,
-            };
-            sockets_state.peer = Some(peer);
-        }
+    let now_ms = crate::drivers::timer::uptime_millis();
+    sockets(|state| {
+        state.local_ip = local_ip;
+        state.peer_macs.insert(ip.src_ip, eth.src);
     });
+    if let Some(reply) = TCP_TABLE.receive(ip.src_ip, ip.dst_ip, tcp_bytes, now_ms, |_| {}) {
+        sockets(|state| state.pending_tx.push_back(reply));
+    }
 }
 
 pub fn flush(device: &mut impl FrameDevice, local_ip: [u8; 4]) {
-    sockets(|sockets_state| {
-        if let Some(peer) = sockets_state.peer.as_mut() {
-            if peer.tcp.endpoints().local_ip != local_ip
-                || !peer.tcp.transmit(
-                    device.mac_address(),
-                    crate::drivers::timer::uptime_millis(),
-                    |frame, _, _, _| Some(device.transmit(frame)),
-                )
-            {
-                sockets_state.peer = None;
-            }
+    let ip_changed = sockets(|state| state.local_ip != [0; 4] && state.local_ip != local_ip);
+    if ip_changed {
+        reset();
+        return;
+    }
+    let now_ms = crate::drivers::timer::uptime_millis();
+    for retry in TCP_TABLE.poll_retransmit(now_ms, |_| {}) {
+        sockets(|state| state.pending_tx.push_back(retry));
+    }
+    loop {
+        let next = sockets(|state| {
+            let outbound = state.pending_tx.pop_front()?;
+            let peer_mac = state.peer_macs.get(&outbound.dst_ip).copied();
+            Some((outbound, peer_mac))
+        });
+        let Some((outbound, peer_mac)) = next else {
+            break;
+        };
+        if let Some(dst_mac) = peer_mac {
+            transmit_outbound(device, local_ip, dst_mac, &outbound);
         }
+    }
+}
+
+pub fn reset() {
+    TCP_TABLE.clear();
+    sockets(|state| {
+        state.listener = None;
+        state.stream = None;
+        state.local_ip = [0; 4];
+        state.peer_macs.clear();
+        state.pending_tx.clear();
     });
 }
 
@@ -122,13 +113,13 @@ pub(crate) fn syscall(
     mut service: impl FnMut(PollReason),
 ) -> Option<u32> {
     let result = match number {
-        SYS_SOCKET => sockets(|sockets_state| {
-            if !sockets_state.allocated
+        SYS_SOCKET => sockets(|state| {
+            if state.listener.is_none()
                 && fd == AF_INET
                 && arg == SOCK_STREAM
                 && (len == 0 || len == u32::from(PROTOCOL_TCP))
             {
-                sockets_state.allocated = true;
+                state.listener = Some(TcpSocket::new());
                 LISTENER
             } else {
                 ERROR
@@ -140,40 +131,38 @@ pub(crate) fn syscall(
             }
             let addr = unsafe { core::slice::from_raw_parts(arg as *const u8, 16) };
             let port = u16::from_be_bytes([addr[2], addr[3]]);
-            sockets(|sockets_state| {
-                if sockets_state.allocated
-                    && sockets_state.port == 0
-                    && u16::from_ne_bytes([addr[0], addr[1]]) == 2
+            sockets(|state| {
+                let Some(listener) = state.listener.as_ref() else {
+                    return ERROR;
+                };
+                if u16::from_ne_bytes([addr[0], addr[1]]) == 2
                     && addr[4..8] == [0; 4]
-                    && port != 0
+                    && listener.bind(&TCP_TABLE, port)
                 {
-                    sockets_state.port = port;
                     0
                 } else {
                     ERROR
                 }
             })
         }
-        SYS_LISTEN if fd == LISTENER => sockets(|sockets_state| {
-            if sockets_state.port != 0 && sockets_state.allocated && arg > 0 {
-                sockets_state.listening = true;
+        SYS_LISTEN if fd == LISTENER => sockets(|state| {
+            let Some(listener) = state.listener.as_ref() else {
+                return ERROR;
+            };
+            if arg > 0 && listener.listen(&TCP_TABLE, arg as usize) {
                 0
             } else {
                 ERROR
             }
         }),
         SYS_ACCEPT if fd == LISTENER && arg == 0 && len == 0 => {
-            wait_for(&mut service, |sockets_state| {
-                if !sockets_state.listening {
+            wait_for(&mut service, |state| {
+                let Some(listener) = state.listener.as_ref() else {
                     return Some(ERROR);
-                }
-                let peer = sockets_state.peer.as_mut()?;
-                if peer.tcp.established() && !peer.accepted {
-                    peer.accepted = true;
-                    Some(STREAM)
-                } else {
-                    None
-                }
+                };
+                let accepted = listener.pop_accepted()?;
+                state.stream = Some(accepted);
+                Some(STREAM)
             })
         }
         SYS_READ | SYS_WRITE if fd == STREAM => {
@@ -185,8 +174,8 @@ pub(crate) fn syscall(
             if size != 0 && !gabix_armv7::memory::bootstrap_user_range(arg, size as u32) {
                 return Some(ERROR);
             }
-            wait_for(&mut service, |sockets_state| {
-                let Some(peer) = sockets_state.peer.as_mut().filter(|peer| peer.accepted) else {
+            wait_for(&mut service, |state| {
+                let Some(stream) = state.stream.as_ref() else {
                     return Some(ERROR);
                 };
                 if size == 0 {
@@ -195,45 +184,45 @@ pub(crate) fn syscall(
                 if number == SYS_READ {
                     let destination =
                         unsafe { core::slice::from_raw_parts_mut(arg as *mut u8, size) };
-                    peer.tcp.read(destination).map(|count| count as u32)
+                    stream.read(destination).map(|count| count as u32)
                 } else {
-                    let count = size.min(peer.tcp.writable());
-                    if count == 0 {
+                    let data = unsafe { core::slice::from_raw_parts(arg as *const u8, size) };
+                    let now_ms = crate::drivers::timer::uptime_millis();
+                    let Some((accepted, segments)) = stream.write(data, now_ms) else {
+                        return Some(ERROR);
+                    };
+                    if accepted == 0 {
                         return None;
                     }
-                    let data = unsafe { core::slice::from_raw_parts(arg as *const u8, count) };
-                    peer.tcp.queue(FLAG_PSH, data);
-                    Some(count as u32)
+                    state.pending_tx.extend(segments);
+                    Some(accepted as u32)
                 }
             })
         }
         SYS_CLOSE if fd == STREAM => {
-            let ready = wait_for(&mut service, |sockets_state| {
-                match sockets_state.peer.as_mut() {
-                    Some(peer) if peer.accepted && peer.tcp.idle() => {
-                        peer.tcp.queue(FLAG_FIN, &[]);
-                        Some(0)
-                    }
-                    Some(peer) if peer.accepted => None,
-                    _ => Some(ERROR),
+            let initiated = sockets(|state| {
+                let Some(stream) = state.stream.as_ref() else {
+                    return false;
+                };
+                let now_ms = crate::drivers::timer::uptime_millis();
+                if let Some(fin) = stream.close(now_ms) {
+                    state.pending_tx.push_back(fin);
                 }
+                true
             });
-            if ready == ERROR {
+            if !initiated {
                 ERROR
             } else {
-                let closed = wait_for(&mut service, |sockets_state| match &sockets_state.peer {
+                let closed = wait_for(&mut service, |state| match state.stream.as_ref() {
                     None => Some(ERROR),
-                    Some(peer) => peer.tcp.idle().then_some(0),
+                    Some(stream) => stream.is_closed().then_some(0),
                 });
-                sockets(|sockets_state| sockets_state.peer = None);
+                sockets(|state| state.stream = None);
                 closed
             }
         }
-        SYS_CLOSE if fd == LISTENER => sockets(|sockets_state| {
-            if sockets_state.allocated {
-                sockets_state.allocated = false;
-                sockets_state.listening = false;
-                sockets_state.port = 0;
+        SYS_CLOSE if fd == LISTENER => sockets(|state| {
+            if state.listener.take().is_some() {
                 0
             } else {
                 ERROR
@@ -273,6 +262,35 @@ fn wait_for(
 pub(crate) enum PollReason {
     Waiting,
     WriteAccepted,
+}
+
+fn transmit_outbound(
+    device: &mut impl FrameDevice,
+    local_ip: [u8; 4],
+    dst_mac: [u8; 6],
+    outbound: &Outbound,
+) {
+    let total = TCP_OFFSET + outbound.bytes.len();
+    if total > MAX_FRAME_LEN {
+        return;
+    }
+    let mut frame = [0u8; MAX_FRAME_LEN];
+    frame[..ETHERNET_HEADER_LEN].copy_from_slice(
+        &EthernetHeader {
+            dst: dst_mac,
+            src: device.mac_address(),
+            ethertype: ETHERTYPE_IPV4,
+        }
+        .to_bytes(),
+    );
+    frame[ETHERNET_HEADER_LEN..TCP_OFFSET].copy_from_slice(&Ipv4Header::build(
+        PROTOCOL_TCP,
+        local_ip,
+        outbound.dst_ip,
+        outbound.bytes.len(),
+    ));
+    frame[TCP_OFFSET..total].copy_from_slice(&outbound.bytes);
+    let _ = device.transmit(&frame[..total]);
 }
 
 // Each borrow ends before calling poll_ethernet_and_reply, which can re-enter

@@ -34,7 +34,7 @@ pub struct FdTable {
 enum OpenObject {
     File(Arc<File>),
     Socket(Arc<crate::net::UdpSocket>),
-    TcpSocket(Arc<crate::net::tcp::TcpSocket>),
+    TcpSocket(Arc<crate::net::TcpSocket>),
 }
 
 impl FdTable {
@@ -58,7 +58,7 @@ impl FdTable {
         self.table.insert(OpenObject::Socket(socket)) as u64
     }
 
-    pub(crate) fn open_tcp_socket(&mut self, socket: Arc<crate::net::tcp::TcpSocket>) -> u64 {
+    pub(crate) fn open_tcp_socket(&mut self, socket: Arc<crate::net::TcpSocket>) -> u64 {
         self.table.insert(OpenObject::TcpSocket(socket)) as u64
     }
 
@@ -76,7 +76,7 @@ impl FdTable {
         }
     }
 
-    pub(crate) fn get_tcp_socket(&self, fd: u64) -> Option<Arc<crate::net::tcp::TcpSocket>> {
+    pub(crate) fn get_tcp_socket(&self, fd: u64) -> Option<Arc<crate::net::TcpSocket>> {
         match self.table.get(usize::try_from(fd).ok()?)? {
             OpenObject::TcpSocket(socket) => Some(socket.clone()),
             OpenObject::File(_) | OpenObject::Socket(_) => None,
