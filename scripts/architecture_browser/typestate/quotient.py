@@ -8,11 +8,13 @@ from .ir import (
     AssignLocal,
     AxisSet,
     Branch,
+    Call,
     ConstVal,
     CtorVal,
     Domain,
     EqExpr,
     Expr,
+    FieldSpec,
     Goto,
     LocalRef,
     MethodIR,
@@ -33,6 +35,7 @@ class MethodSummary:
     name: str
     owner: str
     actor: str
+    visibility: str
     is_ctor: bool
     paths: tuple[tuple[dict[str, AxisSet], dict[str, AxisSet]], ...]
     reads: frozenset[str]
@@ -88,13 +91,29 @@ class QuotientResult:
     external_edges: tuple[ExternalEdge, ...]
     types: tuple[TypestateNode, ...]
     complements: tuple[ComplementPair, ...]
+    public_sccs: tuple[tuple[int, ...], ...]
+
+
+MAX_CALL_DEPTH = 6
 
 
 def analyze_program(program: Program) -> QuotientResult:
     axis_domains = dict(program.axis_domains)
+    caller_methods = {m.name: m for m in program.methods if m.actor == "caller"}
+    memo: dict[
+        tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]],
+        tuple[
+            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+            frozenset[str],
+            frozenset[str],
+        ],
+    ] = {}
     raw_exec: dict[str, tuple[MethodIR, list[tuple[dict[str, AxisSet], dict[str, AxisSet]]], frozenset[str], frozenset[str]]] = {}
     for method in program.methods:
-        paths, reads, write_paths = execute_method(method, program, axis_domains)
+        if method.actor == "caller" and method.visibility != "public":
+            continue
+        paths, reads, write_paths = execute_method(method, program, axis_domains, caller_methods, memo)
         raw_exec[method.name] = (method, paths, reads, write_paths)
 
     # Update axis_domains copy in memory cleanly.
@@ -117,12 +136,12 @@ def analyze_program(program: Program) -> QuotientResult:
         seen_clean: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
         for cond, writes in paths:
             clean_c = {a: s for a, s in cond.items() if not s.is_top(domain_of(a, prog))}
-            clean_w = {a: s for a, s in writes.items() if not s.is_top(domain_of(a, prog))}
+            clean_w = dict(writes)
             ck = (frozenset(clean_c.items()), frozenset(clean_w.items()))
             if ck not in seen_clean:
                 seen_clean.add(ck)
                 clean_paths.append((clean_c, clean_w))
-            if method.actor == "caller" and not method.is_ctor:
+            if method.actor == "caller" and method.visibility == "public" and not method.is_ctor:
                 for a in clean_c:
                     guarded_axes.add(a)
                 for a in writes:
@@ -132,7 +151,7 @@ def analyze_program(program: Program) -> QuotientResult:
                         mutated_axes.add(a)
 
         strict = False
-        if method.actor == "caller" and not method.is_ctor and clean_paths:
+        if method.actor == "caller" and method.visibility == "public" and not method.is_ctor and clean_paths:
             strict = True
             for cond, clean_w in clean_paths:
                 moved = False
@@ -147,6 +166,7 @@ def analyze_program(program: Program) -> QuotientResult:
             name=mname,
             owner=method.owner,
             actor=method.actor,
+            visibility=method.visibility,
             is_ctor=method.is_ctor,
             paths=tuple(clean_paths),
             reads=reads,
@@ -164,6 +184,10 @@ def analyze_program(program: Program) -> QuotientResult:
         atoms, strict_axes, method_summaries, prog
     )
     types = build_typestates(components, atom_to_type, atoms, strict_axes, method_summaries, prog)
+    types, atom_to_type = prune_unreachable(types, atom_to_type)
+    opt_env = propagate_option_tags(types, atom_to_type, atoms, strict_axes, method_summaries, prog)
+    types = refine_option_projections(types, opt_env, prog)
+    public_sccs = compute_sccs(types)
     complements = detect_complements(method_summaries, prog)
 
     return QuotientResult(
@@ -177,6 +201,7 @@ def analyze_program(program: Program) -> QuotientResult:
         external_edges=tuple(ext_edges),
         types=tuple(types),
         complements=tuple(complements),
+        public_sccs=public_sccs,
     )
 
 
@@ -184,27 +209,97 @@ def execute_method(
     method: MethodIR,
     program: Program,
     axis_domains: dict[str, str],
+    caller_methods: dict[str, MethodIR],
+    memo: dict[
+        tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]],
+        tuple[
+            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+            frozenset[str],
+            frozenset[str],
+        ],
+    ],
 ) -> tuple[list[tuple[dict[str, AxisSet], dict[str, AxisSet]]], frozenset[str], frozenset[str]]:
-    visited: set[tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
-    queue: deque[tuple[str, dict[str, AxisSet], dict[str, AxisSet], dict[str, Expr], set[str], set[str]]] = deque()
-    queue.append((method.entry, {}, {}, {}, set(), set()))
+    ok_outcomes, _, all_reads, all_writes, _ = execute_cfg(
+        method,
+        program,
+        axis_domains,
+        caller_methods,
+        memo,
+        init_cond={},
+        init_writes={},
+        init_locals={},
+        call_stack=frozenset(),
+        max_steps=20000,
+    )
+    return ok_outcomes, all_reads, all_writes
 
-    productive: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
-    seen_paths: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
+
+def execute_cfg(
+    method: MethodIR,
+    program: Program,
+    axis_domains: dict[str, str],
+    caller_methods: dict[str, MethodIR],
+    memo: dict[
+        tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]],
+        tuple[
+            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+            frozenset[str],
+            frozenset[str],
+        ],
+    ],
+    init_cond: dict[str, AxisSet],
+    init_writes: dict[str, AxisSet],
+    init_locals: dict[str, Expr],
+    call_stack: frozenset[str],
+    max_steps: int,
+) -> tuple[
+    list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+    list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
+    frozenset[str],
+    frozenset[str],
+    bool,
+]:
+    visited: set[
+        tuple[
+            str,
+            frozenset[tuple[str, AxisSet]],
+            frozenset[tuple[str, AxisSet]],
+            frozenset[tuple[str, Expr]],
+        ]
+    ] = set()
+    queue: deque[tuple[str, dict[str, AxisSet], dict[str, AxisSet], dict[str, Expr], set[str], set[str]]] = deque()
+    queue.append((method.entry, dict(init_cond), dict(init_writes), dict(init_locals), set(), set()))
+
+    ok_outcomes: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
+    err_outcomes: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
+    seen_ok: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
+    seen_err: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
     all_reads: set[str] = set()
     all_writes: set[str] = set()
     steps = 0
+    hit_cycle = False
 
-    def record_path(cond: dict[str, AxisSet], writes: dict[str, AxisSet]) -> None:
+    def record_ok(cond: dict[str, AxisSet], writes: dict[str, AxisSet]) -> None:
         key = (frozenset(cond.items()), frozenset(writes.items()))
-        if key not in seen_paths:
-            seen_paths.add(key)
-            productive.append((cond, writes))
+        if key not in seen_ok:
+            seen_ok.add(key)
+            ok_outcomes.append((cond, writes))
 
-    while queue and steps < 20000:
+    def record_err(cond: dict[str, AxisSet], writes: dict[str, AxisSet]) -> None:
+        key = (frozenset(cond.items()), frozenset(writes.items()))
+        if key not in seen_err:
+            seen_err.add(key)
+            err_outcomes.append((cond, writes))
+
+    while queue and steps < max_steps:
         steps += 1
         bb_label, cond, writes, locals_map, reads, write_paths = queue.popleft()
-        visit_key = (bb_label, frozenset(cond.items()), frozenset(writes.items()))
+        const_locals = frozenset(
+            (k, v) for k, v in locals_map.items() if isinstance(v, (ConstVal, PathRef))
+        )
+        visit_key = (bb_label, frozenset(cond.items()), frozenset(writes.items()), const_locals)
         if visit_key in visited:
             continue
         visited.add(visit_key)
@@ -245,22 +340,87 @@ def execute_method(
                 queue.append((term.true_bb, c_true, writes, locals_map, reads, write_paths))
             for c_false in refine_expr(cond, writes, locals_map, term.cond, False, program, axis_domains):
                 queue.append((term.false_bb, c_false, writes, locals_map, reads, write_paths))
+        elif isinstance(term, Call):
+            arg_vals = tuple(eval_expr(a, writes, locals_map) for a in term.args)
+            callee = caller_methods.get(term.callee)
+            if callee is None or term.callee in call_stack or len(call_stack) >= MAX_CALL_DEPTH:
+                hit_cycle = True
+                queue.append((term.ok_bb, cond, writes, locals_map, reads, write_paths))
+                if term.err_bb != term.ok_bb:
+                    queue.append((term.err_bb, cond, writes, locals_map, reads, write_paths))
+                continue
+
+            callee_locals = {p: arg_vals[i] for i, p in enumerate(callee.params) if i < len(arg_vals)}
+            cache_key = (
+                callee.name,
+                frozenset(cond.items()),
+                frozenset(writes.items()),
+                frozenset(callee_locals.items()),
+            )
+            cached = memo.get(cache_key)
+            if cached is not None:
+                ok_out, err_out, c_reads, c_writes = cached
+            else:
+                ok_out, err_out, c_reads, c_writes, c_cycle = execute_cfg(
+                    callee,
+                    program,
+                    axis_domains,
+                    caller_methods,
+                    memo,
+                    init_cond=cond,
+                    init_writes=writes,
+                    init_locals=callee_locals,
+                    call_stack=call_stack | {callee.name},
+                    max_steps=4000,
+                )
+                if c_cycle:
+                    hit_cycle = True
+                else:
+                    memo[cache_key] = (ok_out, err_out, c_reads, c_writes)
+
+            next_reads = reads | c_reads
+            next_write_paths = write_paths | c_writes
+            all_reads.update(c_reads)
+            all_writes.update(c_writes)
+            if term.ok_bb == term.err_bb:
+                combined: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
+                seen_comb: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
+                for oc, ow in ok_out + err_out:
+                    ck = (frozenset(oc.items()), frozenset(ow.items()))
+                    if ck not in seen_comb:
+                        seen_comb.add(ck)
+                        combined.append((oc, ow))
+                if not combined:
+                    combined = [(cond, writes)]
+                for oc, ow in combined:
+                    queue.append((term.ok_bb, oc, ow, locals_map, next_reads, next_write_paths))
+            else:
+                for oc, ow in ok_out:
+                    queue.append((term.ok_bb, oc, ow, locals_map, next_reads, next_write_paths))
+                for ec, ew in err_out:
+                    queue.append((term.err_bb, ec, ew, locals_map, next_reads, next_write_paths))
         elif isinstance(term, Return):
             if method.is_ctor:
-                if writes:
-                    record_path({}, writes)
+                if term.kind == "reject":
+                    record_err(cond, writes)
+                elif writes or call_stack:
+                    record_ok({} if not call_stack else cond, writes)
                 continue
             if method.actor == "external":
-                if writes or write_paths:
-                    record_path(cond, writes)
+                if term.kind != "reject" and (writes or write_paths):
+                    record_ok(cond, writes)
                 continue
             if term.kind == "accept":
-                record_path(cond, writes)
+                record_ok(cond, writes)
+            elif term.kind == "reject":
+                record_err(cond, writes)
             elif term.kind == "bool_expr" and term.expr is not None:
                 for c_true in refine_expr(cond, writes, locals_map, term.expr, True, program, axis_domains):
-                    record_path(c_true, writes)
+                    record_ok(c_true, writes)
+                for c_false in refine_expr(cond, writes, locals_map, term.expr, False, program, axis_domains):
+                    record_err(c_false, writes)
 
-    return productive, frozenset(all_reads), frozenset(all_writes)
+    return ok_outcomes, err_outcomes, frozenset(all_reads), frozenset(all_writes), hit_cycle
 
 
 def apply_write(
@@ -451,6 +611,14 @@ def eval_expr(expr: Expr, writes: dict[str, AxisSet], locals_map: dict[str, Expr
     if isinstance(expr, CtorVal):
         new_fields = tuple((k, eval_expr(v, writes, locals_map)) for k, v in expr.fields)
         return CtorVal(expr.domain, expr.tag, new_fields)
+    if isinstance(expr, NotExpr):
+        return NotExpr(eval_expr(expr.inner, writes, locals_map))
+    if isinstance(expr, EqExpr):
+        return EqExpr(eval_expr(expr.lhs, writes, locals_map), eval_expr(expr.rhs, writes, locals_map))
+    if isinstance(expr, AndExpr):
+        return AndExpr(eval_expr(expr.lhs, writes, locals_map), eval_expr(expr.rhs, writes, locals_map))
+    if isinstance(expr, OrExpr):
+        return OrExpr(eval_expr(expr.lhs, writes, locals_map), eval_expr(expr.rhs, writes, locals_map))
     return expr
 
 
@@ -629,6 +797,243 @@ def build_typestates(
             fields=tuple(fields),
         ))
     return nodes
+
+
+def prune_unreachable(
+    nodes: list[TypestateNode],
+    atom_to_type: dict[int, int],
+) -> tuple[list[TypestateNode], dict[int, int]]:
+    roots = [node.id for node in nodes if node.ctors or node.external_ctors]
+    if not roots:
+        return nodes, atom_to_type
+
+    visited_tids: set[int] = set(roots)
+    queue: deque[int] = deque(roots)
+    while queue:
+        tid = queue.popleft()
+        for _, targets in nodes[tid].transitions:
+            for dst in targets:
+                if dst not in visited_tids:
+                    visited_tids.add(dst)
+                    queue.append(dst)
+
+    if len(visited_tids) == len(nodes):
+        return nodes, atom_to_type
+
+    remap = {old_tid: new_tid for new_tid, old_tid in enumerate(sorted(visited_tids))}
+    new_nodes: list[TypestateNode] = []
+    for old_tid in sorted(visited_tids):
+        node = nodes[old_tid]
+        new_id = remap[old_tid]
+        new_transitions: list[tuple[str, tuple[int, ...]]] = []
+        new_methods = list(node.methods)
+        for mname, targets in node.transitions:
+            remapped = tuple(sorted({remap[d] for d in targets if d in remap}))
+            if not remapped:
+                continue
+            if remapped == (new_id,):
+                new_methods.append(mname)
+            else:
+                new_transitions.append((mname, remapped))
+        new_nodes.append(TypestateNode(
+            id=new_id,
+            atoms=node.atoms,
+            root_variants=node.root_variants,
+            ctors=node.ctors,
+            external_ctors=node.external_ctors,
+            transitions=tuple(new_transitions),
+            methods=tuple(new_methods),
+            fields=node.fields,
+        ))
+
+    new_atom_to_type = {a: remap[tid] for a, tid in atom_to_type.items() if tid in remap}
+    return new_nodes, new_atom_to_type
+
+
+def propagate_option_tags(
+    nodes: list[TypestateNode],
+    atom_to_type: dict[int, int],
+    atoms: list[dict[str, AxisSet]],
+    strict_axes: tuple[str, ...],
+    method_summaries: dict[str, MethodSummary],
+    program: Program,
+) -> dict[int, dict[str, set[str]]]:
+    if not any(node.ctors or node.external_ctors for node in nodes):
+        return {}
+    opt_dom = program.domains.get("Option")
+    if opt_dom is None:
+        return {}
+
+    node_opt_axes: dict[int, tuple[str, ...]] = {
+        node.id: tuple(f"{fs.path}.@tag" for fs in option_specs_for_node(node, program))
+        for node in nodes
+    }
+    env: dict[int, dict[str, set[str]]] = {
+        node.id: {tax: set() for tax in node_opt_axes[node.id]}
+        for node in nodes
+    }
+    reached: set[int] = set()
+
+    for node in nodes:
+        for cname in (*node.ctors, *node.external_ctors):
+            ms = method_summaries[cname]
+            for _, w in ms.paths:
+                if not any(cube_matches_atom(w, atoms[a], strict_axes, program) for a in node.atoms):
+                    continue
+                reached.add(node.id)
+                for tax in node_opt_axes[node.id]:
+                    if tax in w:
+                        env[node.id][tax].update(w[tax].normalize(opt_dom).values)
+                    else:
+                        env[node.id][tax].update(("None", "Some"))
+
+    changed = True
+    while changed:
+        changed = False
+        for ms in method_summaries.values():
+            if ms.is_ctor or (ms.actor == "caller" and ms.visibility != "public"):
+                continue
+            for cond, writes in ms.paths:
+                for src_node in nodes:
+                    if src_node.id not in reached:
+                        continue
+                    contradicted = False
+                    for tax, cset in cond.items():
+                        cur = env[src_node.id].get(tax)
+                        if cur is not None and not (cur & cset.normalize(opt_dom).values):
+                            contradicted = True
+                            break
+                    if contradicted:
+                        continue
+                    for a in src_node.atoms:
+                        if not cube_matches_atom(cond, atoms[a], strict_axes, program):
+                            continue
+                        for dst_atom in apply_writes_to_atoms(atoms[a], writes, atoms, strict_axes, program):
+                            dst_tid = atom_to_type.get(dst_atom)
+                            if dst_tid is None:
+                                continue
+                            if dst_tid not in reached:
+                                reached.add(dst_tid)
+                                changed = True
+                            for tax in node_opt_axes[dst_tid]:
+                                if tax in writes:
+                                    nxt = set(writes[tax].normalize(opt_dom).values)
+                                elif path_valid_for_node(tax, src_node) and env[src_node.id].get(tax):
+                                    nxt = set(env[src_node.id][tax])
+                                    if tax in cond:
+                                        nxt &= cond[tax].normalize(opt_dom).values
+                                else:
+                                    nxt = {"None", "Some"}
+                                target_set = env[dst_tid][tax]
+                                if not nxt.issubset(target_set):
+                                    target_set.update(nxt)
+                                    changed = True
+
+    return env
+
+
+def refine_option_projections(
+    nodes: list[TypestateNode],
+    opt_env: dict[int, dict[str, set[str]]],
+    program: Program,
+) -> list[TypestateNode]:
+    if not opt_env:
+        return nodes
+    out: list[TypestateNode] = []
+    for node in nodes:
+        env_here = opt_env.get(node.id, {})
+        specs = option_specs_for_node(node, program)
+        new_fields: list[FieldProjection] = []
+        for fp in node.fields:
+            matching = [fs for fs in specs if fs.name == fp.name and fs.type_name == fp.type_name]
+            if matching:
+                vals: set[str] = set()
+                for fs in matching:
+                    vals.update(env_here.get(f"{fs.path}.@tag", set()))
+                if vals == {"None"}:
+                    new_fields.append(FieldProjection(fp.name, fp.type_name, "dropped", "()"))
+                    continue
+                if vals == {"Some"} and matching[0].option_inner is not None:
+                    new_fields.append(
+                        FieldProjection(fp.name, fp.type_name, "narrowed", matching[0].option_inner)
+                    )
+                    continue
+            new_fields.append(fp)
+        out.append(TypestateNode(
+            id=node.id,
+            atoms=node.atoms,
+            root_variants=node.root_variants,
+            ctors=node.ctors,
+            external_ctors=node.external_ctors,
+            transitions=node.transitions,
+            methods=node.methods,
+            fields=tuple(new_fields),
+        ))
+    return out
+
+
+def compute_sccs(nodes: list[TypestateNode]) -> tuple[tuple[int, ...], ...]:
+    if not nodes:
+        return ()
+    adj: dict[int, list[int]] = {n.id: [] for n in nodes}
+    for n in nodes:
+        seen_dst: set[int] = set()
+        for _, targets in n.transitions:
+            for dst in targets:
+                if dst not in seen_dst:
+                    seen_dst.add(dst)
+                    adj[n.id].append(dst)
+
+    index = 0
+    indices: dict[int, int] = {}
+    lowlink: dict[int, int] = {}
+    stack: list[int] = []
+    on_stack: set[int] = set()
+    sccs: list[tuple[int, ...]] = []
+
+    def strongconnect(v: int) -> None:
+        nonlocal index
+        indices[v] = index
+        lowlink[v] = index
+        index += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in adj[v]:
+            if w not in indices:
+                strongconnect(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], indices[w])
+        if lowlink[v] == indices[v]:
+            comp: list[int] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                comp.append(w)
+                if w == v:
+                    break
+            sccs.append(tuple(sorted(comp)))
+
+    for n in nodes:
+        if n.id not in indices:
+            strongconnect(n.id)
+    return tuple(sorted(sccs, key=lambda c: c[0]))
+
+
+def option_specs_for_node(node: TypestateNode, program: Program) -> list[FieldSpec]:
+    variants = node.root_variants if node.root_variants else ("",)
+    return [
+        fs
+        for var in variants
+        for fs in program.variant_fields.get(var, ())
+        if fs.option_inner is not None
+    ]
+
+
+def path_valid_for_node(tag_axis: str, node: TypestateNode) -> bool:
+    if not node.root_variants:
+        return True
+    return any(tag_axis.startswith(f"self@{v}.") for v in node.root_variants)
 
 
 def project_fields(

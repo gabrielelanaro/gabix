@@ -11,6 +11,7 @@ from .ir import (
     BUILTIN_DOMAINS,
     BasicBlock,
     Branch,
+    Call,
     ConstVal,
     CtorVal,
     Domain,
@@ -166,15 +167,39 @@ def build_layout(
 
 
 def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[MethodIR]:
-    methods: list[MethodIR] = []
-    for node in iter_items(root):
-        if node.type != "impl_item":
+    impls: list['Node'] = [node for node in iter_items(root) if node.type == "impl_item"]
+    target_methods: dict[str, tuple[str, bool]] = {}
+    has_public_api = False
+
+    for node in impls:
+        ty_node = node.child_by_field_name("type")
+        body = node.child_by_field_name("body")
+        if ty_node is None or body is None:
             continue
+        if strip_type_name(node_text(ty_node)) != schema.target_type:
+            continue
+        is_trait_impl = node.child_by_field_name("trait") is not None
+        for item in body.named_children:
+            if item.type != "function_item":
+                continue
+            fn_name_node = item.child_by_field_name("name")
+            if fn_name_node is None:
+                continue
+            fn_name = node_text(fn_name_node)
+            ret_kind = classify_return_kind(item, schema.target_type)
+            is_ctor = (not has_self_receiver(item)) and returns_target(item, schema.target_type)
+            target_methods[fn_name] = (ret_kind, is_ctor)
+            if is_trait_impl or has_visibility(item):
+                has_public_api = True
+
+    methods: list[MethodIR] = []
+    for node in impls:
         ty_node = node.child_by_field_name("type")
         body = node.child_by_field_name("body")
         if ty_node is None or body is None:
             continue
         owner = strip_type_name(node_text(ty_node))
+        is_trait_impl = node.child_by_field_name("trait") is not None
         for item in body.named_children:
             if item.type != "function_item":
                 continue
@@ -184,9 +209,19 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
             fn_name = node_text(fn_name_node)
             if owner == schema.target_type:
                 ret_kind = classify_return_kind(item, schema.target_type)
-                is_self = has_self_receiver(item)
-                is_ctor = (not is_self) and returns_target(item, schema.target_type)
-                builder = CfgBuilder(schema, parser, root_var="self", is_ctor=is_ctor, ret_kind=ret_kind)
+                is_ctor = (not has_self_receiver(item)) and returns_target(item, schema.target_type)
+                visibility = (
+                    "public" if (not has_public_api) or is_trait_impl or has_visibility(item) else "private"
+                )
+                params = extract_param_names(item)
+                builder = CfgBuilder(
+                    schema,
+                    parser,
+                    root_var="self",
+                    is_ctor=is_ctor,
+                    ret_kind=ret_kind,
+                    target_methods=target_methods,
+                )
                 blocks = builder.lower_function(item)
                 methods.append(MethodIR(
                     name=fn_name,
@@ -194,12 +229,21 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                     actor="caller",
                     is_ctor=is_ctor,
                     blocks=blocks,
+                    visibility=visibility,
+                    params=params,
                 ))
             else:
                 locked_roots = find_locked_roots(item, schema.wrapper_field)
                 for rvar in locked_roots:
                     ret_kind = classify_return_kind(item, schema.target_type)
-                    builder = CfgBuilder(schema, parser, root_var=rvar, is_ctor=False, ret_kind=ret_kind)
+                    builder = CfgBuilder(
+                        schema,
+                        parser,
+                        root_var=rvar,
+                        is_ctor=False,
+                        ret_kind=ret_kind,
+                        target_methods={},
+                    )
                     blocks = builder.lower_function(item)
                     label = fn_name if len(locked_roots) == 1 else f"{fn_name}[{rvar}]"
                     methods.append(MethodIR(
@@ -210,7 +254,14 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                         blocks=blocks,
                     ))
                 if constructs_target(item, schema.target_type):
-                    builder = CfgBuilder(schema, parser, root_var="__new__", is_ctor=True, ret_kind="ctor")
+                    builder = CfgBuilder(
+                        schema,
+                        parser,
+                        root_var="__new__",
+                        is_ctor=True,
+                        ret_kind="ctor",
+                        target_methods={},
+                    )
                     blocks = builder.lower_function(item)
                     methods.append(MethodIR(
                         name=f"{fn_name}[new]",
@@ -282,12 +333,14 @@ class CfgBuilder:
         root_var: str,
         is_ctor: bool,
         ret_kind: str,
+        target_methods: dict[str, tuple[str, bool]],
     ) -> None:
         self.schema = schema
         self.parser = parser
         self.root_var = root_var
         self.is_ctor = is_ctor
         self.ret_kind = ret_kind
+        self.target_methods = target_methods
         self.blocks: dict[str, BasicBlock] = {}
         self.cur_label = "bb0"
         self.cur_stmts: list[Stmt] = []
@@ -322,10 +375,8 @@ class CfgBuilder:
             node = inner
 
         if node.type == "try_expression":
-            inner = first_named_child(node)
-            if inner is not None:
-                self.lower_expr(inner)
-            self.finish_block(Return("reject"))
+            self.lower_expr(node)
+            self.finish_block(Return("ctor" if self.is_ctor else "accept"))
             return
 
         if node.type == "call_expression":
@@ -349,13 +400,26 @@ class CfgBuilder:
 
         expr = self.lower_expr(node)
         if self.is_ctor:
-            if isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err":
+            if (
+                (isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err")
+                or (isinstance(expr, ConstVal) and expr.domain == "Result" and expr.value == "Err")
+            ):
                 self.finish_block(Return("reject"))
                 return
             if isinstance(expr, ConstVal) and expr.domain == "Option" and expr.value == "None":
                 self.finish_block(Return("reject"))
                 return
             if isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "None":
+                self.finish_block(Return("reject"))
+                return
+            if isinstance(expr, LocalRef) and self.ret_kind in {"Result", "Option"}:
+                bad_const = ConstVal("Err", "Result") if self.ret_kind == "Result" else ConstVal("None", "Option")
+                ok_bb = self.fresh_bb()
+                err_bb = self.fresh_bb()
+                self.finish_block(Branch(NotExpr(EqExpr(expr, bad_const)), ok_bb, err_bb))
+                self.start_bb(ok_bb)
+                self.finish_block(Return("ctor"))
+                self.start_bb(err_bb)
                 self.finish_block(Return("reject"))
                 return
             if isinstance(expr, CtorVal) and expr.domain == self.schema.state_type:
@@ -377,12 +441,31 @@ class CfgBuilder:
                 self.finish_block(Return("reject"))
             elif isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "Some":
                 self.finish_block(Return("accept"))
+            elif isinstance(expr, LocalRef):
+                ok_bb = self.fresh_bb()
+                err_bb = self.fresh_bb()
+                self.finish_block(Branch(NotExpr(EqExpr(expr, ConstVal("None", "Option"))), ok_bb, err_bb))
+                self.start_bb(ok_bb)
+                self.finish_block(Return("accept"))
+                self.start_bb(err_bb)
+                self.finish_block(Return("reject"))
             else:
                 self.finish_block(Return("accept"))
             return
 
         if self.ret_kind == "Result":
-            if isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err":
+            if (
+                (isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err")
+                or (isinstance(expr, ConstVal) and expr.domain == "Result" and expr.value == "Err")
+            ):
+                self.finish_block(Return("reject"))
+            elif isinstance(expr, LocalRef):
+                ok_bb = self.fresh_bb()
+                err_bb = self.fresh_bb()
+                self.finish_block(Branch(NotExpr(EqExpr(expr, ConstVal("Err", "Result"))), ok_bb, err_bb))
+                self.start_bb(ok_bb)
+                self.finish_block(Return("accept"))
+                self.start_bb(err_bb)
                 self.finish_block(Return("reject"))
             else:
                 self.finish_block(Return("accept"))
@@ -480,6 +563,14 @@ class CfgBuilder:
         if node.type == "block":
             self.lower_block_into(node, None)
             return
+        if node.type == "call_expression" and self.root_var == "self":
+            recv_method = self.split_method_call(node)
+            if recv_method is not None:
+                recv_node, mname, arg_nodes = recv_method
+                if recv_node.type == "self" and mname in self.target_methods:
+                    arg_exprs = [self.lower_expr(a) for a in arg_nodes]
+                    self.emit_self_call(mname, arg_exprs, self.target_methods[mname][0], as_stmt=True)
+                    return
         self.lower_expr(node)
 
     def lower_let(self, node: 'Node') -> None:
@@ -812,6 +903,9 @@ class CfgBuilder:
                 if base_ty in self.schema.domains and txt in self.schema.domains[base_ty].members():
                     lhs = PathRef(f"{scrut_path}.@tag") if scrut_path is not None else scrut_expr
                     return EqExpr(lhs, ConstVal(txt, base_ty)), {}, {}
+            if txt and txt[0].isupper():
+                lhs = PathRef(scrut_path) if scrut_path is not None else scrut_expr
+                return EqExpr(lhs, LocalRef(txt)), {}, {}
             bindings = {}
             btypes = {}
             if scrut_path is not None:
@@ -829,7 +923,8 @@ class CfgBuilder:
             ty_node = pat.child_by_field_name("type")
             if ty_node is None:
                 return UnknownVal(), {}, {}
-            dom, var = split_enum_variant(node_text(ty_node), self.schema.domains)
+            raw_ty = node_text(ty_node)
+            dom, var = split_enum_variant(raw_ty, self.schema.domains)
             clauses: list[Expr] = []
             bindings = {}
             btypes = {}
@@ -838,6 +933,13 @@ class CfgBuilder:
                 sub_prefix = f"{scrut_path}@{var}"
                 vfields = self.schema.enum_variants.get(dom, {}).get(var, [])
             else:
+                if dom is not None and var is not None:
+                    if not isinstance(scrut_expr, UnknownVal):
+                        clauses.append(EqExpr(scrut_expr, ConstVal(var, dom)))
+                    else:
+                        clauses.append(UnknownVal())
+                elif "::" in raw_ty or strip_type_name(raw_ty) not in self.schema.struct_fields:
+                    clauses.append(UnknownVal())
                 sub_prefix = scrut_path or ""
                 vfields = []
             sub_pats = [ch for ch in pat.named_children if ch != ty_node]
@@ -867,6 +969,13 @@ class CfgBuilder:
                 sub_prefix = f"{scrut_path}@{var}"
                 fmap = dict(self.schema.enum_variants.get(dom, {}).get(var, []))
             else:
+                if dom is not None and var is not None:
+                    if not isinstance(scrut_expr, UnknownVal):
+                        clauses.append(EqExpr(scrut_expr, ConstVal(var, dom)))
+                    else:
+                        clauses.append(UnknownVal())
+                elif "::" in raw_ty:
+                    clauses.append(UnknownVal())
                 sname = strip_type_name(raw_ty)
                 sub_prefix = scrut_path or ""
                 fmap = dict(self.schema.struct_fields.get(sname, []))
@@ -907,11 +1016,16 @@ class CfgBuilder:
 
         if node.type == "try_expression":
             inner = first_named_child(node)
-            if inner is not None:
-                self.lower_expr(inner)
+            inner_expr = self.lower_expr(inner) if inner is not None else UnknownVal()
+            cond_expr: Expr = UnknownVal()
+            if isinstance(inner_expr, LocalRef):
+                cond_expr = AndExpr(
+                    NotExpr(EqExpr(inner_expr, ConstVal("Err", "Result"))),
+                    NotExpr(EqExpr(inner_expr, ConstVal("None", "Option"))),
+                )
             ok_bb = self.fresh_bb()
             err_bb = self.fresh_bb()
-            self.finish_block(Branch(UnknownVal(), ok_bb, err_bb))
+            self.finish_block(Branch(cond_expr, ok_bb, err_bb))
             self.start_bb(err_bb)
             self.finish_block(Return("reject"))
             self.start_bb(ok_bb)
@@ -1082,6 +1196,8 @@ class CfgBuilder:
         recv_method = self.split_method_call(node)
         if recv_method is not None:
             recv_node, mname, _ = recv_method
+            if self.root_var == "self" and recv_node.type == "self" and mname in self.target_methods:
+                return self.emit_self_call(mname, arg_exprs, self.target_methods[mname][0], as_stmt=False)
             rpath = self.resolve_path(recv_node)
             if rpath is not None:
                 if mname == "is_none":
@@ -1106,6 +1222,23 @@ class CfgBuilder:
                 if mname in {"push", "push_back", "push_front", "extend", "pop_front", "pop"}:
                     self.emit(WritePath(f"{rpath}.len", UnknownVal()))
                     return UnknownVal()
+                if mname in {"ok_or", "ok_or_else"}:
+                    self.emit(ReadPath(f"{rpath}.@tag"))
+                    ok_bb = self.fresh_bb()
+                    err_bb = self.fresh_bb()
+                    join_bb = self.fresh_bb()
+                    tmp = self.fresh_tmp()
+                    self.finish_block(
+                        Branch(EqExpr(PathRef(f"{rpath}.@tag"), ConstVal("Some", "Option")), ok_bb, err_bb)
+                    )
+                    self.start_bb(ok_bb)
+                    self.emit(AssignLocal(tmp, ConstVal("Ok", "Result")))
+                    self.finish_block(Goto(join_bb))
+                    self.start_bb(err_bb)
+                    self.emit(AssignLocal(tmp, ConstVal("Err", "Result")))
+                    self.finish_block(Goto(join_bb))
+                    self.start_bb(join_bb)
+                    return LocalRef(tmp)
             # Record field reads on chained/helper method receivers (e.g. connection.listener.as_ref()).
             self.lower_expr(recv_node)
             return UnknownVal()
@@ -1116,6 +1249,14 @@ class CfgBuilder:
             if dom is not None and var is not None:
                 fields = tuple((str(i), ex) for i, ex in enumerate(arg_exprs))
                 return CtorVal(dom, var, fields)
+            if "::" in fn_txt and self.is_ctor:
+                prefix, mname = fn_txt.rsplit("::", 1)
+                if (
+                    strip_type_name(prefix) in {"Self", self.schema.target_type}
+                    and mname in self.target_methods
+                    and self.target_methods[mname][1]
+                ):
+                    return self.emit_self_call(mname, arg_exprs, self.target_methods[mname][0], as_stmt=False)
             if fn_txt in {"Vec::new", "VecDeque::new"}:
                 return CtorVal(None, None, (("len", ConstVal("0")),))
             if fn_txt in {"Arc::new", "IrqMutex::new", "Mutex::new"} and arg_exprs:
@@ -1124,6 +1265,37 @@ class CfgBuilder:
                 return arg_exprs[0]
 
         return UnknownVal()
+
+    def emit_self_call(self, mname: str, arg_exprs: list[Expr], callee_ret_kind: str, as_stmt: bool) -> Expr:
+        if as_stmt or callee_ret_kind not in {"bool", "Result", "Option"}:
+            join_bb = self.fresh_bb()
+            self.finish_block(Call(mname, tuple(arg_exprs), join_bb, join_bb))
+            self.start_bb(join_bb)
+            return UnknownVal()
+
+        if callee_ret_kind == "bool":
+            ok_val = ConstVal("true", "bool")
+            err_val = ConstVal("false", "bool")
+        elif callee_ret_kind == "Result":
+            ok_val = ConstVal("Ok", "Result")
+            err_val = ConstVal("Err", "Result")
+        else:
+            ok_val = ConstVal("Some", "Option")
+            err_val = ConstVal("None", "Option")
+
+        ok_bb = self.fresh_bb()
+        err_bb = self.fresh_bb()
+        join_bb = self.fresh_bb()
+        tmp = self.fresh_tmp()
+        self.finish_block(Call(mname, tuple(arg_exprs), ok_bb, err_bb))
+        self.start_bb(ok_bb)
+        self.emit(AssignLocal(tmp, ok_val))
+        self.finish_block(Goto(join_bb))
+        self.start_bb(err_bb)
+        self.emit(AssignLocal(tmp, err_val))
+        self.finish_block(Goto(join_bb))
+        self.start_bb(join_bb)
+        return LocalRef(tmp)
 
     def resolve_path(self, node: 'Node') -> str | None:
         if node.type in {"parenthesized_expression", "reference_expression"}:
@@ -1140,6 +1312,9 @@ class CfgBuilder:
         if node.type == "call_expression":
             if self.match_lock_expr(node) is not None:
                 return "self"
+            rm = self.split_method_call(node)
+            if rm is not None and rm[1] in {"as_ref", "as_mut", "as_deref", "as_deref_mut"} and not rm[2]:
+                return self.resolve_path(rm[0])
             return None
         if node.type == "self" and self.schema.wrapper_field is None and self.root_var == "self":
             return "self"
@@ -1317,6 +1492,32 @@ def has_self_receiver(fn_node: 'Node') -> bool:
                 return True
         break
     return False
+
+
+def has_visibility(fn_node: 'Node') -> bool:
+    return any(ch.type == "visibility_modifier" for ch in fn_node.named_children)
+
+
+def extract_param_names(fn_node: 'Node') -> tuple[str, ...]:
+    params = fn_node.child_by_field_name("parameters")
+    if params is None:
+        return ()
+    out: list[str] = []
+    idx = 0
+    for ch in params.named_children:
+        if ch.type == "self_parameter":
+            continue
+        if ch.type != "parameter":
+            continue
+        pat = ch.child_by_field_name("pattern")
+        if pat is not None and node_text(pat) == "self":
+            continue
+        if pat is not None and pat.type == "identifier":
+            out.append(node_text(pat))
+        else:
+            out.append(f"__arg{idx}")
+        idx += 1
+    return tuple(out)
 
 
 def extract_root_var(recv: 'Node', wrapper_field: str | None) -> str | None:

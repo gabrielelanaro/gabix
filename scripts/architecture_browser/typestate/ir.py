@@ -172,12 +172,20 @@ class Switch:
 
 
 @dataclass(frozen=True)
+class Call:
+    callee: str
+    args: tuple[Expr, ...]
+    ok_bb: str
+    err_bb: str
+
+
+@dataclass(frozen=True)
 class Return:
     kind: str  # "accept", "reject", "bool_expr", "ctor"
     expr: Expr | None = None
 
 
-Term = Goto | Branch | Switch | Return
+Term = Goto | Branch | Switch | Call | Return
 
 
 @dataclass(frozen=True)
@@ -203,6 +211,8 @@ class MethodIR:
     is_ctor: bool
     blocks: dict[str, BasicBlock]
     entry: str = "bb0"
+    visibility: str = "public"
+    params: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

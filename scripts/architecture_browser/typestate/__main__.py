@@ -10,6 +10,7 @@ from .ir import (
     AssignLocal,
     AxisSet,
     Branch,
+    Call,
     ConstVal,
     CtorVal,
     EqExpr,
@@ -80,8 +81,9 @@ def scan_workspace(target: Path) -> int:
     )
 
     scanned = 0
-    reducible: list[ScanEntry] = []
-    internal_fsms: list[ScanEntry] = []
+    public_splits: list[ScanEntry] = []
+    sumtype_narrowing: list[ScanEntry] = []
+    other_fsms: list[ScanEntry] = []
     complement_only: list[ScanEntry] = []
 
     for path in files:
@@ -93,65 +95,96 @@ def scan_workspace(target: Path) -> int:
             res = analyze_program(prog)
             entry = ScanEntry(path=path, line=line, struct_name=sname, method_count=mcount, result=res)
             if len(res.types) > 1:
-                reducible.append(entry)
+                if len(res.public_sccs) > 1:
+                    public_splits.append(entry)
+                elif has_narrowed_fields(res):
+                    sumtype_narrowing.append(entry)
+                else:
+                    other_fsms.append(entry)
             elif is_internal_fsm(res):
-                internal_fsms.append(entry)
+                if has_enum_and_parallel_options(res):
+                    sumtype_narrowing.append(entry)
+                else:
+                    other_fsms.append(entry)
             elif res.complements:
                 complement_only.append(entry)
 
     print(f"=== Workspace Typestate Scan: {scanned} multi-method structs across {len(files)} Rust files ===\n")
 
-    print(f"1. Reducible Public Typestates (|Q(T)| > 1): {len(reducible)}")
-    for e in sorted(reducible, key=lambda x: (-len(x.result.types), -x.method_count)):
-        res = e.result
-        prog = res.program
-        strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
-        print(f"  * {e.path}:{e.line} {e.struct_name} ({e.method_count} methods -> {len(res.types)} types)")
-        print(f"      strict axes: {list(res.strict_axes)}, strict transitions: {strict_m}")
-        for t in res.types:
-            trans = [f"{m}->T{dst[0]}" if len(dst) == 1 else f"{m}->{list(dst)}" for m, dst in t.transitions]
-            dn = [f"{fp.name}:{fp.status}({fp.projected_type})" for fp in t.fields if fp.status in {"dropped", "narrowed"}]
-            print(f"      Type{t.id}: ctors={list(t.ctors)} trans={trans} methods={list(t.methods)} {dn}")
-        if res.complements:
-            exact = [f"{c.left} ⊥ {c.right}" for c in res.complements if c.exhaustive]
-            if exact:
-                print(f"      exact complements: {exact}")
+    print(f"1. Public Typestate Splits (|Q(T)| > 1, multiple SCCs): {len(public_splits)}")
+    for e in sorted(public_splits, key=lambda x: (-len(x.result.types), -x.method_count, str(x.path))):
+        print_typestate_entry(e)
 
-    print(f"\n2. Internal State Machines (|Q(T)| = 1, active lifecycle/enum axes): {len(internal_fsms)}")
-    for e in sorted(internal_fsms, key=lambda x: (-x.method_count, str(x.path))):
-        res = e.result
-        prog = res.program
-        strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
-        all_fields = [fp for fs in prog.variant_fields.values() for fp in fs]
-        parallel_opts = [f"{fp.name}: {fp.type_name}" for fp in all_fields if fp.option_inner is not None]
-        enum_axes = [
-            f"{a} ({prog.axis_domains[a]})"
-            for a in sorted(set(res.lifecycle_axes) | set(res.guard_only_axes))
-            if prog.axis_domains.get(a) not in {None, "Option", "bool"}
-        ]
-        print(
-            f"  - {e.path}:{e.line} {e.struct_name} ({e.method_count} methods): "
-            f"strict_axes={list(res.strict_axes)}, strict_transitions={strict_m}, ext_edges={len(res.external_edges)}"
-        )
-        if enum_axes:
-            print(f"      enum axes: {enum_axes}")
-        if res.lifecycle_axes or res.guard_only_axes:
-            print(f"      lifecycle={list(res.lifecycle_axes)}, guard_only={list(res.guard_only_axes)}")
-        if parallel_opts and res.program.state_type not in res.program.domains:
-            print(f"      parallel Option fields: {parallel_opts}")
-        if res.complements:
-            c_strs = [
-                f"{c.left}⊥{c.right}({'exact' if c.exhaustive else 'disjoint'})"
-                for c in res.complements
-            ]
-            print(f"      guard pairs: {c_strs}")
+    print(f"\n2. Internal Sum-Type Narrowing Candidates: {len(sumtype_narrowing)}")
+    for e in sorted(sumtype_narrowing, key=lambda x: (-len(x.result.types), -x.method_count, str(x.path))):
+        if len(e.result.types) > 1:
+            print_typestate_entry(e)
+        else:
+            print_single_fsm_entry(e)
+
+    print(f"\n3. Other Internal FSMs (Already Narrowed / No Parallel Option Split): {len(other_fsms)}")
+    for e in sorted(other_fsms, key=lambda x: (-len(x.result.types), -x.method_count, str(x.path))):
+        if len(e.result.types) > 1:
+            print_typestate_entry(e)
+        else:
+            print_single_fsm_entry(e)
 
     if complement_only:
-        print(f"\n3. Guard-Only Disjoint Pairs: {len(complement_only)}")
+        print(f"\n4. Guard-Only Disjoint Pairs: {len(complement_only)}")
         for e in complement_only:
             c_strs = [f"{c.left}⊥{c.right}" for c in e.result.complements]
             print(f"  - {e.path}:{e.line} {e.struct_name}: {c_strs}")
     return 0
+
+
+def print_typestate_entry(e: ScanEntry) -> None:
+    res = e.result
+    pub_count = sum(1 for m in res.program.methods if m.actor == "caller" and m.visibility == "public")
+    strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
+    scc_tag = "1 cyclic SCC" if len(res.public_sccs) == 1 else f"{len(res.public_sccs)} SCCs"
+    print(
+        f"  * {e.path}:{e.line} {e.struct_name} ({pub_count}/{e.method_count} pub/total methods -> "
+        f"{len(res.types)} types, {scc_tag})"
+    )
+    print(f"      strict axes: {list(res.strict_axes)}, strict transitions: {strict_m}")
+    for t in res.types:
+        trans = [f"{m}->T{dst[0]}" if len(dst) == 1 else f"{m}->{list(dst)}" for m, dst in t.transitions]
+        dn = [f"{fp.name}:{fp.status}({fp.projected_type})" for fp in t.fields if fp.status in {"dropped", "narrowed"}]
+        print(f"      Type{t.id}: ctors={list(t.ctors)} trans={trans} methods={list(t.methods)} {dn}")
+    if res.complements:
+        exact = [f"{c.left} ⊥ {c.right}" for c in res.complements if c.exhaustive]
+        if exact:
+            print(f"      exact complements: {exact}")
+
+
+def print_single_fsm_entry(e: ScanEntry) -> None:
+    res = e.result
+    prog = res.program
+    pub_count = sum(1 for m in prog.methods if m.actor == "caller" and m.visibility == "public")
+    strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
+    all_fields = [fp for fs in prog.variant_fields.values() for fp in fs]
+    parallel_opts = [f"{fp.name}: {fp.type_name}" for fp in all_fields if fp.option_inner is not None]
+    enum_axes = [
+        f"{a} ({prog.axis_domains[a]})"
+        for a in sorted(set(res.lifecycle_axes) | set(res.guard_only_axes))
+        if prog.axis_domains.get(a) not in {None, "Option", "bool"}
+    ]
+    print(
+        f"  - {e.path}:{e.line} {e.struct_name} ({pub_count}/{e.method_count} pub/total methods): "
+        f"strict_axes={list(res.strict_axes)}, strict_transitions={strict_m}, ext_edges={len(res.external_edges)}"
+    )
+    if enum_axes:
+        print(f"      enum axes: {enum_axes}")
+    if res.lifecycle_axes or res.guard_only_axes:
+        print(f"      lifecycle={list(res.lifecycle_axes)}, guard_only={list(res.guard_only_axes)}")
+    if parallel_opts and prog.state_type not in prog.domains:
+        print(f"      parallel Option fields: {parallel_opts}")
+    if res.complements:
+        c_strs = [
+            f"{c.left}⊥{c.right}({'exact' if c.exhaustive else 'disjoint'})"
+            for c in res.complements
+        ]
+        print(f"      guard pairs: {c_strs}")
 
 
 def find_multi_method_structs(root: 'Node') -> list[tuple[str, int, int]]:
@@ -189,6 +222,26 @@ def find_multi_method_structs(root: 'Node') -> list[tuple[str, int, int]]:
     return out
 
 
+def has_narrowed_fields(res: QuotientResult) -> bool:
+    return any(fp.status in {"dropped", "narrowed"} for t in res.types for fp in t.fields)
+
+
+def has_enum_and_parallel_options(res: QuotientResult) -> bool:
+    prog = res.program
+    if prog.state_type in prog.domains:
+        return False
+    has_enum_axis = any(
+        prog.axis_domains.get(a) not in {None, "Option", "bool"}
+        for a in set(res.lifecycle_axes) | set(res.guard_only_axes)
+    )
+    has_parallel_opt = any(
+        fp.option_inner is not None
+        for fs in prog.variant_fields.values()
+        for fp in fs
+    )
+    return has_enum_axis and has_parallel_opt
+
+
 def is_internal_fsm(res: QuotientResult) -> bool:
     if res.strict_axes:
         return True
@@ -205,7 +258,8 @@ def is_internal_fsm(res: QuotientResult) -> bool:
 def print_ir(program: Program) -> None:
     print(f"=== Lowered GS-CFG IR: {program.target} (state={program.state_type}) ===")
     for m in program.methods:
-        print(f"fn {m.owner}::{m.name} [actor={m.actor}, ctor={m.is_ctor}]")
+        params_str = ", ".join(m.params)
+        print(f"fn {m.owner}::{m.name}({params_str}) [actor={m.actor}, vis={m.visibility}, ctor={m.is_ctor}]")
         for label, bb in m.blocks.items():
             print(f"  {label}:")
             for st in bb.stmts:
@@ -222,6 +276,9 @@ def print_ir(program: Program) -> None:
                 print(f"    if {fmt_expr(term.cond)} then {term.true_bb} else {term.false_bb}")
             elif isinstance(term, Switch):
                 print(f"    switch {fmt_expr(term.scrutinee)}")
+            elif isinstance(term, Call):
+                args_str = ", ".join(fmt_expr(a) for a in term.args)
+                print(f"    call {term.callee}({args_str}) -> ok:{term.ok_bb} err:{term.err_bb}")
             elif isinstance(term, Return):
                 extra = f" ({fmt_expr(term.expr)})" if term.expr is not None else ""
                 print(f"    return {term.kind}{extra}")
@@ -251,6 +308,9 @@ def print_report(res: QuotientResult) -> None:
             for idx, (c, w) in enumerate(ms.paths):
                 q_part = f" => Q: {fmt_cube(w, prog)}" if w else ""
                 print(f"      path {idx}: P: {fmt_cube(c, prog)}{q_part}")
+    inlined = [m.name for m in prog.methods if m.actor == "caller" and m.visibility == "private"]
+    if inlined:
+        print(f"\n  (inlined private helpers: {inlined})")
 
     print("\n2. Automatic 3-Way Axis Classification")
     print(f"  Lifecycle  (guarded ∩ mutated): {list(res.lifecycle_axes)}")
@@ -270,7 +330,11 @@ def print_report(res: QuotientResult) -> None:
             q_str = fmt_cube(ms.paths[0][1], prog) if ms.paths else "⊤"
             print(f"  [ext ctor] {ms.name}: Q = {q_str}")
 
-    print(f"\n5. Contracted Public Typestate Types ({len(res.types)} types)")
+    if len(res.types) > 1:
+        scc_note = ", cyclic internal FSM, 1 SCC" if len(res.public_sccs) == 1 else f", {len(res.public_sccs)} SCCs"
+    else:
+        scc_note = ""
+    print(f"\n5. Contracted Public Typestate Types ({len(res.types)} types{scc_note})")
     for node in res.types:
         print(f"\n  Type{node.id} ({fmt_type_label(node, res)}):")
         if node.ctors:
