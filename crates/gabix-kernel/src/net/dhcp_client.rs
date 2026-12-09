@@ -53,20 +53,42 @@ pub struct DhcpStatus {
     pub discovery_reason: &'static str,
 }
 
+#[derive(Clone, Copy)]
+struct ActiveLease {
+    lease: DhcpLease,
+    server_mac: [u8; 6],
+    renew_at: u64,
+    rebind_at: u64,
+    expires_at: u64,
+}
+
+enum Phase {
+    Selecting {
+        next_retry: u64,
+        retry_delay: u64,
+    },
+    Requesting {
+        offer: DhcpOffer,
+        next_retry: u64,
+        retry_delay: u64,
+    },
+    Bound(ActiveLease),
+    Renewing {
+        active: ActiveLease,
+        next_retry: u64,
+    },
+    Rebinding {
+        active: ActiveLease,
+        next_retry: u64,
+    },
+}
+
 pub struct DhcpSession {
     interface: NetworkInterface,
     mdns: crate::net::mdns::Host,
     client: DhcpClient,
-    offer: Option<DhcpOffer>,
-    lease: Option<DhcpLease>,
-    state: LeaseState,
-    server_mac: [u8; 6],
+    phase: Phase,
     now: u64,
-    next_retry: u64,
-    retry_delay: u64,
-    renew_at: u64,
-    rebind_at: u64,
-    expires_at: u64,
     attempts: u32,
     tx_failures: u32,
     received_frames: u32,
@@ -81,16 +103,11 @@ impl DhcpSession {
             interface: NetworkInterface::new(mac, UNSPECIFIED_IP),
             mdns: crate::net::mdns::Host::new(),
             client: DhcpClient::new(mac, transaction_id),
-            offer: None,
-            lease: None,
-            state: LeaseState::Selecting,
-            server_mac: [0; 6],
+            phase: Phase::Selecting {
+                next_retry: 0,
+                retry_delay: INITIAL_RETRY_SECONDS,
+            },
             now: 0,
-            next_retry: 0,
-            retry_delay: INITIAL_RETRY_SECONDS,
-            renew_at: 0,
-            rebind_at: 0,
-            expires_at: 0,
             attempts: 0,
             tx_failures: 0,
             received_frames: 0,
@@ -105,68 +122,114 @@ impl DhcpSession {
     /// indefinitely; expiry removes the old address before another discovery.
     pub fn poll(&mut self, device: &mut impl FrameDevice, now: u64, link_up: bool) {
         self.now = now;
-        if self.is_configured() && now >= self.expires_at {
-            self.restart("lease expired");
+        if let Some(active) = self.phase.active_lease() {
+            if now >= active.expires_at {
+                self.restart("lease expired");
+            }
         }
         if !link_up {
             return;
         }
-        if self.is_configured() {
-            let state = if now >= self.rebind_at {
-                LeaseState::Rebinding
-            } else if now >= self.renew_at {
-                LeaseState::Renewing
-            } else {
-                LeaseState::Bound
-            };
-            if state != self.state {
-                self.state = state;
-                self.next_retry = now;
-            }
-            if self.state == LeaseState::Bound {
-                return;
-            }
-        }
-        if now < self.next_retry {
-            return;
-        }
-        let sent = match self.state {
-            LeaseState::Selecting => self.send_discover(device),
-            LeaseState::Requesting => self
-                .offer
-                .is_some_and(|offer| self.send_dhcp(device, &self.client.request(offer))),
-            LeaseState::Renewing | LeaseState::Rebinding => {
-                let source = self.address();
-                let (mac, ip) = if self.state == LeaseState::Renewing {
-                    (self.server_mac, self.lease.unwrap().server)
+        match self.phase {
+            Phase::Bound(active) => {
+                if now >= active.rebind_at {
+                    self.phase = Phase::Rebinding {
+                        active,
+                        next_retry: now,
+                    };
+                } else if now >= active.renew_at {
+                    self.phase = Phase::Renewing {
+                        active,
+                        next_retry: now,
+                    };
                 } else {
-                    (BROADCAST_MAC, BROADCAST_IP)
-                };
-                self.send_dhcp_to(device, source, mac, ip, &self.client.renewal(source))
+                    return;
+                }
             }
-            LeaseState::Bound => return,
+            Phase::Renewing { active, .. } if now >= active.rebind_at => {
+                self.phase = Phase::Rebinding {
+                    active,
+                    next_retry: now,
+                };
+            }
+            _ => {}
+        }
+        let sent = match self.phase {
+            Phase::Selecting { next_retry, .. } => {
+                if now < next_retry {
+                    return;
+                }
+                self.send_discover(device)
+            }
+            Phase::Requesting {
+                offer, next_retry, ..
+            } => {
+                if now < next_retry {
+                    return;
+                }
+                self.send_dhcp(device, &self.client.request(offer))
+            }
+            Phase::Renewing { active, next_retry } => {
+                if now < next_retry {
+                    return;
+                }
+                let source = self.address();
+                self.send_dhcp_to(
+                    device,
+                    source,
+                    active.server_mac,
+                    active.lease.server,
+                    &self.client.renewal(source),
+                )
+            }
+            Phase::Rebinding { next_retry, .. } => {
+                if now < next_retry {
+                    return;
+                }
+                let source = self.address();
+                self.send_dhcp_to(
+                    device,
+                    source,
+                    BROADCAST_MAC,
+                    BROADCAST_IP,
+                    &self.client.renewal(source),
+                )
+            }
+            Phase::Bound(_) => return,
         };
         self.attempts = self.attempts.saturating_add(1);
         if !sent {
             self.tx_failures = self.tx_failures.saturating_add(1);
         }
-        if matches!(self.state, LeaseState::Renewing | LeaseState::Rebinding) {
-            let deadline = if self.state == LeaseState::Renewing {
-                self.rebind_at
-            } else {
-                self.expires_at
-            };
-            self.next_retry =
-                now + ((deadline.saturating_sub(now)) / 2).max(MIN_LEASE_RETRY_SECONDS);
-        } else {
-            self.next_retry = now + self.retry_delay;
-            self.retry_delay = (self.retry_delay * 2).min(MAX_DISCOVERY_RETRY_SECONDS);
-            // An unanswered REQUEST must eventually allow another server's offer.
-            if self.state == LeaseState::Requesting
-                && self.retry_delay == MAX_DISCOVERY_RETRY_SECONDS
-            {
-                self.restart("request timed out");
+        match &mut self.phase {
+            Phase::Renewing { active, next_retry } => {
+                *next_retry =
+                    now + ((active.rebind_at.saturating_sub(now)) / 2).max(MIN_LEASE_RETRY_SECONDS);
             }
+            Phase::Rebinding { active, next_retry } => {
+                *next_retry = now
+                    + ((active.expires_at.saturating_sub(now)) / 2).max(MIN_LEASE_RETRY_SECONDS);
+            }
+            Phase::Selecting {
+                next_retry,
+                retry_delay,
+            } => {
+                *next_retry = now + *retry_delay;
+                *retry_delay = (*retry_delay * 2).min(MAX_DISCOVERY_RETRY_SECONDS);
+            }
+            Phase::Requesting {
+                next_retry,
+                retry_delay,
+                ..
+            } => {
+                *next_retry = now + *retry_delay;
+                *retry_delay = (*retry_delay * 2).min(MAX_DISCOVERY_RETRY_SECONDS);
+                // An unanswered REQUEST must eventually allow another server's offer.
+                if *retry_delay == MAX_DISCOVERY_RETRY_SECONDS {
+                    self.restart("request timed out");
+                }
+            }
+            Phase::Bound(_) => {}
         }
     }
 
@@ -192,18 +255,19 @@ impl DhcpSession {
             return NetworkEvent::None;
         }
         match self.client.parse_reply(datagram.payload) {
-            Some(DhcpReply::Offer(offer)) if self.state == LeaseState::Selecting => {
-                self.offer = Some(offer);
-                self.state = LeaseState::Requesting;
-                self.retry_delay = INITIAL_RETRY_SECONDS;
-                self.next_retry = self.now + INITIAL_RETRY_SECONDS;
+            Some(DhcpReply::Offer(offer)) if matches!(self.phase, Phase::Selecting { .. }) => {
+                self.phase = Phase::Requesting {
+                    offer,
+                    next_retry: self.now + INITIAL_RETRY_SECONDS,
+                    retry_delay: INITIAL_RETRY_SECONDS,
+                };
                 self.attempts = self.attempts.saturating_add(1);
                 if !self.send_dhcp(device, &self.client.request(offer)) {
                     self.tx_failures = self.tx_failures.saturating_add(1);
                 }
             }
             Some(DhcpReply::Nak { server })
-                if self.state != LeaseState::Selecting && self.server_matches(server) =>
+                if !matches!(self.phase, Phase::Selecting { .. }) && self.server_matches(server) =>
             {
                 self.restart("server rejected lease");
             }
@@ -217,28 +281,27 @@ impl DhcpSession {
 
     pub fn restart(&mut self, reason: &'static str) {
         self.discovery_reason = reason;
-        self.renew_at = 0;
-        self.rebind_at = 0;
-        self.expires_at = 0;
         if self.is_configured() {
             self.lease_losses = self.lease_losses.saturating_add(1);
         }
         self.interface.configure(UNSPECIFIED_IP);
         self.client.restart();
-        self.offer = None;
-        self.lease = None;
-        self.state = LeaseState::Selecting;
-        self.next_retry = self.now;
-        self.retry_delay = INITIAL_RETRY_SECONDS;
+        self.phase = Phase::Selecting {
+            next_retry: self.now,
+            retry_delay: INITIAL_RETRY_SECONDS,
+        };
     }
 
     pub fn status(&self) -> DhcpStatus {
+        let active = self.phase.active_lease();
         DhcpStatus {
             address: self.address(),
             mac: self.interface.mac_address(),
-            lease: self.lease,
-            state: self.state,
-            lease_remaining_seconds: self.expires_at.saturating_sub(self.now),
+            lease: active.map(|active| active.lease),
+            state: self.phase.state(),
+            lease_remaining_seconds: active
+                .map(|active| active.expires_at.saturating_sub(self.now))
+                .unwrap_or(0),
             attempts: self.attempts,
             tx_failures: self.tx_failures,
             received_frames: self.received_frames,
@@ -249,12 +312,10 @@ impl DhcpSession {
     }
 
     fn accept_lease(&mut self, lease: DhcpLease, server_mac: [u8; 6]) -> NetworkEvent {
-        let expected = if self.state == LeaseState::Requesting {
-            self.offer.map(|o| o.address)
-        } else if matches!(self.state, LeaseState::Renewing | LeaseState::Rebinding) {
-            Some(self.address())
-        } else {
-            None
+        let expected = match self.phase {
+            Phase::Requesting { offer, .. } => Some(offer.address),
+            Phase::Renewing { .. } | Phase::Rebinding { .. } => Some(self.address()),
+            Phase::Selecting { .. } | Phase::Bound(_) => None,
         };
         let Some(address) = lease
             .address(self.address())
@@ -264,14 +325,14 @@ impl DhcpSession {
             return NetworkEvent::None;
         };
         let (renewal, rebinding) = lease.renewal_delays();
-        self.renew_at = self.now + renewal;
-        self.rebind_at = self.now + rebinding;
-        self.expires_at = self.now + u64::from(lease.lease_seconds);
-        self.server_mac = server_mac;
         self.interface.configure(address);
-        self.lease = Some(lease);
-        self.offer = None;
-        self.state = LeaseState::Bound;
+        self.phase = Phase::Bound(ActiveLease {
+            lease,
+            server_mac,
+            renew_at: self.now + renewal,
+            rebind_at: self.now + rebinding,
+            expires_at: self.now + u64::from(lease.lease_seconds),
+        });
         NetworkEvent::Configured
     }
 
@@ -289,11 +350,12 @@ impl DhcpSession {
     }
 
     fn server_matches(&self, server: [u8; 4]) -> bool {
-        let selected = self
-            .offer
-            .map(|offer| offer.server)
-            .or(self.lease.map(|lease| lease.server));
-        self.state == LeaseState::Rebinding || selected == Some(server)
+        match self.phase {
+            Phase::Selecting { .. } => false,
+            Phase::Requesting { offer, .. } => offer.server == server,
+            Phase::Bound(active) | Phase::Renewing { active, .. } => active.lease.server == server,
+            Phase::Rebinding { .. } => true,
+        }
     }
 
     pub fn interface(&self) -> &NetworkInterface {
@@ -326,5 +388,26 @@ impl DhcpSession {
             )
             .map(|n| device.transmit(&frame[..n]))
             .unwrap_or(false)
+    }
+}
+
+impl Phase {
+    fn state(&self) -> LeaseState {
+        match self {
+            Self::Selecting { .. } => LeaseState::Selecting,
+            Self::Requesting { .. } => LeaseState::Requesting,
+            Self::Bound(_) => LeaseState::Bound,
+            Self::Renewing { .. } => LeaseState::Renewing,
+            Self::Rebinding { .. } => LeaseState::Rebinding,
+        }
+    }
+
+    fn active_lease(&self) -> Option<ActiveLease> {
+        match self {
+            Self::Bound(active)
+            | Self::Renewing { active, .. }
+            | Self::Rebinding { active, .. } => Some(*active),
+            Self::Selecting { .. } | Self::Requesting { .. } => None,
+        }
     }
 }
