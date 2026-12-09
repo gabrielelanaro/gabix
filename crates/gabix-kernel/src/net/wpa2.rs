@@ -78,15 +78,10 @@ enum RsnRequirement {
     Optional,
 }
 
+#[derive(Clone, Copy)]
 struct GroupKey {
     id: u8,
     bytes: [u8; 16],
-}
-
-#[derive(Clone, Copy)]
-enum ReplyNonce {
-    Station,
-    Zero,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,26 +108,29 @@ pub struct Reply {
     pub install: Option<InstalledKeys>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     AwaitMessage1,
-    AwaitMessage3,
-    Established,
+    AwaitMessage3 {
+        ap_nonce: [u8; 32],
+        // Pairwise transient key: authentication, key unwrap, and unicast keys.
+        ptk: [u8; PAIRWISE_KEY_BYTES],
+        replay: u64,
+    },
+    Established {
+        ap_nonce: [u8; 32],
+        ptk: [u8; PAIRWISE_KEY_BYTES],
+        replay: u64,
+        message3_mic: [u8; HANDSHAKE_MIC_BYTES],
+        group_mic: Option<[u8; HANDSHAKE_MIC_BYTES]>,
+        current_group: GroupKey,
+    },
 }
 
 pub struct Supplicant {
     pmk: [u8; 32],
-    pmk_confirmed: bool,
     station: [u8; 6],
     access_point: [u8; 6],
     station_nonce: [u8; 32],
-    ap_nonce: [u8; 32],
-    // Pairwise transient key: authentication, key unwrap, and unicast keys.
-    ptk: [u8; PAIRWISE_KEY_BYTES],
-    replay: u64,
-    message3_mic: [u8; HANDSHAKE_MIC_BYTES],
-    group_mic: Option<[u8; HANDSHAKE_MIC_BYTES]>,
-    current_group: Option<(u8, [u8; 16])>,
     state: State,
 }
 
@@ -145,21 +143,14 @@ impl Supplicant {
     ) -> Self {
         Self {
             pmk,
-            pmk_confirmed: false,
             station,
             access_point,
             station_nonce,
-            ap_nonce: [0; 32],
-            ptk: [0; PAIRWISE_KEY_BYTES],
-            replay: 0,
-            message3_mic: [0; HANDSHAKE_MIC_BYTES],
-            group_mic: None,
-            current_group: None,
             state: State::AwaitMessage1,
         }
     }
     pub fn established(&self) -> bool {
-        self.state == State::Established
+        matches!(self.state, State::Established { .. })
     }
 
     /// Process an EAPOL packet after the caller checks its source BSSID.
@@ -200,7 +191,7 @@ impl Supplicant {
     }
 
     fn message1(&mut self, packet: &[u8], replay: u64, out: &mut [u8]) -> Result<Reply, Error> {
-        if self.state == State::Established {
+        if matches!(self.state, State::Established { .. }) {
             return Err(Error::Replay);
         }
         // Some access points include PMKID in message 1. It lets us verify
@@ -224,40 +215,63 @@ impl Supplicant {
                 mac.update(&self.station);
                 mac.verify_truncated_left(&ie[PMKID])
                     .map_err(|_| Error::PmkMismatch)?;
-                self.pmk_confirmed = true;
             }
             data = &data[ELEMENT_HEADER_BYTES + length..];
         }
         if packet[NONCE].iter().all(|b| *b == 0) {
             return Err(Error::Nonce);
         }
-        if self.state == State::AwaitMessage3 {
-            if replay < self.replay {
-                return Err(Error::Replay);
+        let length = match &mut self.state {
+            State::AwaitMessage3 {
+                ap_nonce,
+                ptk,
+                replay: last_replay,
+            } => {
+                if replay < *last_replay {
+                    return Err(Error::Replay);
+                }
+                if packet[NONCE] != *ap_nonce {
+                    return Err(Error::Nonce);
+                }
+                let length = reply(
+                    ptk,
+                    out,
+                    packet[0],
+                    PAIRWISE_MESSAGE_2,
+                    replay,
+                    Some(&self.station_nonce),
+                    &RSN,
+                )?;
+                *last_replay = replay;
+                length
             }
-            if packet[NONCE] != self.ap_nonce {
-                return Err(Error::Nonce);
+            State::AwaitMessage1 => {
+                let ap_nonce: [u8; 32] = packet[NONCE].try_into().unwrap();
+                let ptk = derive_ptk(
+                    &self.pmk,
+                    self.station,
+                    self.access_point,
+                    self.station_nonce,
+                    ap_nonce,
+                );
+                let length = reply(
+                    &ptk,
+                    out,
+                    packet[0],
+                    PAIRWISE_MESSAGE_2,
+                    replay,
+                    Some(&self.station_nonce),
+                    &RSN,
+                )?;
+                self.state = State::AwaitMessage3 {
+                    ap_nonce,
+                    ptk,
+                    replay,
+                };
+                length
             }
-        } else {
-            self.ap_nonce.copy_from_slice(&packet[NONCE]);
-            self.ptk = derive_ptk(
-                &self.pmk,
-                self.station,
-                self.access_point,
-                self.station_nonce,
-                self.ap_nonce,
-            );
-        }
-        let length = self.reply(
-            out,
-            packet[0],
-            PAIRWISE_MESSAGE_2,
-            replay,
-            ReplyNonce::Station,
-            &RSN,
-        )?;
-        self.replay = replay;
-        self.state = State::AwaitMessage3;
+            State::Established { .. } => return Err(Error::Replay),
+        };
         Ok(Reply {
             length,
             install: None,
@@ -265,64 +279,67 @@ impl Supplicant {
     }
 
     fn message3(&mut self, packet: &[u8], replay: u64, out: &mut [u8]) -> Result<Reply, Error> {
-        if self.state == State::AwaitMessage1 {
-            return Err(Error::Replay);
-        }
-        if packet[NONCE] != self.ap_nonce {
-            return Err(Error::Nonce);
-        }
-        verify_mic(&self.ptk[MESSAGE_AUTHENTICATION_KEY], packet)?;
-        if self.state == State::Established {
-            if replay != self.replay || packet[MIC] != self.message3_mic {
-                return Err(Error::Replay);
+        match &self.state {
+            State::AwaitMessage1 => Err(Error::Replay),
+            State::Established {
+                ap_nonce,
+                ptk,
+                replay: last_replay,
+                message3_mic,
+                ..
+            } => {
+                if packet[NONCE] != *ap_nonce {
+                    return Err(Error::Nonce);
+                }
+                verify_mic(&ptk[MESSAGE_AUTHENTICATION_KEY], packet)?;
+                if replay != *last_replay || packet[MIC] != *message3_mic {
+                    return Err(Error::Replay);
+                }
+                Ok(Reply {
+                    length: reply(ptk, out, packet[0], PAIRWISE_MESSAGE_4, replay, None, &[])?,
+                    install: None,
+                })
             }
-            return Ok(Reply {
-                length: self.reply(
-                    out,
-                    packet[0],
-                    PAIRWISE_MESSAGE_4,
+            State::AwaitMessage3 {
+                ap_nonce,
+                ptk,
+                replay: last_replay,
+            } => {
+                if packet[NONCE] != *ap_nonce {
+                    return Err(Error::Nonce);
+                }
+                verify_mic(&ptk[MESSAGE_AUTHENTICATION_KEY], packet)?;
+                if replay <= *last_replay {
+                    return Err(Error::Replay);
+                }
+                let mut unwrapped = [0u8; 512];
+                let length = unwrap_key(
+                    &ptk[KEY_ENCRYPTION_KEY],
+                    &packet[KEY_DATA_OFFSET..],
+                    &mut unwrapped,
+                )?;
+                let current_group = parse_key_data(&unwrapped[..length], RsnRequirement::Required)?;
+                let keys = InstalledKeys {
+                    pairwise: Some(ptk[UNICAST_ENCRYPTION_KEY].try_into().unwrap()),
+                    group: current_group.bytes,
+                    group_id: current_group.id,
+                    group_receive_counter: packet[GROUP_RECEIVE_COUNTER].try_into().unwrap(),
+                };
+                let length = reply(ptk, out, packet[0], PAIRWISE_MESSAGE_4, replay, None, &[])?;
+                self.state = State::Established {
+                    ap_nonce: *ap_nonce,
+                    ptk: *ptk,
                     replay,
-                    ReplyNonce::Zero,
-                    &[],
-                )?,
-                install: None,
-            });
+                    message3_mic: packet[MIC].try_into().unwrap(),
+                    group_mic: None,
+                    current_group,
+                };
+                Ok(Reply {
+                    length,
+                    install: Some(keys),
+                })
+            }
         }
-        if replay <= self.replay {
-            return Err(Error::Replay);
-        }
-        let mut unwrapped = [0u8; 512];
-        let length = unwrap_key(
-            &self.ptk[KEY_ENCRYPTION_KEY],
-            &packet[KEY_DATA_OFFSET..],
-            &mut unwrapped,
-        )?;
-        let GroupKey {
-            id: group_id,
-            bytes: group,
-        } = parse_key_data(&unwrapped[..length], RsnRequirement::Required)?;
-        let keys = InstalledKeys {
-            pairwise: Some(self.ptk[UNICAST_ENCRYPTION_KEY].try_into().unwrap()),
-            group,
-            group_id,
-            group_receive_counter: packet[GROUP_RECEIVE_COUNTER].try_into().unwrap(),
-        };
-        let length = self.reply(
-            out,
-            packet[0],
-            PAIRWISE_MESSAGE_4,
-            replay,
-            ReplyNonce::Zero,
-            &[],
-        )?;
-        self.message3_mic.copy_from_slice(&packet[MIC]);
-        self.current_group = Some((group_id, group));
-        self.replay = replay;
-        self.state = State::Established;
-        Ok(Reply {
-            length,
-            install: Some(keys),
-        })
     }
 
     /// Rotate the broadcast/multicast key while retaining the pairwise key.
@@ -333,93 +350,85 @@ impl Supplicant {
         replay: u64,
         out: &mut [u8],
     ) -> Result<Reply, Error> {
-        if self.state != State::Established || replay < self.replay {
+        let State::Established {
+            ptk,
+            replay: last_replay,
+            group_mic,
+            current_group,
+            ..
+        } = &mut self.state
+        else {
+            return Err(Error::Replay);
+        };
+        if replay < *last_replay {
             return Err(Error::Replay);
         }
-        verify_mic(&self.ptk[MESSAGE_AUTHENTICATION_KEY], packet)?;
-        if replay == self.replay {
-            if self.group_mic.as_ref().map(|mic| &mic[..]) != Some(&packet[MIC]) {
+        verify_mic(&ptk[MESSAGE_AUTHENTICATION_KEY], packet)?;
+        if replay == *last_replay {
+            if group_mic.as_ref().map(|mic| &mic[..]) != Some(&packet[MIC]) {
                 return Err(Error::Replay);
             }
             return Ok(Reply {
-                length: self.reply(
-                    out,
-                    packet[0],
-                    GROUP_MESSAGE_2,
-                    replay,
-                    ReplyNonce::Zero,
-                    &[],
-                )?,
+                length: reply(ptk, out, packet[0], GROUP_MESSAGE_2, replay, None, &[])?,
                 install: None,
             });
         }
         let mut unwrapped = [0u8; 512];
         let length = unwrap_key(
-            &self.ptk[KEY_ENCRYPTION_KEY],
+            &ptk[KEY_ENCRYPTION_KEY],
             &packet[KEY_DATA_OFFSET..],
             &mut unwrapped,
         )?;
-        let GroupKey {
-            id: group_id,
-            bytes: group,
-        } = parse_key_data(&unwrapped[..length], RsnRequirement::Optional)?;
+        let next_group = parse_key_data(&unwrapped[..length], RsnRequirement::Optional)?;
         // A repeated key with a fresh replay counter must preserve its PN state.
-        let install = match self.current_group {
-            Some((old_id, old_key)) if old_key == group => {
-                if old_id != group_id {
-                    return Err(Error::KeyData);
-                }
-                None
+        let install = if current_group.bytes == next_group.bytes {
+            if current_group.id != next_group.id {
+                return Err(Error::KeyData);
             }
-            _ => Some(InstalledKeys {
+            None
+        } else {
+            Some(InstalledKeys {
                 pairwise: None,
-                group,
-                group_id,
+                group: next_group.bytes,
+                group_id: next_group.id,
                 group_receive_counter: packet[GROUP_RECEIVE_COUNTER].try_into().unwrap(),
-            }),
+            })
         };
-        let length = self.reply(
-            out,
-            packet[0],
-            GROUP_MESSAGE_2,
-            replay,
-            ReplyNonce::Zero,
-            &[],
-        )?;
-        self.current_group = Some((group_id, group));
-        self.group_mic = Some(packet[MIC].try_into().unwrap());
-        self.replay = replay;
+        let length = reply(ptk, out, packet[0], GROUP_MESSAGE_2, replay, None, &[])?;
+        *current_group = next_group;
+        *group_mic = Some(packet[MIC].try_into().unwrap());
+        *last_replay = replay;
         Ok(Reply { length, install })
     }
+}
 
-    fn reply(
-        &self,
-        out: &mut [u8],
-        version: u8,
-        flags: u16,
-        replay: u64,
-        nonce: ReplyNonce,
-        data: &[u8],
-    ) -> Result<usize, Error> {
-        let length = KEY_DATA_OFFSET + data.len();
-        let out = out.get_mut(..length).ok_or(Error::Capacity)?;
-        // Message 2 sends our nonce; later acknowledgements keep this field zero.
-        out.fill(0);
-        out[0] = version;
-        out[1] = EAPOL_KEY_PACKET;
-        out[4] = RSN_KEY_DESCRIPTOR;
-        out[BODY_LENGTH].copy_from_slice(&((length - EAPOL_HEADER_BYTES) as u16).to_be_bytes());
-        out[KEY_INFORMATION].copy_from_slice(&flags.to_be_bytes());
-        out[REPLAY_COUNTER].copy_from_slice(&replay.to_be_bytes());
-        if matches!(nonce, ReplyNonce::Station) {
-            out[NONCE].copy_from_slice(&self.station_nonce);
-        }
-        out[KEY_DATA_LENGTH].copy_from_slice(&(data.len() as u16).to_be_bytes());
-        out[KEY_DATA_OFFSET..].copy_from_slice(data);
-        let mic = hmac_sha1(&self.ptk[MESSAGE_AUTHENTICATION_KEY], &[out]);
-        out[MIC].copy_from_slice(&mic[..HANDSHAKE_MIC_BYTES]);
-        Ok(length)
+fn reply(
+    ptk: &[u8; PAIRWISE_KEY_BYTES],
+    out: &mut [u8],
+    version: u8,
+    flags: u16,
+    replay: u64,
+    station_nonce: Option<&[u8; 32]>,
+    data: &[u8],
+) -> Result<usize, Error> {
+    let length = KEY_DATA_OFFSET + data.len();
+    let out = out.get_mut(..length).ok_or(Error::Capacity)?;
+    // Message 2 sends our nonce; later acknowledgements keep this field zero.
+    out.fill(0);
+    out[0] = version;
+    out[1] = EAPOL_KEY_PACKET;
+    out[4] = RSN_KEY_DESCRIPTOR;
+    out[BODY_LENGTH].copy_from_slice(&((length - EAPOL_HEADER_BYTES) as u16).to_be_bytes());
+    out[KEY_INFORMATION].copy_from_slice(&flags.to_be_bytes());
+    out[REPLAY_COUNTER].copy_from_slice(&replay.to_be_bytes());
+    if let Some(nonce) = station_nonce {
+        out[NONCE].copy_from_slice(nonce);
     }
+    out[KEY_DATA_LENGTH].copy_from_slice(&(data.len() as u16).to_be_bytes());
+    out[KEY_DATA_OFFSET..].copy_from_slice(data);
+    let mic = hmac_sha1(&ptk[MESSAGE_AUTHENTICATION_KEY], &[out]);
+    out[MIC].copy_from_slice(&mic[..HANDSHAKE_MIC_BYTES]);
+    Ok(length)
 }
 
 fn derive_ptk(
