@@ -185,7 +185,7 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
             if owner == schema.target_type:
                 ret_kind = classify_return_kind(item, schema.target_type)
                 is_self = has_self_receiver(item)
-                is_ctor = (not is_self) and (ret_kind == "ctor")
+                is_ctor = (not is_self) and returns_target(item, schema.target_type)
                 builder = CfgBuilder(schema, parser, root_var="self", is_ctor=is_ctor, ret_kind=ret_kind)
                 blocks = builder.lower_function(item)
                 methods.append(MethodIR(
@@ -349,6 +349,15 @@ class CfgBuilder:
 
         expr = self.lower_expr(node)
         if self.is_ctor:
+            if isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err":
+                self.finish_block(Return("reject"))
+                return
+            if isinstance(expr, ConstVal) and expr.domain == "Option" and expr.value == "None":
+                self.finish_block(Return("reject"))
+                return
+            if isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "None":
+                self.finish_block(Return("reject"))
+                return
             if isinstance(expr, CtorVal) and expr.domain == self.schema.state_type:
                 self.emit(WritePath("self", expr))
             self.finish_block(Return("ctor"))
@@ -1049,12 +1058,17 @@ class CfgBuilder:
                 v_node = ch.child_by_field_name("value")
                 if f_node is not None and v_node is not None:
                     fields.append((node_text(f_node), self.lower_expr(v_node)))
-        if strip_type_name(raw_name) in {self.schema.target_type, "Self"} and self.schema.wrapper_field is not None:
-            for fname, fexpr in fields:
-                if fname == self.schema.wrapper_field:
-                    if self.is_ctor:
-                        self.emit(WritePath("self", fexpr))
-                    return fexpr
+        if strip_type_name(raw_name) in {self.schema.target_type, "Self"}:
+            if self.schema.wrapper_field is not None:
+                for fname, fexpr in fields:
+                    if fname == self.schema.wrapper_field:
+                        if self.is_ctor:
+                            self.emit(WritePath("self", fexpr))
+                        return fexpr
+            elif self.is_ctor:
+                ctor = CtorVal(None, None, tuple(fields))
+                self.emit(WritePath("self", ctor))
+                return ctor
         if dom is not None and tag is not None:
             return CtorVal(dom, tag, tuple(fields))
         return CtorVal(None, None, tuple(fields))
@@ -1127,6 +1141,8 @@ class CfgBuilder:
             if self.match_lock_expr(node) is not None:
                 return "self"
             return None
+        if node.type == "self" and self.schema.wrapper_field is None and self.root_var == "self":
+            return "self"
         if node.type == "identifier":
             return self.aliases.get(node_text(node))
         if node.type == "field_expression":
@@ -1277,6 +1293,15 @@ def classify_return_kind(fn_node: 'Node', target_type: str) -> str:
     if base == target_type or base == "Self" or f"<{target_type}" in ret or "<Self" in ret:
         return "ctor"
     return "value"
+
+
+def returns_target(fn_node: 'Node', target_type: str) -> bool:
+    ret_node = fn_node.child_by_field_name("return_type")
+    if ret_node is None:
+        return False
+    ret = node_text(ret_node)
+    base = strip_type_name(ret)
+    return base == target_type or base == "Self" or f"<{target_type}" in ret or "<Self" in ret
 
 
 def has_self_receiver(fn_node: 'Node') -> bool:

@@ -1,7 +1,9 @@
 """CLI entry point for the GS-CFG typestate analyzer."""
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .ir import (
     AndExpr,
@@ -25,16 +27,35 @@ from .ir import (
     WritePath,
 )
 from .quotient import QuotientResult, TypestateNode, analyze_program
-from .rust_lower import lower_rust_file
+from .rust_lower import lower_rust_file, lower_rust_source, node_text, rust_parser, strip_type_name
+
+if TYPE_CHECKING:
+    from tree_sitter import Node
+
+
+@dataclass(frozen=True)
+class ScanEntry:
+    path: Path
+    line: int
+    struct_name: str
+    method_count: int
+    result: QuotientResult
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Analyze typestate splitting opportunities via GS-CFG IR")
-    parser.add_argument("path", type=Path, help="Source file path (e.g. tcp_socket.rs)")
-    parser.add_argument("--type", required=True, dest="target_type", help="Target struct/type name")
+    parser.add_argument("path", type=Path, help="Rust file or directory to analyze (e.g. tcp_socket.rs or crates/)")
+    parser.add_argument("--type", dest="target_type", help="Target struct/type name (required unless --scan)")
+    parser.add_argument("--scan", action="store_true", help="Scan all Rust files under path for refactoring candidates")
     parser.add_argument("--dump-ir", action="store_true", help="Print lowered GS-CFG IR blocks")
     parser.add_argument("--mermaid", action="store_true", help="Print Mermaid diagram of contracted types")
     args = parser.parse_args()
+
+    if args.scan:
+        return scan_workspace(args.path)
+
+    if not args.target_type:
+        parser.error("--type is required unless --scan is specified")
 
     program = lower_rust_file(args.path, args.target_type)
     result = analyze_program(program)
@@ -45,6 +66,140 @@ def main() -> int:
     if args.mermaid:
         print_mermaid(result)
     return 0
+
+
+def scan_workspace(target: Path) -> int:
+    parser = rust_parser()
+    if parser is None:
+        raise RuntimeError("tree_sitter_languages with 'rust' parser is required")
+
+    files = (
+        [target]
+        if target.is_file()
+        else sorted(p for p in target.rglob("*.rs") if "/tests/" not in p.as_posix())
+    )
+
+    scanned = 0
+    reducible: list[ScanEntry] = []
+    internal_fsms: list[ScanEntry] = []
+    complement_only: list[ScanEntry] = []
+
+    for path in files:
+        source = path.read_bytes()
+        tree = parser.parse(source)
+        for sname, line, mcount in find_multi_method_structs(tree.root_node):
+            scanned += 1
+            prog = lower_rust_source(source, sname)
+            res = analyze_program(prog)
+            entry = ScanEntry(path=path, line=line, struct_name=sname, method_count=mcount, result=res)
+            if len(res.types) > 1:
+                reducible.append(entry)
+            elif is_internal_fsm(res):
+                internal_fsms.append(entry)
+            elif res.complements:
+                complement_only.append(entry)
+
+    print(f"=== Workspace Typestate Scan: {scanned} multi-method structs across {len(files)} Rust files ===\n")
+
+    print(f"1. Reducible Public Typestates (|Q(T)| > 1): {len(reducible)}")
+    for e in sorted(reducible, key=lambda x: (-len(x.result.types), -x.method_count)):
+        res = e.result
+        prog = res.program
+        strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
+        print(f"  * {e.path}:{e.line} {e.struct_name} ({e.method_count} methods -> {len(res.types)} types)")
+        print(f"      strict axes: {list(res.strict_axes)}, strict transitions: {strict_m}")
+        for t in res.types:
+            trans = [f"{m}->T{dst[0]}" if len(dst) == 1 else f"{m}->{list(dst)}" for m, dst in t.transitions]
+            dn = [f"{fp.name}:{fp.status}({fp.projected_type})" for fp in t.fields if fp.status in {"dropped", "narrowed"}]
+            print(f"      Type{t.id}: ctors={list(t.ctors)} trans={trans} methods={list(t.methods)} {dn}")
+        if res.complements:
+            exact = [f"{c.left} ⊥ {c.right}" for c in res.complements if c.exhaustive]
+            if exact:
+                print(f"      exact complements: {exact}")
+
+    print(f"\n2. Internal State Machines (|Q(T)| = 1, active lifecycle/enum axes): {len(internal_fsms)}")
+    for e in sorted(internal_fsms, key=lambda x: (-x.method_count, str(x.path))):
+        res = e.result
+        prog = res.program
+        strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
+        all_fields = [fp for fs in prog.variant_fields.values() for fp in fs]
+        parallel_opts = [f"{fp.name}: {fp.type_name}" for fp in all_fields if fp.option_inner is not None]
+        enum_axes = [
+            f"{a} ({prog.axis_domains[a]})"
+            for a in sorted(set(res.lifecycle_axes) | set(res.guard_only_axes))
+            if prog.axis_domains.get(a) not in {None, "Option", "bool"}
+        ]
+        print(
+            f"  - {e.path}:{e.line} {e.struct_name} ({e.method_count} methods): "
+            f"strict_axes={list(res.strict_axes)}, strict_transitions={strict_m}, ext_edges={len(res.external_edges)}"
+        )
+        if enum_axes:
+            print(f"      enum axes: {enum_axes}")
+        if res.lifecycle_axes or res.guard_only_axes:
+            print(f"      lifecycle={list(res.lifecycle_axes)}, guard_only={list(res.guard_only_axes)}")
+        if parallel_opts and res.program.state_type not in res.program.domains:
+            print(f"      parallel Option fields: {parallel_opts}")
+        if res.complements:
+            c_strs = [
+                f"{c.left}⊥{c.right}({'exact' if c.exhaustive else 'disjoint'})"
+                for c in res.complements
+            ]
+            print(f"      guard pairs: {c_strs}")
+
+    if complement_only:
+        print(f"\n3. Guard-Only Disjoint Pairs: {len(complement_only)}")
+        for e in complement_only:
+            c_strs = [f"{c.left}⊥{c.right}" for c in e.result.complements]
+            print(f"  - {e.path}:{e.line} {e.struct_name}: {c_strs}")
+    return 0
+
+
+def find_multi_method_structs(root: 'Node') -> list[tuple[str, int, int]]:
+    structs: list[tuple[str, int]] = []
+    method_counts: dict[str, int] = {}
+
+    def visit(node: 'Node') -> None:
+        if node.type == "struct_item":
+            nm = node.child_by_field_name("name")
+            if nm is not None:
+                structs.append((node_text(nm), node.start_point[0] + 1))
+        elif node.type == "impl_item":
+            ty = node.child_by_field_name("type")
+            body = node.child_by_field_name("body")
+            if ty is not None and body is not None:
+                tname = strip_type_name(node_text(ty))
+                fns = [c for c in body.named_children if c.type == "function_item"]
+                method_counts[tname] = method_counts.get(tname, 0) + len(fns)
+        for ch in node.named_children:
+            if ch.type == "mod_item":
+                body = ch.child_by_field_name("body")
+                if body is not None:
+                    visit(body)
+
+    for top in root.named_children:
+        visit(top)
+
+    out: list[tuple[str, int, int]] = []
+    seen: set[str] = set()
+    for sname, line in structs:
+        count = method_counts.get(sname, 0)
+        if sname not in seen and count >= 2:
+            seen.add(sname)
+            out.append((sname, line, count))
+    return out
+
+
+def is_internal_fsm(res: QuotientResult) -> bool:
+    if res.strict_axes:
+        return True
+    prog = res.program
+    if prog.state_type in prog.domains:
+        return bool(res.lifecycle_axes or res.guard_only_axes)
+    for axis in set(res.lifecycle_axes) | set(res.guard_only_axes):
+        dname = prog.axis_domains.get(axis)
+        if dname is not None and dname not in {"Option", "bool"}:
+            return True
+    return False
 
 
 def print_ir(program: Program) -> None:
