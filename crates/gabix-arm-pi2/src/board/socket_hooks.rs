@@ -10,7 +10,7 @@ use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE
 use gabix_kernel::net::ipv4::{Ipv4Header, IPV4_HEADER_LEN};
 use gabix_kernel::net::stack::MAX_FRAME_LEN;
 use gabix_kernel::net::tcp::PROTOCOL_TCP;
-use gabix_kernel::net::tcp_socket::{Outbound, TcpSocket, TcpTable, MAX_SEND, RX_CAPACITY};
+use gabix_kernel::net::tcp_socket::{Outbound, TcpListener, TcpStream, TcpTable, MAX_SEND, RX_CAPACITY};
 use gabix_kernel::syscall::{
     SYS_ACCEPT, SYS_BIND, SYS_CLOSE, SYS_LISTEN, SYS_READ, SYS_SOCKET, SYS_WRITE,
 };
@@ -22,13 +22,20 @@ const STREAM: u32 = 4;
 const ERROR: u32 = u32::MAX;
 const TCP_OFFSET: usize = ETHERNET_HEADER_LEN + IPV4_HEADER_LEN;
 
-type PiTcpSocket = TcpSocket<IrqGuard, ()>;
+type PiTcpListener = TcpListener<IrqGuard, ()>;
+type PiTcpStream = TcpStream<IrqGuard, ()>;
+
+enum ListenerSlot {
+    Unbound,
+    Bound(u16),
+    Listening(Arc<PiTcpListener>),
+}
 
 static TCP_TABLE: TcpTable<IrqGuard, ()> = TcpTable::new();
 
 struct Sockets {
-    listener: Option<Arc<PiTcpSocket>>,
-    stream: Option<Arc<PiTcpSocket>>,
+    listener: Option<ListenerSlot>,
+    stream: Option<Arc<PiTcpStream>>,
     local_ip: [u8; 4],
     peer_macs: BTreeMap<[u8; 4], [u8; 6]>,
     pending_tx: VecDeque<Outbound>,
@@ -119,7 +126,7 @@ pub(crate) fn syscall(
                 && arg == SOCK_STREAM
                 && (len == 0 || len == u32::from(PROTOCOL_TCP))
             {
-                state.listener = Some(TcpSocket::new());
+                state.listener = Some(ListenerSlot::Unbound);
                 LISTENER
             } else {
                 ERROR
@@ -132,13 +139,14 @@ pub(crate) fn syscall(
             let addr = unsafe { core::slice::from_raw_parts(arg as *const u8, 16) };
             let port = u16::from_be_bytes([addr[2], addr[3]]);
             sockets(|state| {
-                let Some(listener) = state.listener.as_ref() else {
+                let Some(slot @ ListenerSlot::Unbound) = state.listener.as_mut() else {
                     return ERROR;
                 };
                 if u16::from_ne_bytes([addr[0], addr[1]]) == 2
                     && addr[4..8] == [0; 4]
-                    && listener.bind(&TCP_TABLE, port)
+                    && TCP_TABLE.port_available(port)
                 {
+                    *slot = ListenerSlot::Bound(port);
                     0
                 } else {
                     ERROR
@@ -146,18 +154,24 @@ pub(crate) fn syscall(
             })
         }
         SYS_LISTEN if fd == LISTENER => sockets(|state| {
-            let Some(listener) = state.listener.as_ref() else {
+            let Some(slot @ ListenerSlot::Bound(_)) = state.listener.as_mut() else {
                 return ERROR;
             };
-            if arg > 0 && listener.listen(&TCP_TABLE, arg as usize) {
-                0
-            } else {
-                ERROR
+            let ListenerSlot::Bound(port) = *slot else {
+                return ERROR;
+            };
+            if arg == 0 {
+                return ERROR;
             }
+            let Some(listener) = TCP_TABLE.listen(port, arg as usize) else {
+                return ERROR;
+            };
+            *slot = ListenerSlot::Listening(listener);
+            0
         }),
         SYS_ACCEPT if fd == LISTENER && arg == 0 && len == 0 => {
             wait_for(&mut service, |state| {
-                let Some(listener) = state.listener.as_ref() else {
+                let Some(ListenerSlot::Listening(listener)) = state.listener.as_ref() else {
                     return Some(ERROR);
                 };
                 let accepted = listener.pop_accepted()?;

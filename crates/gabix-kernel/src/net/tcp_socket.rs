@@ -92,30 +92,29 @@ struct Connection<G, W> {
     close_waiter: Option<W>,
     retransmit_queue: Vec<RetransmitEntry>,
     rtt: RttEstimator,
-    listener: Option<Weak<TcpSocket<G, W>>>,
+    listener: Option<Weak<TcpListener<G, W>>>,
 }
 
-enum SocketState<G, W> {
-    Unbound {
-        port: Option<u16>,
-    },
-    Listener {
-        backlog: usize,
-        accepted: VecDeque<Arc<TcpSocket<G, W>>>,
-        accept_waiter: Option<W>,
-    },
-    Connection(Connection<G, W>),
+struct AcceptQueue<G, W> {
+    backlog: usize,
+    accepted: VecDeque<Arc<TcpStream<G, W>>>,
+    accept_waiter: Option<W>,
 }
 
-/// Shared TCP socket supporting unbound, listener, and connected states.
-pub struct TcpSocket<G, W> {
-    inner: IrqMutex<SocketState<G, W>, G>,
+/// Passive TCP listener bound to a port and registered in a `TcpTable`.
+pub struct TcpListener<G, W> {
+    accept_queue: IrqMutex<AcceptQueue<G, W>, G>,
+}
+
+/// Active or accepted TCP stream registered in a `TcpTable`.
+pub struct TcpStream<G, W> {
+    connection: IrqMutex<Connection<G, W>, G>,
 }
 
 /// Registry of active TCP listeners and connections for one network interface.
 pub struct TcpTable<G, W> {
-    listeners: IrqMutex<BTreeMap<u16, Weak<TcpSocket<G, W>>>, G>,
-    connections: IrqMutex<BTreeMap<ConnectionKey, Arc<TcpSocket<G, W>>>, G>,
+    listeners: IrqMutex<BTreeMap<u16, Weak<TcpListener<G, W>>>, G>,
+    connections: IrqMutex<BTreeMap<ConnectionKey, Arc<TcpStream<G, W>>>, G>,
 }
 
 impl<G, W> Default for TcpTable<G, W> {
@@ -134,6 +133,78 @@ impl<G, W> TcpTable<G, W> {
 }
 
 impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
+    pub fn port_available(&self, port: u16) -> bool {
+        port != 0
+            && self
+                .listeners
+                .lock()
+                .get(&port)
+                .and_then(Weak::upgrade)
+                .is_none()
+    }
+
+    /// Register `port` and queue completed handshakes for `TcpListener::pop_accepted`.
+    pub fn listen(&self, port: u16, backlog: usize) -> Option<Arc<TcpListener<G, W>>> {
+        if port == 0 {
+            return None;
+        }
+        let mut listeners = self.listeners.lock();
+        if listeners.get(&port).and_then(Weak::upgrade).is_some() {
+            return None;
+        }
+        let listener = Arc::new(TcpListener {
+            accept_queue: IrqMutex::new(AcceptQueue {
+                backlog: backlog.max(1),
+                accepted: VecDeque::new(),
+                accept_waiter: None,
+            }),
+        });
+        listeners.insert(port, Arc::downgrade(&listener));
+        Some(listener)
+    }
+
+    /// Start an active-open handshake and register the resulting stream in `self`.
+    pub fn connect(
+        &self,
+        endpoints: Endpoints,
+        isn: u32,
+        now_ms: u64,
+    ) -> Option<(Arc<TcpStream<G, W>>, Outbound)> {
+        let key = ConnectionKey {
+            local_ip: endpoints.local_ip,
+            remote_ip: endpoints.remote_ip,
+            local_port: endpoints.local_port,
+            remote_port: endpoints.remote_port,
+        };
+        let mut connections = self.connections.lock();
+        if connections.contains_key(&key) {
+            return None;
+        }
+        let mut connection = Connection {
+            endpoints,
+            state: TcpState::SynSent,
+            send_next: isn.wrapping_add(1),
+            send_unacked: isn,
+            recv_next: 0,
+            send_window: INITIAL_PEER_WINDOW,
+            receive: VecDeque::new(),
+            eof: false,
+            connect_waiter: None,
+            recv_waiter: None,
+            close_waiter: None,
+            retransmit_queue: Vec::new(),
+            rtt: RttEstimator::new(),
+            listener: None,
+        };
+        let outbound = build_segment(&connection, isn, FLAG_SYN, &[])?;
+        retain_for_ack(&mut connection, isn, FLAG_SYN, &[], now_ms);
+        let stream = Arc::new(TcpStream {
+            connection: IrqMutex::new(connection),
+        });
+        connections.insert(key, stream.clone());
+        Some((stream, outbound))
+    }
+
     /// Drop every registered listener and connection (e.g. when resetting a
     /// single-program foreground service).
     pub fn clear(&self) {
@@ -158,9 +229,9 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
             local_port: segment.header.dst_port,
             remote_port: segment.header.src_port,
         };
-        let socket = self.connections.lock().get(&key).cloned();
-        if let Some(socket) = socket {
-            return self.receive_for_connection(key, socket, &segment, now_ms, &mut wake);
+        let stream = self.connections.lock().get(&key).cloned();
+        if let Some(stream) = stream {
+            return self.receive_for_connection(key, stream, &segment, now_ms, &mut wake);
         }
         self.receive_syn(key, src_ip, dst_ip, segment.header, now_ms)
     }
@@ -169,7 +240,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
     /// connection, updating timestamps and RTO backoff. Connections exceeding
     /// the retry limit are closed and removed.
     pub fn poll_retransmit(&self, now_ms: u64, mut wake: impl FnMut(W)) -> Vec<Outbound> {
-        let snapshot: Vec<(ConnectionKey, Arc<TcpSocket<G, W>>)> = self
+        let snapshot: Vec<(ConnectionKey, Arc<TcpStream<G, W>>)> = self
             .connections
             .lock()
             .iter()
@@ -179,11 +250,8 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
         let mut expired_keys = Vec::new();
         let mut waiters = Vec::new();
 
-        for (key, socket) in snapshot {
-            let mut state = socket.inner.lock();
-            let SocketState::Connection(connection) = &mut *state else {
-                continue;
-            };
+        for (key, stream) in snapshot {
+            let mut connection = stream.connection.lock();
             let Some(entry) = connection.retransmit_queue.first() else {
                 continue;
             };
@@ -214,7 +282,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
             connection.retransmit_queue[0].retransmitted = true;
             connection.retransmit_queue[0].attempts += 1;
             connection.rtt.back_off();
-            if let Some(segment) = build_segment(connection, sequence, flags, &payload) {
+            if let Some(segment) = build_segment(&connection, sequence, flags, &payload) {
                 outbound.push(segment);
             }
         }
@@ -234,7 +302,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
     fn receive_for_connection(
         &self,
         key: ConnectionKey,
-        socket: Arc<TcpSocket<G, W>>,
+        stream: Arc<TcpStream<G, W>>,
         segment: &TcpSegment<'_>,
         now_ms: u64,
         wake: &mut impl FnMut(W),
@@ -246,10 +314,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
         let reply;
 
         {
-            let mut state = socket.inner.lock();
-            let SocketState::Connection(connection) = &mut *state else {
-                return None;
-            };
+            let mut connection = stream.connection.lock();
             let header = segment.header;
 
             if header.flags & FLAG_RST != 0 {
@@ -267,12 +332,12 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                 if header.flags & (FLAG_SYN | FLAG_ACK) == (FLAG_SYN | FLAG_ACK)
                     && header.acknowledgment == connection.send_next
                 {
-                    acknowledge(connection, header.acknowledgment, now_ms);
+                    acknowledge(&mut connection, header.acknowledgment, now_ms);
                     connection.recv_next = header.sequence.wrapping_add(1);
                     connection.send_window = header.window;
                     connection.state = TcpState::Established;
                     push_waiter(&mut woken, &mut woken_len, connection.connect_waiter.take());
-                    reply = build_segment(connection, connection.send_next, FLAG_ACK, &[]);
+                    reply = build_segment(&connection, connection.send_next, FLAG_ACK, &[]);
                 } else {
                     reply = None;
                 }
@@ -281,7 +346,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                     && header.sequence.wrapping_add(1) == connection.recv_next
                 {
                     reply = build_segment(
-                        connection,
+                        &connection,
                         connection.send_unacked,
                         FLAG_SYN | FLAG_ACK,
                         &[],
@@ -289,7 +354,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                 } else if header.flags & FLAG_ACK != 0
                     && header.acknowledgment == connection.send_next
                 {
-                    acknowledge(connection, header.acknowledgment, now_ms);
+                    acknowledge(&mut connection, header.acknowledgment, now_ms);
                     connection.send_window = header.window;
                     connection.state = TcpState::Established;
                     promoted_listener = connection.listener.as_ref().and_then(Weak::upgrade);
@@ -299,7 +364,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                 }
             } else {
                 if header.flags & FLAG_ACK != 0 {
-                    acknowledge(connection, header.acknowledgment, now_ms);
+                    acknowledge(&mut connection, header.acknowledgment, now_ms);
                     connection.send_window = header.window;
                     if connection.send_unacked == connection.send_next {
                         connection.state = match connection.state {
@@ -322,7 +387,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
 
                 if header.sequence != connection.recv_next {
                     reply = if !segment.payload.is_empty() || header.flags & FLAG_FIN != 0 {
-                        build_segment(connection, connection.send_next, FLAG_ACK, &[])
+                        build_segment(&connection, connection.send_next, FLAG_ACK, &[])
                     } else {
                         None
                     };
@@ -357,7 +422,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                         push_waiter(&mut woken, &mut woken_len, connection.recv_waiter.take());
                     }
                     reply = if !segment.payload.is_empty() || header.flags & FLAG_FIN != 0 {
-                        build_segment(connection, connection.send_next, FLAG_ACK, &[])
+                        build_segment(&connection, connection.send_next, FLAG_ACK, &[])
                     } else {
                         None
                     };
@@ -367,19 +432,10 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
 
         if let Some(listener) = promoted_listener {
             let accept_waiter = {
-                let mut listener_state = listener.inner.lock();
-                if let SocketState::Listener {
-                    backlog,
-                    accepted,
-                    accept_waiter,
-                } = &mut *listener_state
-                {
-                    if accepted.len() < *backlog {
-                        accepted.push_back(socket);
-                        accept_waiter.take()
-                    } else {
-                        None
-                    }
+                let mut queue = listener.accept_queue.lock();
+                if queue.accepted.len() < queue.backlog {
+                    queue.accepted.push_back(stream);
+                    queue.accept_waiter.take()
                 } else {
                     None
                 }
@@ -413,11 +469,9 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
             .lock()
             .get(&header.dst_port)
             .and_then(Weak::upgrade)?;
-        let has_room = match &*listener.inner.lock() {
-            SocketState::Listener {
-                backlog, accepted, ..
-            } => accepted.len() < *backlog,
-            _ => false,
+        let has_room = {
+            let queue = listener.accept_queue.lock();
+            queue.accepted.len() < queue.backlog
         };
         if !has_room {
             return None;
@@ -449,158 +503,55 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
         };
         let reply = build_segment(&connection, isn, FLAG_SYN | FLAG_ACK, &[])?;
         retain_for_ack(&mut connection, isn, FLAG_SYN | FLAG_ACK, &[], now_ms);
-        let socket = Arc::new(TcpSocket {
-            inner: IrqMutex::new(SocketState::Connection(connection)),
+        let stream = Arc::new(TcpStream {
+            connection: IrqMutex::new(connection),
         });
-        self.connections.lock().insert(key, socket);
+        self.connections.lock().insert(key, stream);
         Some(reply)
     }
 }
 
-impl<G: InterruptGuard, W: Copy + Eq> TcpSocket<G, W> {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self {
-            inner: IrqMutex::new(SocketState::Unbound { port: None }),
-        })
-    }
-
-    pub fn bind(&self, table: &TcpTable<G, W>, port: u16) -> bool {
-        if port == 0
-            || table
-                .listeners
-                .lock()
-                .get(&port)
-                .and_then(Weak::upgrade)
-                .is_some()
-        {
-            return false;
-        }
-        let mut state = self.inner.lock();
-        match &mut *state {
-            SocketState::Unbound { port: bound } if bound.is_none() => {
-                *bound = Some(port);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Register this port and queue completed handshakes for `pop_accepted`.
-    pub fn listen(self: &Arc<Self>, table: &TcpTable<G, W>, backlog: usize) -> bool {
-        let port = match *self.inner.lock() {
-            SocketState::Unbound { port: Some(port) } => port,
-            _ => return false,
-        };
-        let mut listeners = table.listeners.lock();
-        if listeners.get(&port).and_then(Weak::upgrade).is_some() {
-            return false;
-        }
-        *self.inner.lock() = SocketState::Listener {
-            backlog: backlog.max(1),
-            accepted: VecDeque::new(),
-            accept_waiter: None,
-        };
-        listeners.insert(port, Arc::downgrade(self));
-        true
-    }
-
-    pub fn pop_accepted(&self) -> Option<Arc<Self>> {
-        match &mut *self.inner.lock() {
-            SocketState::Listener { accepted, .. } => accepted.pop_front(),
-            _ => None,
-        }
+impl<G: InterruptGuard, W: Copy + Eq> TcpListener<G, W> {
+    pub fn pop_accepted(&self) -> Option<Arc<TcpStream<G, W>>> {
+        self.accept_queue.lock().accepted.pop_front()
     }
 
     pub fn register_accept_waiter(&self, waiter: W) -> bool {
-        let mut state = self.inner.lock();
-        match &mut *state {
-            SocketState::Listener {
-                accepted,
-                accept_waiter,
-                ..
-            } if accepted.is_empty() => {
-                *accept_waiter = Some(waiter);
-                true
-            }
-            _ => false,
+        let mut queue = self.accept_queue.lock();
+        if queue.accepted.is_empty() {
+            queue.accept_waiter = Some(waiter);
+            true
+        } else {
+            false
         }
     }
+}
 
-    /// Start an active-open handshake from an unbound socket and register it in `table`.
-    pub fn connect(
-        self: &Arc<Self>,
-        table: &TcpTable<G, W>,
-        endpoints: Endpoints,
-        isn: u32,
-        now_ms: u64,
-    ) -> Option<Outbound> {
-        let key = ConnectionKey {
-            local_ip: endpoints.local_ip,
-            remote_ip: endpoints.remote_ip,
-            local_port: endpoints.local_port,
-            remote_port: endpoints.remote_port,
-        };
-        let mut connections = table.connections.lock();
-        if connections.contains_key(&key) {
-            return None;
+impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
+    /// Return `None` while the active handshake is still in progress,
+    /// `Some(true)` once established, or `Some(false)` if reset or closed.
+    pub fn connect_result(&self) -> Option<bool> {
+        match self.connection.lock().state {
+            TcpState::SynSent => None,
+            TcpState::Established | TcpState::CloseWait => Some(true),
+            _ => Some(false),
         }
-        let mut state = self.inner.lock();
-        if !matches!(*state, SocketState::Unbound { .. }) {
-            return None;
-        }
-        let mut connection = Connection {
-            endpoints,
-            state: TcpState::SynSent,
-            send_next: isn.wrapping_add(1),
-            send_unacked: isn,
-            recv_next: 0,
-            send_window: INITIAL_PEER_WINDOW,
-            receive: VecDeque::new(),
-            eof: false,
-            connect_waiter: None,
-            recv_waiter: None,
-            close_waiter: None,
-            retransmit_queue: Vec::new(),
-            rtt: RttEstimator::new(),
-            listener: None,
-        };
-        let outbound = build_segment(&connection, isn, FLAG_SYN, &[])?;
-        retain_for_ack(&mut connection, isn, FLAG_SYN, &[], now_ms);
-        *state = SocketState::Connection(connection);
-        connections.insert(key, self.clone());
-        Some(outbound)
-    }
-
-    pub fn is_established(&self) -> bool {
-        matches!(
-            &*self.inner.lock(),
-            SocketState::Connection(Connection {
-                state: TcpState::Established,
-                ..
-            })
-        )
     }
 
     pub fn register_connect_waiter(&self, waiter: W) -> bool {
-        let mut state = self.inner.lock();
-        match &mut *state {
-            SocketState::Connection(connection)
-                if connection.state == TcpState::SynSent =>
-            {
-                connection.connect_waiter = Some(waiter);
-                true
-            }
-            _ => false,
+        let mut connection = self.connection.lock();
+        if connection.state == TcpState::SynSent {
+            connection.connect_waiter = Some(waiter);
+            true
+        } else {
+            false
         }
     }
 
     /// Consume queued bytes first. An empty queue returns `Some(0)` after FIN/RST,
     /// or `None` while waiting for data.
     pub fn read(&self, out: &mut [u8]) -> Option<usize> {
-        let mut state = self.inner.lock();
-        let SocketState::Connection(connection) = &mut *state else {
-            return None;
-        };
+        let mut connection = self.connection.lock();
         if connection.receive.is_empty() {
             return if connection.eof { Some(0) } else { None };
         }
@@ -612,15 +563,12 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpSocket<G, W> {
     }
 
     pub fn register_recv_waiter(&self, waiter: W) -> bool {
-        let mut state = self.inner.lock();
-        match &mut *state {
-            SocketState::Connection(connection)
-                if connection.receive.is_empty() && !connection.eof =>
-            {
-                connection.recv_waiter = Some(waiter);
-                true
-            }
-            _ => false,
+        let mut connection = self.connection.lock();
+        if connection.receive.is_empty() && !connection.eof {
+            connection.recv_waiter = Some(waiter);
+            true
+        } else {
+            false
         }
     }
 
@@ -628,10 +576,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpSocket<G, W> {
     /// return `(accepted_bytes, segments)`. Returns `Some((0, []))` when the
     /// send window is temporarily full, or `None` if not writable.
     pub fn write(&self, payload: &[u8], now_ms: u64) -> Option<(usize, Vec<Outbound>)> {
-        let mut state = self.inner.lock();
-        let SocketState::Connection(connection) = &mut *state else {
-            return None;
-        };
+        let mut connection = self.connection.lock();
         if connection.state != TcpState::Established && connection.state != TcpState::CloseWait {
             return None;
         }
@@ -651,8 +596,8 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpSocket<G, W> {
         let mut outbound = Vec::new();
         for chunk in payload[..allowed].chunks(MAX_SEND) {
             let sequence = connection.send_next;
-            let segment = build_segment(connection, sequence, FLAG_PSH | FLAG_ACK, chunk)?;
-            retain_for_ack(connection, sequence, FLAG_PSH | FLAG_ACK, chunk, now_ms);
+            let segment = build_segment(&connection, sequence, FLAG_PSH | FLAG_ACK, chunk)?;
+            retain_for_ack(&mut connection, sequence, FLAG_PSH | FLAG_ACK, chunk, now_ms);
             connection.send_next = connection.send_next.wrapping_add(chunk.len() as u32);
             outbound.push(segment);
         }
@@ -662,18 +607,15 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpSocket<G, W> {
     /// Transition to a closing state, enqueue FIN for retransmission, and
     /// return the FIN segment for immediate transmission.
     pub fn close(&self, now_ms: u64) -> Option<Outbound> {
-        let mut state = self.inner.lock();
-        let SocketState::Connection(connection) = &mut *state else {
-            return None;
-        };
+        let mut connection = self.connection.lock();
         let next = match connection.state {
             TcpState::Established => TcpState::FinWait1,
             TcpState::CloseWait => TcpState::LastAck,
             _ => return None,
         };
         let sequence = connection.send_next;
-        let outbound = build_segment(connection, sequence, FLAG_FIN | FLAG_ACK, &[])?;
-        retain_for_ack(connection, sequence, FLAG_FIN | FLAG_ACK, &[], now_ms);
+        let outbound = build_segment(&connection, sequence, FLAG_FIN | FLAG_ACK, &[])?;
+        retain_for_ack(&mut connection, sequence, FLAG_FIN | FLAG_ACK, &[], now_ms);
         connection.send_next = sequence.wrapping_add(1);
         connection.state = next;
         Some(outbound)
@@ -682,27 +624,21 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpSocket<G, W> {
     /// True once a closing handshake has had its FIN acknowledged (or been reset).
     pub fn is_closed(&self) -> bool {
         matches!(
-            &*self.inner.lock(),
-            SocketState::Connection(Connection {
-                state: TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait,
-                ..
-            })
+            self.connection.lock().state,
+            TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait
         )
     }
 
     pub fn register_close_waiter(&self, waiter: W) -> bool {
-        let mut state = self.inner.lock();
-        match &mut *state {
-            SocketState::Connection(connection)
-                if !matches!(
-                    connection.state,
-                    TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait
-                ) =>
-            {
-                connection.close_waiter = Some(waiter);
-                true
-            }
-            _ => false,
+        let mut connection = self.connection.lock();
+        if !matches!(
+            connection.state,
+            TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait
+        ) {
+            connection.close_waiter = Some(waiter);
+            true
+        } else {
+            false
         }
     }
 }

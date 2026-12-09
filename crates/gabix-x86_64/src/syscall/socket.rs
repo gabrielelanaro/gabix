@@ -38,9 +38,9 @@ const NET_CONFIG_READ_MAC: u64 = 0;
 const NET_CONFIG_INSTALL_LEASE: u64 = 1;
 
 pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
-    let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) else {
+    if !crate::task::with_current_fd_table(|table| table.can_connect_tcp(fd)) {
         return u64::MAX;
-    };
+    }
     let Some(remote) = read_sockaddr(address, address_len) else {
         return u64::MAX;
     };
@@ -51,8 +51,7 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
     let isn = (crate::arch::timer_ticks() as u32)
         .wrapping_mul(INITIAL_SEQUENCE_MULTIPLIER)
         .wrapping_add(INITIAL_SEQUENCE_OFFSET);
-    let Some(syn) = net::connect_tcp(
-        &socket,
+    let Some((stream, syn)) = net::connect_tcp(
         Endpoints {
             local_ip,
             remote_ip: remote.ip,
@@ -63,14 +62,22 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
     ) else {
         return u64::MAX;
     };
+    if !crate::task::with_current_fd_table(|table| table.set_tcp_stream(fd, stream.clone())) {
+        return u64::MAX;
+    }
     if !net_device::send_tcp(syn) {
         return u64::MAX;
     }
-    while !socket.is_established() {
-        crate::task::block_current_if(|pid| socket.register_connect_waiter(pid));
-        crate::task::yield_now();
+    loop {
+        match stream.connect_result() {
+            Some(true) => return 0,
+            Some(false) => return u64::MAX,
+            None => {
+                crate::task::block_current_if(|pid| stream.register_connect_waiter(pid));
+                crate::task::yield_now();
+            }
+        }
     }
-    0
 }
 
 const AF_INET: u64 = 2;
@@ -99,10 +106,7 @@ pub(super) fn bind(fd: u64, addr: u64, addr_len: u64) -> u64 {
         if let Some(socket) = fdt.get_socket(fd) {
             return net::bind_udp(&socket, endpoint.port);
         }
-        if let Some(socket) = fdt.get_tcp_socket(fd) {
-            return net::bind_tcp(&socket, endpoint.port);
-        }
-        false
+        fdt.bind_tcp(fd, endpoint.port, net::tcp_port_available)
     });
     if bound {
         0
@@ -231,18 +235,20 @@ pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
         SOCK_STREAM
             if protocol == DEFAULT_PROTOCOL || protocol == ipv4::PROTOCOL_TCP as u64 =>
         {
-            let socket = net::TcpSocket::new();
-            crate::task::with_current_fd_table(|fdt| fdt.open_tcp_socket(socket))
+            crate::task::with_current_fd_table(|fdt| fdt.open_tcp_unbound())
         }
         _ => u64::MAX,
     }
 }
 
 pub(super) fn listen(fd: u64, backlog: u64) -> u64 {
-    let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_tcp_socket(fd)) else {
+    let Some(port) = crate::task::with_current_fd_table(|fdt| fdt.bound_tcp_port(fd)) else {
         return u64::MAX;
     };
-    if net::listen_tcp(&socket, backlog.min(MAX_LISTEN_BACKLOG) as usize) {
+    let Some(listener) = net::listen_tcp(port, backlog.min(MAX_LISTEN_BACKLOG) as usize) else {
+        return u64::MAX;
+    };
+    if crate::task::with_current_fd_table(|fdt| fdt.set_tcp_listener(fd, listener)) {
         0
     } else {
         u64::MAX
@@ -261,13 +267,13 @@ struct UserNetworkConfig {
 }
 
 pub(super) fn accept(fd: u64) -> u64 {
-    let Some(listener) = crate::task::with_current_fd_table(|fdt| fdt.get_tcp_socket(fd)) else {
+    let Some(listener) = crate::task::with_current_fd_table(|fdt| fdt.get_tcp_listener(fd)) else {
         return u64::MAX;
     };
     loop {
         if let Some(connection) = listener.pop_accepted() {
             let accepted_fd =
-                crate::task::with_current_fd_table(|fdt| fdt.open_tcp_socket(connection));
+                crate::task::with_current_fd_table(|fdt| fdt.open_tcp_stream(connection));
             println!("[tcp] accept fd={} -> connection fd={}", fd, accepted_fd);
             return accepted_fd;
         }

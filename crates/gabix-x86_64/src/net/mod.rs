@@ -6,14 +6,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use gabix_kernel::net::arp::{ArpCache, ArpPacket};
 use gabix_kernel::net::tcp::Endpoints;
-use gabix_kernel::net::tcp_socket::{Outbound, TcpSocket as SharedTcpSocket, TcpTable};
+use gabix_kernel::net::tcp_socket::{
+    Outbound, TcpListener as SharedTcpListener, TcpStream as SharedTcpStream, TcpTable,
+};
 use gabix_kernel::net::udp_socket::{Endpoint, UdpSocket as SharedUdpSocket, UdpTable};
 use gabix_kernel::net::NetworkConfig;
 
 pub mod device;
 
 pub(crate) type UdpSocket = SharedUdpSocket<IrqGuard, Pid>;
-pub(crate) type TcpSocket = SharedTcpSocket<IrqGuard, Pid>;
+pub(crate) type TcpListener = SharedTcpListener<IrqGuard, Pid>;
+pub(crate) type TcpStream = SharedTcpStream<IrqGuard, Pid>;
 
 // Current x86 timer rate is 100 Hz (10 ms per tick).
 const MILLIS_PER_TICK: u64 = 10;
@@ -68,16 +71,16 @@ pub(crate) fn deliver_udp(port: u16, sender: Endpoint, payload: &[u8]) -> bool {
     UDP_PORTS.deliver(port, sender, payload, crate::task::wake)
 }
 
-pub(crate) fn bind_tcp(socket: &TcpSocket, port: u16) -> bool {
-    socket.bind(&TCP_TABLE, port)
+pub(crate) fn tcp_port_available(port: u16) -> bool {
+    TCP_TABLE.port_available(port)
 }
 
-pub(crate) fn listen_tcp(socket: &Arc<TcpSocket>, backlog: usize) -> bool {
-    socket.listen(&TCP_TABLE, backlog)
+pub(crate) fn listen_tcp(port: u16, backlog: usize) -> Option<Arc<TcpListener>> {
+    TCP_TABLE.listen(port, backlog)
 }
 
-pub(crate) fn connect_tcp(socket: &Arc<TcpSocket>, endpoints: Endpoints, isn: u32) -> Option<Outbound> {
-    socket.connect(&TCP_TABLE, endpoints, isn, now_ms())
+pub(crate) fn connect_tcp(endpoints: Endpoints, isn: u32) -> Option<(Arc<TcpStream>, Outbound)> {
+    TCP_TABLE.connect(endpoints, isn, now_ms())
 }
 
 pub(crate) fn receive_tcp(src_ip: [u8; 4], dst_ip: [u8; 4], bytes: &[u8]) -> Option<Outbound> {

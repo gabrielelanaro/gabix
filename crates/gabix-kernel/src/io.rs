@@ -53,6 +53,14 @@ impl<T> FdTable<T> {
         self.entries.get(fd)?.as_ref()
     }
 
+    /// Mutably borrow the value stored at `fd`.
+    pub fn get_mut(&mut self, fd: usize) -> Option<&mut T> {
+        if fd < self.first_fd {
+            return None;
+        }
+        self.entries.get_mut(fd)?.as_mut()
+    }
+
     /// Remove a descriptor, returning whether it held a value.
     pub fn close(&mut self, fd: usize) -> bool {
         if fd < self.first_fd {

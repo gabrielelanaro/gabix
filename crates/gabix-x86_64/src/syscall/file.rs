@@ -25,7 +25,7 @@ pub(super) fn read(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
     }
 
     let output = unsafe { core::slice::from_raw_parts_mut(buffer_ptr as *mut u8, length as usize) };
-    if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
+    if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_stream(fd)) {
         loop {
             if let Some(count) = socket.read(output) {
                 return count as u64;
@@ -55,7 +55,7 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
         }
         return length;
     }
-    if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
+    if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_stream(fd)) {
         let Some((accepted, segments)) = socket.write(input, net::now_ms()) else {
             return u64::MAX;
         };
@@ -75,7 +75,7 @@ pub(super) fn write(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
 }
 
 pub(super) fn close(fd: u64) -> u64 {
-    if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_socket(fd)) {
+    if let Some(socket) = crate::task::with_current_fd_table(|table| table.get_tcp_stream(fd)) {
         if let Some(fin) = socket.close(net::now_ms()) {
             if !net_device::send_tcp(fin) {
                 return u64::MAX;

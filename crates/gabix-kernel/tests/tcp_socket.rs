@@ -1,6 +1,10 @@
-use gabix_kernel::net::tcp::{write_segment_with_window, Endpoints, TcpSegment, FLAG_ACK, FLAG_FIN, FLAG_SYN};
-use gabix_kernel::net::tcp_socket::{Outbound, TcpSocket, TcpTable};
+use gabix_kernel::net::tcp::{
+    write_segment_with_window, Endpoints, TcpSegment, FLAG_ACK, FLAG_FIN, FLAG_SYN,
+};
+use gabix_kernel::net::tcp_socket::{Outbound, TcpTable};
 use gabix_kernel::sync::InterruptGuard;
+
+const FLAG_RST: u8 = 0x04;
 
 struct NoopGuard;
 
@@ -13,7 +17,6 @@ impl InterruptGuard for NoopGuard {
 #[test]
 fn active_connect_write_retransmit_read_and_close() {
     let table: TcpTable<NoopGuard, u64> = TcpTable::new();
-    let client = TcpSocket::new();
     let endpoints = Endpoints {
         local_ip: [10, 0, 2, 15],
         remote_ip: [10, 0, 2, 2],
@@ -27,9 +30,8 @@ fn active_connect_write_retransmit_read_and_close() {
         remote_port: endpoints.local_port,
     };
 
-    let syn = client
-        .connect(&table, endpoints, 1000, 0)
-        .expect("SYN generated");
+    let (client, syn) = table.connect(endpoints, 1000, 0).expect("SYN generated");
+    assert_eq!(client.connect_result(), None);
     let parsed_syn = parse_outbound(&syn, endpoints.local_ip);
     assert_eq!(parsed_syn.header.sequence, 1000);
     assert_eq!(parsed_syn.header.flags & FLAG_SYN, FLAG_SYN);
@@ -46,7 +48,7 @@ fn active_connect_write_retransmit_read_and_close() {
         })
         .expect("final ACK generated");
     assert_eq!(woken, vec![1]);
-    assert!(client.is_established());
+    assert_eq!(client.connect_result(), Some(true));
     let parsed_ack = parse_outbound(&ack, endpoints.local_ip);
     assert_eq!(parsed_ack.header.acknowledgment, 5001);
 
@@ -86,11 +88,42 @@ fn active_connect_write_retransmit_read_and_close() {
 }
 
 #[test]
+fn active_connect_reset_reports_failure() {
+    let table: TcpTable<NoopGuard, u64> = TcpTable::new();
+    let endpoints = Endpoints {
+        local_ip: [10, 0, 2, 15],
+        remote_ip: [10, 0, 2, 2],
+        local_port: 49153,
+        remote_port: 8080,
+    };
+    let peer = Endpoints {
+        local_ip: endpoints.remote_ip,
+        remote_ip: endpoints.local_ip,
+        local_port: endpoints.remote_port,
+        remote_port: endpoints.local_port,
+    };
+
+    let (client, _syn) = table.connect(endpoints, 2000, 0).expect("SYN generated");
+    assert_eq!(client.connect_result(), None);
+    assert!(client.register_connect_waiter(9));
+
+    let mut buf = [0u8; 64];
+    let len = write_segment_with_window(&mut buf, peer, 0, 2001, FLAG_RST, &[], 0).unwrap();
+    let mut woken = Vec::new();
+    assert!(table
+        .receive(peer.local_ip, peer.remote_ip, &buf[..len], 20, |w| woken.push(w))
+        .is_none());
+    assert_eq!(woken, vec![9]);
+    assert_eq!(client.connect_result(), Some(false));
+    assert!(!client.register_connect_waiter(9));
+}
+
+#[test]
 fn passive_listener_accepts_retransmits_and_tears_down() {
     let table: TcpTable<NoopGuard, u64> = TcpTable::new();
-    let listener = TcpSocket::new();
-    assert!(listener.bind(&table, 8080));
-    assert!(listener.listen(&table, 4));
+    assert!(table.port_available(8080));
+    let listener = table.listen(8080, 4).expect("listener registered");
+    assert!(!table.port_available(8080));
     assert!(listener.register_accept_waiter(10));
 
     let server_ip = [10, 0, 0, 1];
