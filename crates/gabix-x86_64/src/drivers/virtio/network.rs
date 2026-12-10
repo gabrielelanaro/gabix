@@ -58,14 +58,10 @@ impl FrameDevice for VirtioNet {
 
         let tx_len = core::cmp::max(eth_frame.len(), MIN_TX_BYTES);
         let buffers = NetTxBuffers::new(eth_frame);
-        let chain = self
-            .tx_queue
-            .as_mut()
-            .expect("virtio-net TX queue not configured")
-            .submit([
-                DmaBuffer::device_reads(buffers.header_phys, VIRTIO_NET_HDR_LEN as u32),
-                DmaBuffer::device_reads(buffers.frame_phys, tx_len as u32),
-            ]);
+        let chain = self.tx_queue.submit([
+            DmaBuffer::device_reads(buffers.header_phys, VIRTIO_NET_HDR_LEN as u32),
+            DmaBuffer::device_reads(buffers.frame_phys, tx_len as u32),
+        ]);
 
         self.kick_queue(TX_QUEUE);
 
@@ -74,12 +70,7 @@ impl FrameDevice for VirtioNet {
         // a completion interrupt between the empty check and sleep. No timeout.
         let completion = loop {
             x86_64::instructions::interrupts::disable();
-            if let Some(completion) = self
-                .tx_queue
-                .as_mut()
-                .expect("virtio-net TX queue not configured")
-                .poll_completion()
-            {
+            if let Some(completion) = self.tx_queue.poll_completion() {
                 break completion;
             }
             x86_64::instructions::interrupts::enable_and_hlt();
@@ -94,7 +85,7 @@ impl FrameDevice for VirtioNet {
             "virtio-net TX completed unexpected descriptor"
         );
 
-        self.tx_queue.as_mut().unwrap().reclaim(chain);
+        self.tx_queue.reclaim(chain);
 
         println!(
             "[net] TX frame completion head={} len={} (descriptor bytes={})",
@@ -107,10 +98,7 @@ impl FrameDevice for VirtioNet {
     }
 
     fn receive(&mut self) -> Option<EthernetFrame> {
-        let (desc_id, written_len) = {
-            let rx_queue = self.rx_queue.as_mut()?;
-            rx_queue.poll_completion()?
-        };
+        let (desc_id, written_len) = self.rx_queue.poll_completion()?;
 
         let desc_idx = desc_id as u16;
         let buffer = self
@@ -150,8 +138,8 @@ pub(crate) struct VirtioNet {
     notify_off_multiplier: u32,
     device_config_virt: u64,
     mac: [u8; 6],
-    rx_queue: Option<VirtQueue>,
-    tx_queue: Option<VirtQueue>,
+    rx_queue: VirtQueue,
+    tx_queue: VirtQueue,
     rx_buffers: alloc::vec::Vec<RxBuffer>,
     msix: MsixCap,
 }
@@ -244,15 +232,15 @@ impl VirtioNet {
             notify_off_multiplier: notify_cap.notify_off_multiplier,
             device_config_virt,
             mac: [0; 6],
-            rx_queue: None,
-            tx_queue: None,
+            rx_queue: VirtQueue::new(queue_size),
+            tx_queue: VirtQueue::new(queue_size),
             rx_buffers: alloc::vec::Vec::new(),
             msix,
         };
         driver.reset_and_acknowledge();
         driver.negotiate_features();
         driver.read_mac();
-        driver.setup_queues(queue_size);
+        driver.setup_queues();
         driver.post_initial_rx_buffers();
         driver.set_driver_ok();
         Some(driver)
@@ -391,15 +379,9 @@ impl VirtioNet {
         }
     }
 
-    fn setup_queues(&mut self, queue_size: u16) {
-        let rx_queue = VirtQueue::new(queue_size);
-        self.configure_queue_at(RX_QUEUE, &rx_queue, "RX");
-        self.rx_queue = Some(rx_queue);
-
-        let tx_queue = VirtQueue::new(queue_size);
-        self.configure_queue_at(TX_QUEUE, &tx_queue, "TX");
-        self.tx_queue = Some(tx_queue);
-
+    fn setup_queues(&self) {
+        self.configure_queue_at(RX_QUEUE, &self.rx_queue, "RX");
+        self.configure_queue_at(TX_QUEUE, &self.tx_queue, "TX");
         self.configure_queue_interrupts();
     }
 
@@ -512,18 +494,12 @@ impl VirtioNet {
             core::ptr::write_bytes(buffer.virt as *mut u8, 0, buffer.len as usize);
         }
 
-        {
-            let rx_queue = self
-                .rx_queue
-                .as_mut()
-                .expect("virtio-net RX queue not configured");
-            rx_queue.repost(&buffer.chain);
-            let (avail_idx, used_idx, last_used_idx) = rx_queue.debug_state();
-            println!(
-                "[net] RX buffer desc={} recycled (avail_idx={}, used_idx={}, last_used_idx={})",
-                desc_idx, avail_idx, used_idx, last_used_idx
-            );
-        }
+        self.rx_queue.repost(&buffer.chain);
+        let (avail_idx, used_idx, last_used_idx) = self.rx_queue.debug_state();
+        println!(
+            "[net] RX buffer desc={} recycled (avail_idx={}, used_idx={}, last_used_idx={})",
+            desc_idx, avail_idx, used_idx, last_used_idx
+        );
 
         self.kick_queue(RX_QUEUE);
     }
@@ -582,12 +558,8 @@ impl VirtioNet {
     /// Allocate reusable receive buffers, each in its own frame.
     /// Publishing gives the device permission to write; notification happens later.
     fn post_initial_rx_buffers(&mut self) {
-        let rx_queue = self
-            .rx_queue
-            .as_mut()
-            .expect("virtio-net RX queue not configured");
         assert!(
-            rx_queue.num_free() >= VIRTIO_NET_RX_BUFFER_COUNT,
+            self.rx_queue.num_free() >= VIRTIO_NET_RX_BUFFER_COUNT,
             "not enough RX descriptors for initial supply"
         );
 
@@ -601,7 +573,9 @@ impl VirtioNet {
                 core::ptr::write_bytes(virt as *mut u8, 0, FRAME_SIZE as usize);
             }
 
-            let chain = rx_queue.submit([DmaBuffer::device_writes(phys, VIRTIO_NET_RX_BUFFER_LEN)]);
+            let chain = self
+                .rx_queue
+                .submit([DmaBuffer::device_writes(phys, VIRTIO_NET_RX_BUFFER_LEN)]);
             self.rx_buffers.push(RxBuffer {
                 chain,
                 virt,
@@ -611,7 +585,7 @@ impl VirtioNet {
             });
         }
 
-        let (avail_idx, used_idx, last_used_idx) = rx_queue.debug_state();
+        let (avail_idx, used_idx, last_used_idx) = self.rx_queue.debug_state();
         if let Some(first) = self.rx_buffers.first() {
             println!(
                 "[virtio-net] first RX buffer: desc={} frame={} phys=0x{:X} virt=0x{:X} len={}",

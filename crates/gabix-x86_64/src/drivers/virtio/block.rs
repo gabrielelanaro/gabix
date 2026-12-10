@@ -34,7 +34,7 @@ pub(crate) struct VirtioBlk {
     notify_off_multiplier: u32,
     /// Driver-owned queue storage shared with the device after setup.
     /// Submitted buffers stay reserved until their completion arrives.
-    queue: Option<VirtQueue>,
+    queue: VirtQueue,
     msix: MsixCap,
 }
 
@@ -80,27 +80,25 @@ impl VirtioBlk {
             notify_cap.notify_off_multiplier,
         );
 
-        let mut driver = Self {
+        let driver = Self {
             common_virt,
             notify_virt,
             notify_off_multiplier: notify_cap.notify_off_multiplier,
-            queue: None,
+            queue: VirtQueue::new(queue_size),
             msix,
         };
         driver.reset_and_acknowledge();
         driver.negotiate_features();
         driver.set_driver_ok();
-        driver.setup_queue(queue_size);
+        driver.setup_queue();
         Some(driver)
     }
 
     /// Allocate the request queue and route its completions through MSI-X.
     /// The handle retains the queue for subsequent sector reads.
-    fn setup_queue(&mut self, queue_size: u16) {
-        let queue = VirtQueue::new(queue_size);
-        self.configure_queue_at(REQUEST_QUEUE, &queue, "virtio-blk request");
+    fn setup_queue(&self) {
+        self.configure_queue_at(REQUEST_QUEUE, &self.queue, "virtio-blk request");
         self.configure_queue_interrupt();
-        self.queue = Some(queue);
     }
 
     fn configure_queue_interrupt(&self) {
@@ -140,7 +138,7 @@ impl VirtioBlk {
         let req = VirtioBlkReq::new_read(sector);
         buffers.write_header(&req);
 
-        let chain = self.queue.as_mut().expect("queue not set up").submit([
+        let chain = self.queue.submit([
             DmaBuffer::device_reads(
                 buffers.header_phys,
                 core::mem::size_of::<VirtioBlkReq>() as u32,
@@ -155,7 +153,7 @@ impl VirtioBlk {
             // before HLT. A pending MSI-X (or timer tick) is delivered by
             // the atomic STI; HLT sequence in enable_and_hlt().
             x86_64::instructions::interrupts::disable();
-            if self.queue.as_mut().unwrap().poll_completion().is_some() {
+            if self.queue.poll_completion().is_some() {
                 x86_64::instructions::interrupts::enable();
                 if crate::arch::interrupts::VIRTIO_BLK_INTERRUPTS.load(Ordering::Acquire)
                     > 0
@@ -171,7 +169,7 @@ impl VirtioBlk {
         };
 
         let status = buffers.read_status();
-        self.queue.as_mut().unwrap().reclaim(chain);
+        self.queue.reclaim(chain);
         if status != VIRTIO_BLK_S_OK {
             return Err(gabix_kernel::device::BlockError::Controller(u32::from(status)));
         }
