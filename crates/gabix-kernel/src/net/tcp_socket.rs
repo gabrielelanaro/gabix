@@ -72,10 +72,15 @@ struct RetransmitEntry {
     attempts: u8,
 }
 
-struct RttEstimator {
-    srtt_ms: Option<u64>,
-    rttvar_ms: u64,
-    current_rto_ms: u64,
+enum RttEstimator {
+    Initial {
+        rto_ms: u64,
+    },
+    Measured {
+        srtt_ms: u64,
+        rttvar_ms: u64,
+        rto_ms: u64,
+    },
 }
 
 struct Connection<G, W> {
@@ -255,7 +260,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
             let Some(entry) = connection.retransmit_queue.first() else {
                 continue;
             };
-            if now_ms.saturating_sub(entry.sent_at_ms) < connection.rtt.current_rto_ms {
+            if now_ms.saturating_sub(entry.sent_at_ms) < connection.rtt.rto_ms() {
                 continue;
             }
             if entry.attempts >= MAX_RETRANSMITS {
@@ -738,38 +743,52 @@ impl RetransmitEntry {
 
 impl RttEstimator {
     const fn new() -> Self {
-        Self {
-            srtt_ms: None,
-            rttvar_ms: 0,
-            current_rto_ms: INITIAL_RTO_MS,
+        Self::Initial {
+            rto_ms: INITIAL_RTO_MS,
+        }
+    }
+
+    const fn rto_ms(&self) -> u64 {
+        match *self {
+            Self::Initial { rto_ms } | Self::Measured { rto_ms, .. } => rto_ms,
         }
     }
 
     fn record_sample(&mut self, sample_ms: u64) {
         let sample = sample_ms.max(CLOCK_GRANULARITY_MS);
-        match self.srtt_ms {
-            None => {
-                self.srtt_ms = Some(sample);
-                self.rttvar_ms = (sample / INITIAL_VARIATION_DIVISOR).max(CLOCK_GRANULARITY_MS);
+        let (srtt_ms, rttvar_ms) = match *self {
+            Self::Initial { .. } => (
+                sample,
+                (sample / INITIAL_VARIATION_DIVISOR).max(CLOCK_GRANULARITY_MS),
+            ),
+            Self::Measured {
+                srtt_ms,
+                rttvar_ms,
+                ..
+            } => {
+                let deviation = srtt_ms.abs_diff(sample);
+                (
+                    (SRTT_OLD_WEIGHT * srtt_ms + sample) / SRTT_TOTAL_WEIGHT,
+                    (RTTVAR_OLD_WEIGHT * rttvar_ms + deviation) / RTTVAR_TOTAL_WEIGHT,
+                )
             }
-            Some(old_srtt) => {
-                let deviation = old_srtt.abs_diff(sample);
-                self.rttvar_ms =
-                    (RTTVAR_OLD_WEIGHT * self.rttvar_ms + deviation) / RTTVAR_TOTAL_WEIGHT;
-                self.srtt_ms = Some((SRTT_OLD_WEIGHT * old_srtt + sample) / SRTT_TOTAL_WEIGHT);
-            }
-        }
-        let variation = (RTO_VARIATION_MULTIPLIER * self.rttvar_ms).max(CLOCK_GRANULARITY_MS);
-        self.current_rto_ms = self
-            .srtt_ms
-            .unwrap_or(sample)
+        };
+        let variation = (RTO_VARIATION_MULTIPLIER * rttvar_ms).max(CLOCK_GRANULARITY_MS);
+        let rto_ms = srtt_ms
             .saturating_add(variation)
             .clamp(INITIAL_RTO_MS, MAX_RTO_MS);
+        *self = Self::Measured {
+            srtt_ms,
+            rttvar_ms,
+            rto_ms,
+        };
     }
 
     fn back_off(&mut self) {
-        self.current_rto_ms = self
-            .current_rto_ms
+        let rto_ms = match self {
+            Self::Initial { rto_ms } | Self::Measured { rto_ms, .. } => rto_ms,
+        };
+        *rto_ms = rto_ms
             .saturating_mul(RTO_BACKOFF_MULTIPLIER)
             .min(MAX_RTO_MS);
     }
