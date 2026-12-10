@@ -1,5 +1,5 @@
 use gabix_kernel::net::arp::{ArpCache, ArpPacket};
-use gabix_kernel::net::udp_socket::{Endpoint, UdpSocket, UdpTable};
+use gabix_kernel::net::udp_socket::{Endpoint, UdpTable};
 use gabix_kernel::net::NetworkConfig;
 use gabix_kernel::sync::InterruptGuard;
 
@@ -43,15 +43,11 @@ fn arp_cache_learns_and_updates_neighbors() {
 #[test]
 fn udp_socket_binds_delivers_wakes_and_releases_on_drop() {
     let table: UdpTable<NoopGuard, u64> = UdpTable::new();
-    let sock = UdpSocket::new(false);
-    assert!(!sock.bind(&table, 0));
-    assert!(sock.bind(&table, 5555));
-    assert!(!sock.bind(&table, 5556));
-    assert_eq!(sock.local_port(), Some(5555));
-
-    let competing = UdpSocket::new(true);
-    assert!(!competing.bind(&table, 5555));
-    assert!(competing.is_nonblocking());
+    assert!(table.bind(0, false).is_none());
+    let sock = table.bind(5555, false).expect("bound");
+    assert_eq!(sock.local_port(), 5555);
+    assert!(!sock.is_nonblocking());
+    assert!(table.bind(5555, true).is_none());
 
     assert!(sock.register_waiter_if_empty(7));
     assert!(sock.register_poll_waiter_if_empty(8));
@@ -79,5 +75,6 @@ fn udp_socket_binds_delivers_wakes_and_releases_on_drop() {
     // Dropping the last Arc allows a new socket to rebind the port.
     drop(sock);
     assert!(!table.deliver(5555, sender, b"dropped", |_| {}));
-    assert!(competing.bind(&table, 5555));
+    let rebound = table.bind(5555, true).expect("rebound");
+    assert!(rebound.is_nonblocking());
 }

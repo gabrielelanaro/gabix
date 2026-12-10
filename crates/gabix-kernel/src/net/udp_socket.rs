@@ -23,24 +23,24 @@ pub struct Datagram {
 }
 
 struct State<W> {
-    port: Option<u16>,
     queue: VecDeque<Datagram>,
     // One receive waiter: a second registration replaces the first.
     recv_waiter: Option<W>,
     // Poll can register multiple waiters; each appears at most once.
     poll_waiters: Vec<W>,
-    nonblocking: bool,
 }
 
-/// Shared UDP socket state. Forked descriptors refer to the same queue and
-/// binding. This object tracks a port only; IP/interface filtering occurs elsewhere.
+/// Bound shared UDP socket state. Forked descriptors refer to the same queue
+/// and binding. This object tracks a port only; IP/interface filtering occurs elsewhere.
 pub struct UdpSocket<G, W> {
+    port: u16,
+    nonblocking: bool,
     state: IrqMutex<State<W>, G>,
 }
 
 /// Port-to-socket registry. Dead `Weak` entries remain until that port is rebound.
-/// Lock order for binding is table then socket state; delivery drops the table
-/// lock before taking socket state and releases both before invoking `wake`.
+/// Delivery drops the table lock before taking socket state and releases both
+/// before invoking `wake`.
 pub struct UdpTable<G, W> {
     ports: IrqMutex<BTreeMap<u16, Weak<UdpSocket<G, W>>>, G>,
 }
@@ -60,6 +60,29 @@ impl<G, W> UdpTable<G, W> {
 }
 
 impl<G: InterruptGuard, W: Copy + Eq> UdpTable<G, W> {
+    /// Reserve a nonzero port if no live socket owns it and return the bound
+    /// socket. Port zero is rejected; no ephemeral-port allocation exists.
+    pub fn bind(&self, port: u16, nonblocking: bool) -> Option<Arc<UdpSocket<G, W>>> {
+        if port == 0 {
+            return None;
+        }
+        let mut ports = self.ports.lock();
+        if ports.get(&port).and_then(Weak::upgrade).is_some() {
+            return None;
+        }
+        let socket = Arc::new(UdpSocket {
+            port,
+            nonblocking,
+            state: IrqMutex::new(State {
+                queue: VecDeque::new(),
+                recv_waiter: None,
+                poll_waiters: Vec::new(),
+            }),
+        });
+        ports.insert(port, Arc::downgrade(&socket));
+        Some(socket)
+    }
+
     /// Find the live socket bound to `port`, copy the payload, drop all locks,
     /// then invoke `wake` for every recorded waiter. Returns `true` if queued,
     /// `false` if no live socket is bound to `port`.
@@ -96,43 +119,12 @@ impl<G: InterruptGuard, W: Copy + Eq> UdpTable<G, W> {
 }
 
 impl<G: InterruptGuard, W: Copy + Eq> UdpSocket<G, W> {
-    pub fn new(nonblocking: bool) -> Arc<Self> {
-        Arc::new(Self {
-            state: IrqMutex::new(State {
-                port: None,
-                queue: VecDeque::new(),
-                recv_waiter: None,
-                poll_waiters: Vec::new(),
-                nonblocking,
-            }),
-        })
-    }
-
-    /// Reserve a nonzero port if no live socket owns it. A socket can bind
-    /// only once. Port zero is rejected; no ephemeral-port allocation exists.
-    pub fn bind(self: &Arc<Self>, table: &UdpTable<G, W>, port: u16) -> bool {
-        if port == 0 {
-            return false;
-        }
-        let mut ports = table.ports.lock();
-        if ports.get(&port).and_then(Weak::upgrade).is_some() {
-            return false;
-        }
-        let mut state = self.state.lock();
-        if state.port.is_some() {
-            return false;
-        }
-        state.port = Some(port);
-        ports.insert(port, Arc::downgrade(self));
-        true
-    }
-
-    pub fn local_port(&self) -> Option<u16> {
-        self.state.lock().port
+    pub fn local_port(&self) -> u16 {
+        self.port
     }
 
     pub fn is_nonblocking(&self) -> bool {
-        self.state.lock().nonblocking
+        self.nonblocking
     }
 
     pub fn is_readable(&self) -> bool {

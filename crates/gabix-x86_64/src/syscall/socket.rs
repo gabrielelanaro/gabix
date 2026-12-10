@@ -103,10 +103,8 @@ pub(super) fn bind(fd: u64, addr: u64, addr_len: u64) -> u64 {
         return u64::MAX;
     }
     let bound = crate::task::with_current_fd_table(|fdt| {
-        if let Some(socket) = fdt.get_socket(fd) {
-            return net::bind_udp(&socket, endpoint.port);
-        }
-        fdt.bind_tcp(fd, endpoint.port, net::tcp_port_available)
+        fdt.bind_udp(fd, endpoint.port, net::bind_udp)
+            || fdt.bind_tcp(fd, endpoint.port, net::tcp_port_available)
     });
     if bound {
         0
@@ -125,9 +123,7 @@ pub(super) fn sendto(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr_l
     let Some(socket) = crate::task::with_current_fd_table(|fdt| fdt.get_socket(fd)) else {
         return u64::MAX;
     };
-    let Some(src_port) = socket.local_port() else {
-        return u64::MAX;
-    };
+    let src_port = socket.local_port();
     let payload = unsafe { core::slice::from_raw_parts(buf as *const u8, len as usize) };
     if net_device::send_udp(dst, src_port, payload) {
         len
@@ -229,8 +225,9 @@ pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
         SOCK_DGRAM
             if protocol == DEFAULT_PROTOCOL || protocol == ipv4::PROTOCOL_UDP as u64 =>
         {
-            let socket = net::UdpSocket::new(kind & SOCK_NONBLOCK != 0);
-            crate::task::with_current_fd_table(|fdt| fdt.open_socket(socket))
+            crate::task::with_current_fd_table(|fdt| {
+                fdt.open_udp_unbound(kind & SOCK_NONBLOCK != 0)
+            })
         }
         SOCK_STREAM
             if protocol == DEFAULT_PROTOCOL || protocol == ipv4::PROTOCOL_TCP as u64 =>

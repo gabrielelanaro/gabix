@@ -63,8 +63,8 @@ pub(crate) fn arp_merge(packet: &ArpPacket) -> Option<[u8; 6]> {
     ARP_CACHE.lock().merge(packet)
 }
 
-pub(crate) fn bind_udp(socket: &Arc<UdpSocket>, port: u16) -> bool {
-    socket.bind(&UDP_PORTS, port)
+pub(crate) fn bind_udp(port: u16, nonblocking: bool) -> Option<Arc<UdpSocket>> {
+    UDP_PORTS.bind(port, nonblocking)
 }
 
 pub(crate) fn deliver_udp(port: u16, sender: Endpoint, payload: &[u8]) -> bool {

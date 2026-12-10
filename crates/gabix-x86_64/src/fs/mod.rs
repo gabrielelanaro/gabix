@@ -33,8 +33,14 @@ pub struct FdTable {
 #[derive(Clone)]
 enum OpenObject {
     File(Arc<File>),
-    Socket(Arc<crate::net::UdpSocket>),
+    Udp(UdpHandle),
     Tcp(TcpHandle),
+}
+
+#[derive(Clone)]
+enum UdpHandle {
+    Unbound { nonblocking: bool },
+    Bound(Arc<crate::net::UdpSocket>),
 }
 
 #[derive(Clone)]
@@ -62,8 +68,9 @@ impl FdTable {
         self.table.insert(OpenObject::File(file)) as u64
     }
 
-    pub(crate) fn open_socket(&mut self, socket: Arc<crate::net::UdpSocket>) -> u64 {
-        self.table.insert(OpenObject::Socket(socket)) as u64
+    pub(crate) fn open_udp_unbound(&mut self, nonblocking: bool) -> u64 {
+        self.table
+            .insert(OpenObject::Udp(UdpHandle::Unbound { nonblocking })) as u64
     }
 
     pub(crate) fn open_tcp_unbound(&mut self) -> u64 {
@@ -72,6 +79,29 @@ impl FdTable {
 
     pub(crate) fn open_tcp_stream(&mut self, stream: Arc<crate::net::TcpStream>) -> u64 {
         self.table.insert(OpenObject::Tcp(TcpHandle::Stream(stream))) as u64
+    }
+
+    pub(crate) fn bind_udp(
+        &mut self,
+        fd: u64,
+        port: u16,
+        bind: impl FnOnce(u16, bool) -> Option<Arc<crate::net::UdpSocket>>,
+    ) -> bool {
+        let Some(fd) = usize::try_from(fd).ok() else {
+            return false;
+        };
+        let Some(OpenObject::Udp(handle @ UdpHandle::Unbound { .. })) = self.table.get_mut(fd)
+        else {
+            return false;
+        };
+        let UdpHandle::Unbound { nonblocking } = *handle else {
+            return false;
+        };
+        let Some(socket) = bind(port, nonblocking) else {
+            return false;
+        };
+        *handle = UdpHandle::Bound(socket);
+        true
     }
 
     pub(crate) fn bind_tcp(&mut self, fd: u64, port: u16, available: impl FnOnce(u16) -> bool) -> bool {
@@ -132,14 +162,14 @@ impl FdTable {
     pub fn get(&self, fd: u64) -> Option<Arc<File>> {
         match self.table.get(usize::try_from(fd).ok()?)? {
             OpenObject::File(file) => Some(file.clone()),
-            OpenObject::Socket(_) | OpenObject::Tcp(_) => None,
+            OpenObject::Udp(_) | OpenObject::Tcp(_) => None,
         }
     }
 
     pub(crate) fn get_socket(&self, fd: u64) -> Option<Arc<crate::net::UdpSocket>> {
         match self.table.get(usize::try_from(fd).ok()?)? {
-            OpenObject::Socket(socket) => Some(socket.clone()),
-            OpenObject::File(_) | OpenObject::Tcp(_) => None,
+            OpenObject::Udp(UdpHandle::Bound(socket)) => Some(socket.clone()),
+            _ => None,
         }
     }
 
