@@ -99,26 +99,11 @@ pub fn line(text: &[u8]) {
 }
 impl Journal {
     /// Scan all log sectors, recover the highest valid sequence, and persist a
-    /// new boot number. Unreadable sectors abort opening; invalid nonzero records
-    /// are counted and skipped. A missing kernel partition yields boot=0 disabled
-    /// logging, which the managed receiver refuses for authenticated service.
+    /// new boot number. Unreadable sectors or a missing kernel partition abort
+    /// opening; invalid nonzero records are counted and skipped.
     pub fn open(card: &mut SharedCard, now: u64) -> Option<Self> {
         let mbr = card.read_sector(0).ok()?;
-        let Some(first_sector) = crate::update::sd_install::journal_start(&mbr, card.sector_count()) else {
-            // Private-link bootstrap kernels can install the partition first.
-            // They must not touch unallocated storage just to start logging.
-            return Some(Self {
-                boot: 0,
-                sequence: 0,
-                write_errors: 0,
-                dropped_lines: 0,
-                corrupt_records: 0,
-                first_sector: 0,
-                buffer: [0; PAYLOAD],
-                used: 0,
-                last_flush: now,
-            });
-        };
+        let first_sector = crate::update::sd_install::journal_start(&mbr, card.sector_count())?;
         let mut latest = 0;
         let mut previous_boot = 0;
         let mut corrupt = 0;
@@ -156,8 +141,8 @@ impl Journal {
         Some(journal)
     }
 
-    pub(crate) fn persistent_boot_number(&self) -> Option<u64> {
-        (self.boot != 0).then_some(self.boot)
+    pub(crate) fn boot_number(&self) -> u64 {
+        self.boot
     }
 
     pub(crate) fn status(&self) -> JournalStatus {
@@ -206,12 +191,8 @@ impl Journal {
 
     /// Write one ring record and require byte-for-byte read-back before advancing.
     /// Failure retains buffered text but advances last_flush, delaying routine
-    /// retries; the disk write may already have succeeded. boot=0 discards text.
+    /// retries; the disk write may already have succeeded.
     pub fn flush(&mut self, card: &mut SharedCard, now: u64) -> bool {
-        if self.boot == 0 {
-            self.used = 0;
-            return false;
-        }
         if self.used == 0 {
             return true;
         }

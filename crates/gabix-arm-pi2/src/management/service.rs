@@ -182,7 +182,7 @@ impl Receiver {
         let journal =
             crate::diagnostics::journal::Journal::open(&mut card, crate::drivers::timer::uptime_millis())?;
 
-        let boot_number = journal.persistent_boot_number()?;
+        let boot_number = journal.boot_number();
         if let Some(record) = sd_install::read_boot_record(&mut card) {
             crate::diagnostics::journal::event(format_args!(
                 "boot selection active={} pending={} attempted={} running={}",
