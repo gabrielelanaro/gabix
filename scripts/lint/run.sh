@@ -20,6 +20,7 @@ python scripts/lint/lint-module-layout.py --subsystems || status=1
 python scripts/lint/lint-rust-visibility.py || status=1
 python scripts/lint/lint-rust-function-names.py || status=1
 python scripts/lint/lint-function-order.py || status=1
+python scripts/lint/lint-typestate.py || status=1
 ruff check . || status=1
 ty check --python "$venv" . || status=1
 python scripts/lint/lint-python-order.py || status=1
