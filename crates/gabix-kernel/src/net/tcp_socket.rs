@@ -40,17 +40,31 @@ pub struct Outbound {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TcpState {
+enum TcpState<G, W> {
     Closed,
-    SynSent,
-    SynReceived,
-    Established,
-    FinWait1,
-    FinWait2,
+    SynSent {
+        connect_waiter: Option<W>,
+    },
+    SynReceived {
+        listener: Weak<TcpListener<G, W>>,
+    },
+    Established {
+        recv_waiter: Option<W>,
+    },
+    FinWait1 {
+        recv_waiter: Option<W>,
+        close_waiter: Option<W>,
+    },
+    FinWait2 {
+        recv_waiter: Option<W>,
+    },
     CloseWait,
-    Closing,
-    LastAck,
+    Closing {
+        close_waiter: Option<W>,
+    },
+    LastAck {
+        close_waiter: Option<W>,
+    },
     TimeWait,
 }
 
@@ -85,19 +99,14 @@ enum RttEstimator {
 
 struct Connection<G, W> {
     endpoints: Endpoints,
-    state: TcpState,
+    state: TcpState<G, W>,
     send_next: u32,
     send_unacked: u32,
     recv_next: u32,
     send_window: u16,
     receive: VecDeque<u8>,
-    eof: bool,
-    connect_waiter: Option<W>,
-    recv_waiter: Option<W>,
-    close_waiter: Option<W>,
     retransmit_queue: Vec<RetransmitEntry>,
     rtt: RttEstimator,
-    listener: Option<Weak<TcpListener<G, W>>>,
 }
 
 struct AcceptQueue<G, W> {
@@ -187,19 +196,16 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
         }
         let mut connection = Connection {
             endpoints,
-            state: TcpState::SynSent,
+            state: TcpState::SynSent {
+                connect_waiter: None,
+            },
             send_next: isn.wrapping_add(1),
             send_unacked: isn,
             recv_next: 0,
             send_window: INITIAL_PEER_WINDOW,
             receive: VecDeque::new(),
-            eof: false,
-            connect_waiter: None,
-            recv_waiter: None,
-            close_waiter: None,
             retransmit_queue: Vec::new(),
             rtt: RttEstimator::new(),
-            listener: None,
         };
         let outbound = build_segment(&connection, isn, FLAG_SYN, &[])?;
         retain_for_ack(&mut connection, isn, FLAG_SYN, &[], now_ms);
@@ -264,19 +270,8 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                 continue;
             }
             if entry.attempts >= MAX_RETRANSMITS {
-                connection.state = TcpState::Closed;
-                connection.eof = true;
                 connection.retransmit_queue.clear();
-                for waiter in [
-                    connection.connect_waiter.take(),
-                    connection.recv_waiter.take(),
-                    connection.close_waiter.take(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    waiters.push(waiter);
-                }
+                waiters.extend(connection.state.close_abruptly().into_iter().flatten());
                 expired_keys.push(key);
                 continue;
             }
@@ -312,7 +307,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
         now_ms: u64,
         wake: &mut impl FnMut(W),
     ) -> Option<Outbound> {
-        let mut woken = [None; 3];
+        let mut woken = [None; 2];
         let mut woken_len = 0;
         let mut remove_connection = false;
         let mut promoted_listener = None;
@@ -324,29 +319,31 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
 
             if header.flags & FLAG_RST != 0 {
                 if header.sequence == connection.recv_next {
-                    connection.state = TcpState::Closed;
-                    connection.eof = true;
                     connection.retransmit_queue.clear();
-                    push_waiter(&mut woken, &mut woken_len, connection.connect_waiter.take());
-                    push_waiter(&mut woken, &mut woken_len, connection.recv_waiter.take());
-                    push_waiter(&mut woken, &mut woken_len, connection.close_waiter.take());
+                    for waiter in connection.state.close_abruptly() {
+                        push_waiter(&mut woken, &mut woken_len, waiter);
+                    }
                     remove_connection = true;
                 }
                 reply = None;
-            } else if connection.state == TcpState::SynSent {
+            } else if matches!(connection.state, TcpState::SynSent { .. }) {
                 if header.flags & (FLAG_SYN | FLAG_ACK) == (FLAG_SYN | FLAG_ACK)
                     && header.acknowledgment == connection.send_next
                 {
                     acknowledge(&mut connection, header.acknowledgment, now_ms);
                     connection.recv_next = header.sequence.wrapping_add(1);
                     connection.send_window = header.window;
-                    connection.state = TcpState::Established;
-                    push_waiter(&mut woken, &mut woken_len, connection.connect_waiter.take());
+                    if let TcpState::SynSent { connect_waiter } = core::mem::replace(
+                        &mut connection.state,
+                        TcpState::Established { recv_waiter: None },
+                    ) {
+                        push_waiter(&mut woken, &mut woken_len, connect_waiter);
+                    }
                     reply = build_segment(&connection, connection.send_next, FLAG_ACK, &[]);
                 } else {
                     reply = None;
                 }
-            } else if connection.state == TcpState::SynReceived {
+            } else if matches!(connection.state, TcpState::SynReceived { .. }) {
                 if header.flags & FLAG_SYN != 0
                     && header.sequence.wrapping_add(1) == connection.recv_next
                 {
@@ -361,8 +358,12 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                 {
                     acknowledge(&mut connection, header.acknowledgment, now_ms);
                     connection.send_window = header.window;
-                    connection.state = TcpState::Established;
-                    promoted_listener = connection.listener.as_ref().and_then(Weak::upgrade);
+                    if let TcpState::SynReceived { listener } = core::mem::replace(
+                        &mut connection.state,
+                        TcpState::Established { recv_waiter: None },
+                    ) {
+                        promoted_listener = listener.upgrade();
+                    }
                     reply = None;
                 } else {
                     reply = None;
@@ -372,19 +373,23 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                     acknowledge(&mut connection, header.acknowledgment, now_ms);
                     connection.send_window = header.window;
                     if connection.send_unacked == connection.send_next {
-                        connection.state = match connection.state {
-                            TcpState::FinWait1 => TcpState::FinWait2,
-                            TcpState::Closing => TcpState::TimeWait,
-                            TcpState::LastAck => TcpState::Closed,
-                            other => other,
-                        };
-                        if matches!(
-                            connection.state,
-                            TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait
+                        let (next_state, close_waiter) = match core::mem::replace(
+                            &mut connection.state,
+                            TcpState::Closed,
                         ) {
-                            push_waiter(&mut woken, &mut woken_len, connection.close_waiter.take());
-                        }
-                        if connection.state == TcpState::Closed {
+                            TcpState::FinWait1 {
+                                recv_waiter,
+                                close_waiter,
+                            } => (TcpState::FinWait2 { recv_waiter }, close_waiter),
+                            TcpState::Closing { close_waiter } => {
+                                (TcpState::TimeWait, close_waiter)
+                            }
+                            TcpState::LastAck { close_waiter } => (TcpState::Closed, close_waiter),
+                            other => (other, None),
+                        };
+                        connection.state = next_state;
+                        push_waiter(&mut woken, &mut woken_len, close_waiter);
+                        if matches!(connection.state, TcpState::Closed) {
                             remove_connection = true;
                         }
                     }
@@ -398,7 +403,7 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                     };
                 } else {
                     let mut accepted_bytes = 0;
-                    if !segment.payload.is_empty() && !connection.eof {
+                    if !segment.payload.is_empty() && !connection.state.peer_closed() {
                         let room = RX_CAPACITY.saturating_sub(connection.receive.len());
                         accepted_bytes = segment.payload.len().min(room);
                         connection
@@ -409,22 +414,33 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                     }
                     let fin_accepted = header.flags & FLAG_FIN != 0
                         && accepted_bytes == segment.payload.len()
-                        && !connection.eof;
+                        && !connection.state.peer_closed();
                     if fin_accepted {
                         connection.recv_next = connection.recv_next.wrapping_add(1);
-                        connection.eof = true;
-                        connection.state = match connection.state {
-                            TcpState::Established => TcpState::CloseWait,
-                            TcpState::FinWait1 => TcpState::Closing,
-                            TcpState::FinWait2 => TcpState::TimeWait,
-                            other => other,
+                        let (next_state, recv_waiter) = match core::mem::replace(
+                            &mut connection.state,
+                            TcpState::Closed,
+                        ) {
+                            TcpState::Established { recv_waiter } => {
+                                (TcpState::CloseWait, recv_waiter)
+                            }
+                            TcpState::FinWait1 {
+                                recv_waiter,
+                                close_waiter,
+                            } => (TcpState::Closing { close_waiter }, recv_waiter),
+                            TcpState::FinWait2 { recv_waiter } => {
+                                (TcpState::TimeWait, recv_waiter)
+                            }
+                            other => (other, None),
                         };
-                        if connection.state == TcpState::TimeWait {
-                            push_waiter(&mut woken, &mut woken_len, connection.close_waiter.take());
-                        }
-                    }
-                    if accepted_bytes > 0 || fin_accepted {
-                        push_waiter(&mut woken, &mut woken_len, connection.recv_waiter.take());
+                        connection.state = next_state;
+                        push_waiter(&mut woken, &mut woken_len, recv_waiter);
+                    } else if accepted_bytes > 0 {
+                        push_waiter(
+                            &mut woken,
+                            &mut woken_len,
+                            connection.state.take_recv_waiter(),
+                        );
                     }
                     reply = if !segment.payload.is_empty() || header.flags & FLAG_FIN != 0 {
                         build_segment(&connection, connection.send_next, FLAG_ACK, &[])
@@ -492,19 +508,16 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpTable<G, W> {
                 local_port: header.dst_port,
                 remote_port: header.src_port,
             },
-            state: TcpState::SynReceived,
+            state: TcpState::SynReceived {
+                listener: Arc::downgrade(&listener),
+            },
             send_next: isn.wrapping_add(1),
             send_unacked: isn,
             recv_next: header.sequence.wrapping_add(1),
             send_window: header.window,
             receive: VecDeque::new(),
-            eof: false,
-            connect_waiter: None,
-            recv_waiter: None,
-            close_waiter: None,
             retransmit_queue: Vec::new(),
             rtt: RttEstimator::new(),
-            listener: Some(Arc::downgrade(&listener)),
         };
         let reply = build_segment(&connection, isn, FLAG_SYN | FLAG_ACK, &[])?;
         retain_for_ack(&mut connection, isn, FLAG_SYN | FLAG_ACK, &[], now_ms);
@@ -537,16 +550,16 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
     /// `Some(true)` once established, or `Some(false)` if reset or closed.
     pub fn connect_result(&self) -> Option<bool> {
         match self.connection.lock().state {
-            TcpState::SynSent => None,
-            TcpState::Established | TcpState::CloseWait => Some(true),
+            TcpState::SynSent { .. } => None,
+            TcpState::Established { .. } | TcpState::CloseWait => Some(true),
             _ => Some(false),
         }
     }
 
     pub fn register_connect_waiter(&self, waiter: W) -> bool {
         let mut connection = self.connection.lock();
-        if connection.state == TcpState::SynSent {
-            connection.connect_waiter = Some(waiter);
+        if let TcpState::SynSent { connect_waiter } = &mut connection.state {
+            *connect_waiter = Some(waiter);
             true
         } else {
             false
@@ -558,7 +571,11 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
     pub fn read(&self, out: &mut [u8]) -> Option<usize> {
         let mut connection = self.connection.lock();
         if connection.receive.is_empty() {
-            return if connection.eof { Some(0) } else { None };
+            return if connection.state.peer_closed() {
+                Some(0)
+            } else {
+                None
+            };
         }
         let count = out.len().min(connection.receive.len());
         for byte in &mut out[..count] {
@@ -569,12 +586,16 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
 
     pub fn register_recv_waiter(&self, waiter: W) -> bool {
         let mut connection = self.connection.lock();
-        if connection.receive.is_empty() && !connection.eof {
-            connection.recv_waiter = Some(waiter);
-            true
-        } else {
-            false
+        if connection.receive.is_empty() {
+            if let TcpState::Established { recv_waiter }
+            | TcpState::FinWait1 { recv_waiter, .. }
+            | TcpState::FinWait2 { recv_waiter } = &mut connection.state
+            {
+                *recv_waiter = Some(waiter);
+                return true;
+            }
         }
+        false
     }
 
     /// Prepare window-bounded segments, record them for retransmission, and
@@ -582,7 +603,10 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
     /// send window is temporarily full, or `None` if not writable.
     pub fn write(&self, payload: &[u8], now_ms: u64) -> Option<(usize, Vec<Outbound>)> {
         let mut connection = self.connection.lock();
-        if connection.state != TcpState::Established && connection.state != TcpState::CloseWait {
+        if !matches!(
+            connection.state,
+            TcpState::Established { .. } | TcpState::CloseWait
+        ) {
             return None;
         }
         if payload.is_empty() {
@@ -613,13 +637,25 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
     /// return the FIN segment for immediate transmission.
     pub fn close(&self, now_ms: u64) -> Option<Outbound> {
         let mut connection = self.connection.lock();
-        let next = match connection.state {
-            TcpState::Established => TcpState::FinWait1,
-            TcpState::CloseWait => TcpState::LastAck,
-            _ => return None,
-        };
+        if !matches!(
+            connection.state,
+            TcpState::Established { .. } | TcpState::CloseWait
+        ) {
+            return None;
+        }
         let sequence = connection.send_next;
         let outbound = build_segment(&connection, sequence, FLAG_FIN | FLAG_ACK, &[])?;
+        let next = match core::mem::replace(&mut connection.state, TcpState::Closed) {
+            TcpState::Established { recv_waiter } => TcpState::FinWait1 {
+                recv_waiter,
+                close_waiter: None,
+            },
+            TcpState::CloseWait => TcpState::LastAck { close_waiter: None },
+            other => {
+                connection.state = other;
+                return None;
+            }
+        };
         retain_for_ack(&mut connection, sequence, FLAG_FIN | FLAG_ACK, &[], now_ms);
         connection.send_next = sequence.wrapping_add(1);
         connection.state = next;
@@ -630,25 +666,64 @@ impl<G: InterruptGuard, W: Copy + Eq> TcpStream<G, W> {
     pub fn is_closed(&self) -> bool {
         matches!(
             self.connection.lock().state,
-            TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait
+            TcpState::Closed | TcpState::FinWait2 { .. } | TcpState::TimeWait
         )
     }
 
     pub fn register_close_waiter(&self, waiter: W) -> bool {
         let mut connection = self.connection.lock();
-        if !matches!(
-            connection.state,
-            TcpState::Closed | TcpState::FinWait2 | TcpState::TimeWait
-        ) {
-            connection.close_waiter = Some(waiter);
-            true
-        } else {
-            false
+        match &mut connection.state {
+            TcpState::FinWait1 { close_waiter, .. }
+            | TcpState::Closing { close_waiter }
+            | TcpState::LastAck { close_waiter } => {
+                *close_waiter = Some(waiter);
+                true
+            }
+            _ => false,
         }
     }
 }
 
-fn push_waiter<W: Copy>(slots: &mut [Option<W>; 3], len: &mut usize, waiter: Option<W>) {
+impl<G, W> TcpState<G, W> {
+    fn peer_closed(&self) -> bool {
+        matches!(
+            self,
+            Self::CloseWait
+                | Self::Closing { .. }
+                | Self::LastAck { .. }
+                | Self::TimeWait
+                | Self::Closed
+        )
+    }
+
+    fn take_recv_waiter(&mut self) -> Option<W> {
+        match self {
+            Self::Established { recv_waiter }
+            | Self::FinWait1 { recv_waiter, .. }
+            | Self::FinWait2 { recv_waiter } => recv_waiter.take(),
+            _ => None,
+        }
+    }
+
+    fn close_abruptly(&mut self) -> [Option<W>; 2] {
+        match core::mem::replace(self, Self::Closed) {
+            Self::SynSent { connect_waiter } => [connect_waiter, None],
+            Self::Established { recv_waiter } | Self::FinWait2 { recv_waiter } => {
+                [recv_waiter, None]
+            }
+            Self::FinWait1 {
+                recv_waiter,
+                close_waiter,
+            } => [recv_waiter, close_waiter],
+            Self::Closing { close_waiter } | Self::LastAck { close_waiter } => [close_waiter, None],
+            Self::SynReceived { .. } | Self::CloseWait | Self::TimeWait | Self::Closed => {
+                [None, None]
+            }
+        }
+    }
+}
+
+fn push_waiter<W: Copy>(slots: &mut [Option<W>; 2], len: &mut usize, waiter: Option<W>) {
     if let Some(waiter) = waiter {
         if *len < slots.len() {
             slots[*len] = Some(waiter);
