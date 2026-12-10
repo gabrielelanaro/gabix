@@ -11,12 +11,20 @@ const UPLOAD_IDLE_TIMEOUT_TICKS: u64 = 100;
 const UART_BYTES_PER_POLL: usize = 1024;
 static INIT_RUNNING: AtomicBool = AtomicBool::new(false);
 
+enum UartUpload {
+    Receiving {
+        receiver: UploadReceiver,
+        last_byte: u64,
+    },
+    Ready {
+        size: usize,
+    },
+}
+
 // Single-core owner: either the foreground loop, or a timer interrupt that
 // interrupted init in user mode. Both drain the same persistent receiver.
 struct Service {
-    receiver: UploadReceiver,
-    ready: Option<usize>,
-    last_byte: u64,
+    upload: UartUpload,
     next_poll: u64,
     next_discover: u64,
     next_watchdog: u64,
@@ -24,9 +32,10 @@ struct Service {
 
 static mut IMAGE: [u8; MAX_USER_ELF_SIZE as usize] = [0; MAX_USER_ELF_SIZE as usize];
 static mut SERVICE: Service = Service {
-    receiver: UploadReceiver::with_max_size(MAX_USER_ELF_SIZE),
-    ready: None,
-    last_byte: 0,
+    upload: UartUpload::Receiving {
+        receiver: UploadReceiver::with_max_size(MAX_USER_ELF_SIZE),
+        last_byte: 0,
+    },
     next_poll: 0,
     next_discover: 0,
     next_watchdog: 0,
@@ -53,15 +62,22 @@ pub(crate) fn serve(console: &mut (impl serial::Read + serial::Write)) -> ! {
         // staged ELF only from this loop, after the foreground program exits.
         let entry = unsafe {
             let service = &mut *core::ptr::addr_of_mut!(SERVICE);
-            service.ready.take().and_then(|size| {
-                let entry = user::load_elf(&(&*core::ptr::addr_of!(IMAGE))[..size]);
-                if entry.is_none() {
-                    write_line(console, b"USER ELF FAILED");
-                    write_line(console, b"USER UPLOAD FAILED");
-                    write_line(console, b"GABIX USER READY");
+            match service.upload {
+                UartUpload::Ready { size } => {
+                    service.upload = UartUpload::Receiving {
+                        receiver: UploadReceiver::with_max_size(MAX_USER_ELF_SIZE),
+                        last_byte: 0,
+                    };
+                    let entry = user::load_elf(&(&*core::ptr::addr_of!(IMAGE))[..size]);
+                    if entry.is_none() {
+                        write_line(console, b"USER ELF FAILED");
+                        write_line(console, b"USER UPLOAD FAILED");
+                        write_line(console, b"GABIX USER READY");
+                    }
+                    entry
                 }
-                entry
-            })
+                UartUpload::Receiving { .. } => None,
+            }
         };
         if let Some(entry) = entry {
             write_line(console, b"USER UPLOAD OK");
@@ -78,15 +94,16 @@ pub(crate) fn poll(console: &mut (impl serial::Read + serial::Write)) {
     let service = unsafe { &mut *core::ptr::addr_of_mut!(SERVICE) };
     let image = unsafe { &mut *core::ptr::addr_of_mut!(IMAGE) };
     let now = timer::ticks();
-    if service.ready.is_none() {
+    let mut ready_size = None;
+    if let UartUpload::Receiving { receiver, last_byte } = &mut service.upload {
         for _ in 0..UART_BYTES_PER_POLL {
             let event = if let Some(byte) = console.poll_byte() {
-                service.last_byte = now;
-                service.receiver.push(byte)
-            } else if service.receiver.is_upload_active()
-                && now.wrapping_sub(service.last_byte) >= UPLOAD_IDLE_TIMEOUT_TICKS
+                *last_byte = now;
+                receiver.push(byte)
+            } else if receiver.is_upload_active()
+                && now.wrapping_sub(*last_byte) >= UPLOAD_IDLE_TIMEOUT_TICKS
             {
-                service.receiver.timeout()
+                receiver.timeout()
             } else {
                 break;
             };
@@ -96,7 +113,7 @@ pub(crate) fn poll(console: &mut (impl serial::Read + serial::Write)) {
                 UploadEvent::Complete { offset, byte, size, .. } => {
                     image[offset as usize] = byte;
                     write_line(console, b"USER UPLOAD CRC OK");
-                    service.ready = Some(size as usize);
+                    ready_size = Some(size as usize);
                     break;
                 }
                 UploadEvent::Failed { reason } => {
@@ -111,12 +128,19 @@ pub(crate) fn poll(console: &mut (impl serial::Read + serial::Write)) {
             }
         }
     }
+    if let Some(size) = ready_size {
+        service.upload = UartUpload::Ready { size };
+    }
     if now >= service.next_watchdog {
         crate::drivers::watchdog::bcm2835::arm_deadman(15);
         service.next_watchdog = now + 100;
     }
     crate::board::startup::flush_diagnostics(false);
-    if now >= service.next_poll && !service.receiver.is_upload_active() {
+    let upload_active = matches!(
+        &service.upload,
+        UartUpload::Receiving { receiver, .. } if receiver.is_upload_active()
+    );
+    if now >= service.next_poll && !upload_active {
         crate::board::network::poll_ethernet_and_reply(console, &mut service.next_discover);
         service.next_poll = now + 1;
     }

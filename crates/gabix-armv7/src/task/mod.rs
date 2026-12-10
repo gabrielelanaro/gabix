@@ -13,11 +13,17 @@ const NO_CURRENT_TASK: usize = MAX_TASKS;
 const STACK_SIZE: usize = 16 * 1024;
 const CPSR_IRQ_MASK: u32 = 1 << 7; // I bit: one disables IRQ exceptions.
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 enum TaskState {
     Empty,
-    Ready,
-    Running,
+    Ready {
+        entry: fn(),
+        process: Option<usize>,
+    },
+    Running {
+        entry: fn(),
+        process: Option<usize>,
+    },
     Finished,
 }
 
@@ -25,15 +31,11 @@ enum TaskState {
 struct Task {
     context: TaskContext,
     state: TaskState,
-    entry: Option<fn()>,
-    process: Option<usize>,
 }
 impl Task {
     const EMPTY: Self = Self {
         context: TaskContext::empty(),
         state: TaskState::Empty,
-        entry: None,
-        process: None,
     };
 }
 #[repr(C, align(8))]
@@ -53,18 +55,12 @@ static PREEMPTIONS: AtomicUsize = AtomicUsize::new(0);
 /// Safety: id must identify a prepared process table, and the same process must
 /// not already have another task. Neither requirement is checked here.
 pub(crate) unsafe fn spawn_process(id: usize) -> Option<usize> {
-    let enabled = mask_irqs();
-    let result = spawn(crate::process::enter_current_process);
-    if let Some(slot) = result {
-        TASKS[slot].process = Some(id);
-    }
-    restore_irqs(enabled);
-    result
+    spawn(crate::process::enter_current_process, Some(id))
 }
 
 /// Register a task with a private stack. Finished slots are reused only by reset.
 /// Safety: single core, outside a running scheduler. IRQs are masked here.
-unsafe fn spawn(entry: fn()) -> Option<usize> {
+unsafe fn spawn(entry: fn(), process: Option<usize>) -> Option<usize> {
     let were_enabled = mask_irqs();
     if CURRENT_TASK != NO_CURRENT_TASK {
         restore_irqs(were_enabled);
@@ -72,7 +68,7 @@ unsafe fn spawn(entry: fn()) -> Option<usize> {
     }
     for id in 0..MAX_TASKS {
         let task = core::ptr::addr_of_mut!(TASKS).cast::<Task>().add(id);
-        if (*task).state != TaskState::Empty {
+        if !matches!((*task).state, TaskState::Empty) {
             continue;
         }
         let stack = core::ptr::addr_of_mut!(STACKS).cast::<TaskStack>().add(id);
@@ -88,8 +84,7 @@ unsafe fn spawn(entry: fn()) -> Option<usize> {
             .add(SAVED_RETURN_ADDRESS_WORD)
             .write(task_entry as *const () as u32);
         (*task).context.sp = saved as u32;
-        (*task).entry = Some(entry);
-        (*task).state = TaskState::Ready;
+        (*task).state = TaskState::Ready { entry, process };
         restore_irqs(were_enabled);
         return Some(id);
     }
@@ -110,15 +105,15 @@ pub(crate) unsafe fn run_until_finished() {
         let mut ran_task = false;
         for id in 0..MAX_TASKS {
             let task = core::ptr::addr_of_mut!(TASKS).cast::<Task>().add(id);
-            if (*task).state != TaskState::Ready {
+            let TaskState::Ready { entry, process } = (*task).state else {
                 continue;
-            }
+            };
             ran_task = true;
             CURRENT_TASK = id;
-            (*task).state = TaskState::Running;
+            (*task).state = TaskState::Running { entry, process };
             // Switch address spaces before stacks. Kernel code and every kernel
             // stack have identical mappings in each process table.
-            crate::memory::activate_process((*task).process);
+            crate::memory::activate_process(process);
             // Keep raw pointers, not live mutable Rust references, across a switch.
             switch(
                 core::ptr::addr_of_mut!(DISPATCHER),
@@ -160,7 +155,10 @@ fn yield_now() {
         let task = core::ptr::addr_of_mut!(TASKS)
             .cast::<Task>()
             .add(CURRENT_TASK);
-        (*task).state = TaskState::Ready;
+        let TaskState::Running { entry, process } = (*task).state else {
+            unreachable!("yielding task is not running");
+        };
+        (*task).state = TaskState::Ready { entry, process };
         switch(
             core::ptr::addr_of_mut!((*task).context),
             core::ptr::addr_of!(DISPATCHER),
@@ -175,7 +173,9 @@ extern "C" fn task_entry() -> ! {
         let task = core::ptr::addr_of_mut!(TASKS)
             .cast::<Task>()
             .add(CURRENT_TASK);
-        let entry = (*task).entry.expect("registered task has an entry");
+        let TaskState::Running { entry, .. } = (*task).state else {
+            unreachable!("started task is not running");
+        };
         restore_irqs(TASK_IRQS_ENABLED);
         entry();
         mask_irqs();
@@ -237,7 +237,10 @@ unsafe fn restore_irqs(were_enabled: bool) {
 /// The current process identity comes from scheduler-owned state, never userspace.
 pub(crate) unsafe fn current_process() -> Option<usize> {
     if CURRENT_TASK < MAX_TASKS {
-        TASKS[CURRENT_TASK].process
+        match TASKS[CURRENT_TASK].state {
+            TaskState::Ready { process, .. } | TaskState::Running { process, .. } => process,
+            TaskState::Empty | TaskState::Finished => None,
+        }
     } else {
         None
     }

@@ -33,15 +33,15 @@ pub unsafe fn task_resumes() -> bool {
     TASKS = [Task::EMPTY; MAX_TASKS];
     CURRENT_TASK = NO_CURRENT_TASK;
     TRACE_LEN = 0;
-    if spawn(first_task) != Some(0) || spawn(second_task) != Some(1) {
+    if spawn(first_task, None) != Some(0) || spawn(second_task, None) != Some(1) {
         return false;
     }
     run_until_finished();
     run_until_finished();
     TRACE_LEN == 6
         && TRACE == [10, 20, 11, 21, 12, 22]
-        && TASKS[0].state == TaskState::Finished
-        && TASKS[1].state == TaskState::Finished
+        && matches!(TASKS[0].state, TaskState::Finished)
+        && matches!(TASKS[1].state, TaskState::Finished)
 }
 
 // Each task waits for progress from the other task. Neither task yields.
@@ -72,13 +72,13 @@ pub unsafe fn timer_preempts_tasks() -> bool {
     PROGRESS[0].store(0, Ordering::SeqCst);
     PROGRESS[1].store(0, Ordering::SeqCst);
     PREEMPTIONS.store(0, Ordering::SeqCst);
-    if spawn(first_busy_task) != Some(0) || spawn(second_busy_task) != Some(1) {
+    if spawn(first_busy_task, None) != Some(0) || spawn(second_busy_task, None) != Some(1) {
         return false;
     }
     run_until_finished();
     PROGRESS[0].load(Ordering::SeqCst) == PREEMPTION_PROBE_ROUNDS
         && PROGRESS[1].load(Ordering::SeqCst) == PREEMPTION_PROBE_ROUNDS
         && PREEMPTIONS.load(Ordering::SeqCst) >= PREEMPTION_PROBE_ROUNDS
-        && TASKS[0].state == TaskState::Finished
-        && TASKS[1].state == TaskState::Finished
+        && matches!(TASKS[0].state, TaskState::Finished)
+        && matches!(TASKS[1].state, TaskState::Finished)
 }
