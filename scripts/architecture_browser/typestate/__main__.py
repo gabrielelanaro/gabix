@@ -28,7 +28,17 @@ from .ir import (
     WritePath,
 )
 from .quotient import QuotientResult, TypestateNode, analyze_program
-from .rust_lower import lower_rust_file, lower_rust_source, node_text, rust_parser, strip_type_name
+from .rust_lower import (
+    find_free_functions,
+    find_static_bindings,
+    fn_mentions_any,
+    is_test_mod,
+    lower_rust_file,
+    lower_rust_source,
+    node_text,
+    rust_parser,
+    strip_type_name,
+)
 
 if TYPE_CHECKING:
     from tree_sitter import Node
@@ -46,17 +56,21 @@ class ScanEntry:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Analyze typestate splitting opportunities via GS-CFG IR")
     parser.add_argument("path", type=Path, help="Rust file or directory to analyze (e.g. tcp_socket.rs or crates/)")
-    parser.add_argument("--type", dest="target_type", help="Target struct/type name (required unless --scan)")
+    parser.add_argument("--type", dest="target_type", help="Target struct/type name (required unless --scan or --check)")
     parser.add_argument("--scan", action="store_true", help="Scan all Rust files under path for refactoring candidates")
+    parser.add_argument("--check", action="store_true", help="Fail with exit code 1 if any typestate normal-form violations exist")
     parser.add_argument("--dump-ir", action="store_true", help="Print lowered GS-CFG IR blocks")
     parser.add_argument("--mermaid", action="store_true", help="Print Mermaid diagram of contracted types")
     args = parser.parse_args()
+
+    if args.check:
+        return check_workspace(args.path)
 
     if args.scan:
         return scan_workspace(args.path)
 
     if not args.target_type:
-        parser.error("--type is required unless --scan is specified")
+        parser.error("--type is required unless --scan or --check is specified")
 
     program = lower_rust_file(args.path, args.target_type)
     result = analyze_program(program)
@@ -69,53 +83,51 @@ def main() -> int:
     return 0
 
 
+def check_workspace(target: Path) -> int:
+    _, entries = scan_entries(target)
+    count = 0
+    for entry in entries:
+        reasons = normal_form_violations(entry)
+        for reason in reasons:
+            print(f"{entry.path.as_posix()}:{entry.line}: {entry.struct_name}: {reason}")
+            count += 1
+    print(f"{count} typestate normal-form findings across {len(entries)} targets")
+    return int(bool(count))
+
+
 def scan_workspace(target: Path) -> int:
-    parser = rust_parser()
-    if parser is None:
-        raise RuntimeError("tree_sitter_languages with 'rust' parser is required")
-
-    files = (
-        [target]
-        if target.is_file()
-        else sorted(p for p in target.rglob("*.rs") if "/tests/" not in p.as_posix())
-    )
-
-    scanned = 0
+    file_count, entries = scan_entries(target)
     public_splits: list[ScanEntry] = []
     sumtype_narrowing: list[ScanEntry] = []
     other_fsms: list[ScanEntry] = []
     complement_only: list[ScanEntry] = []
 
-    for path in files:
-        source = path.read_bytes()
-        tree = parser.parse(source)
-        for sname, line, mcount in find_multi_method_structs(tree.root_node):
-            scanned += 1
-            prog = lower_rust_source(source, sname)
-            res = analyze_program(prog)
-            entry = ScanEntry(path=path, line=line, struct_name=sname, method_count=mcount, result=res)
-            if len(res.types) > 1:
-                if len(res.public_sccs) > 1:
-                    public_splits.append(entry)
-                elif has_narrowed_fields(res):
-                    sumtype_narrowing.append(entry)
-                else:
-                    other_fsms.append(entry)
-            elif is_internal_fsm(res):
-                if has_enum_and_parallel_options(res):
-                    sumtype_narrowing.append(entry)
-                else:
-                    other_fsms.append(entry)
-            elif res.complements:
-                complement_only.append(entry)
+    for entry in entries:
+        res = entry.result
+        if len(res.types) > 1:
+            if len(res.public_sccs) > 1:
+                public_splits.append(entry)
+            elif has_narrowed_fields(res):
+                sumtype_narrowing.append(entry)
+            else:
+                other_fsms.append(entry)
+        elif has_narrowed_fields(res):
+            sumtype_narrowing.append(entry)
+        elif is_internal_fsm(res):
+            if has_enum_and_parallel_options(res):
+                sumtype_narrowing.append(entry)
+            else:
+                other_fsms.append(entry)
+        elif res.complements:
+            complement_only.append(entry)
 
-    print(f"=== Workspace Typestate Scan: {scanned} multi-method structs across {len(files)} Rust files ===\n")
+    print(f"=== Workspace Typestate Scan: {len(entries)} stateful targets across {file_count} Rust files ===\n")
 
     print(f"1. Public Typestate Splits (|Q(T)| > 1, multiple SCCs): {len(public_splits)}")
     for e in sorted(public_splits, key=lambda x: (-len(x.result.types), -x.method_count, str(x.path))):
         print_typestate_entry(e)
 
-    print(f"\n2. Internal Sum-Type Narrowing Candidates: {len(sumtype_narrowing)}")
+    print(f"\n2. Internal Sum-Type / Field Narrowing Candidates: {len(sumtype_narrowing)}")
     for e in sorted(sumtype_narrowing, key=lambda x: (-len(x.result.types), -x.method_count, str(x.path))):
         if len(e.result.types) > 1:
             print_typestate_entry(e)
@@ -135,6 +147,63 @@ def scan_workspace(target: Path) -> int:
             c_strs = [f"{c.left}⊥{c.right}" for c in e.result.complements]
             print(f"  - {e.path}:{e.line} {e.struct_name}: {c_strs}")
     return 0
+
+
+def scan_entries(target: Path) -> tuple[int, list[ScanEntry]]:
+    parser = rust_parser()
+    if parser is None:
+        raise RuntimeError("tree_sitter_languages with 'rust' parser is required")
+
+    files = (
+        [target]
+        if target.is_file()
+        else sorted(p for p in target.rglob("*.rs") if "/tests/" not in p.as_posix())
+    )
+    entries: list[ScanEntry] = []
+    for path in files:
+        source = path.read_bytes()
+        tree = parser.parse(source)
+        for sname, line, mcount in find_scan_targets(tree.root_node):
+            prog = lower_rust_source(source, sname)
+            res = analyze_program(prog)
+            entries.append(ScanEntry(path=path, line=line, struct_name=sname, method_count=mcount, result=res))
+    return len(files), entries
+
+
+def normal_form_violations(entry: ScanEntry) -> list[str]:
+    res = entry.result
+    prog = res.program
+    reasons: list[str] = []
+    narrowed = [
+        f"Type{t.id}.{fp.name}: {fp.status} -> {fp.projected_type}"
+        for t in res.types
+        for fp in t.fields
+        if fp.status in {"dropped", "narrowed"}
+    ]
+    if narrowed:
+        reasons.append("field narrowing: " + ", ".join(narrowed))
+    strict_m = [
+        ms.name for ms in res.method_summaries.values()
+        if ms.actor == "caller" and ms.visibility == "public" and ms.strict_transition
+    ]
+    if len(res.types) > 1 and len(res.public_sccs) > 1 and strict_m:
+        reasons.append(f"public typestate split ({len(res.types)} types, {len(res.public_sccs)} SCCs): strict={strict_m}")
+    if len(res.types) > 1:
+        bad_axes = [
+            a for a in res.strict_axes
+            if prog.axis_domains.get(a) in {"Option", "bool"}
+        ]
+        if len(res.strict_axes) > 1 or bad_axes:
+            reasons.append(f"uncollapsed strict axes: {list(res.strict_axes)}")
+    if len(res.types) == 1 and is_internal_fsm(res) and has_enum_and_parallel_options(res):
+        opts = [
+            f"{fp.name}: {fp.type_name}"
+            for fs in prog.variant_fields.values()
+            for fp in fs
+            if fp.option_inner is not None and not fp.is_public
+        ]
+        reasons.append(f"parallel Option fields alongside state enum: {opts}")
+    return reasons
 
 
 def print_typestate_entry(e: ScanEntry) -> None:
@@ -163,7 +232,11 @@ def print_single_fsm_entry(e: ScanEntry) -> None:
     pub_count = sum(1 for m in prog.methods if m.actor == "caller" and m.visibility == "public")
     strict_m = [ms.name for ms in res.method_summaries.values() if ms.actor == "caller" and ms.strict_transition]
     all_fields = [fp for fs in prog.variant_fields.values() for fp in fs]
-    parallel_opts = [f"{fp.name}: {fp.type_name}" for fp in all_fields if fp.option_inner is not None]
+    parallel_opts = [
+        f"{fp.name}: {fp.type_name}"
+        for fp in all_fields
+        if fp.option_inner is not None and not fp.is_public
+    ]
     enum_axes = [
         f"{a} ({prog.axis_domains[a]})"
         for a in sorted(set(res.lifecycle_axes) | set(res.guard_only_axes))
@@ -173,6 +246,14 @@ def print_single_fsm_entry(e: ScanEntry) -> None:
         f"  - {e.path}:{e.line} {e.struct_name} ({pub_count}/{e.method_count} pub/total methods): "
         f"strict_axes={list(res.strict_axes)}, strict_transitions={strict_m}, ext_edges={len(res.external_edges)}"
     )
+    if res.types:
+        dn = [
+            f"{fp.name}:{fp.status}({fp.projected_type})"
+            for fp in res.types[0].fields
+            if fp.status in {"dropped", "narrowed"}
+        ]
+        if dn:
+            print(f"      field narrowing: {dn}")
     if enum_axes:
         print(f"      enum axes: {enum_axes}")
     if res.lifecycle_axes or res.guard_only_axes:
@@ -187,7 +268,7 @@ def print_single_fsm_entry(e: ScanEntry) -> None:
         print(f"      guard pairs: {c_strs}")
 
 
-def find_multi_method_structs(root: 'Node') -> list[tuple[str, int, int]]:
+def find_scan_targets(root: 'Node') -> list[tuple[str, int, int]]:
     structs: list[tuple[str, int]] = []
     method_counts: dict[str, int] = {}
 
@@ -204,7 +285,7 @@ def find_multi_method_structs(root: 'Node') -> list[tuple[str, int, int]]:
                 fns = [c for c in body.named_children if c.type == "function_item"]
                 method_counts[tname] = method_counts.get(tname, 0) + len(fns)
         for ch in node.named_children:
-            if ch.type == "mod_item":
+            if ch.type == "mod_item" and not is_test_mod(ch):
                 body = ch.child_by_field_name("body")
                 if body is not None:
                     visit(body)
@@ -212,13 +293,26 @@ def find_multi_method_structs(root: 'Node') -> list[tuple[str, int, int]]:
     for top in root.named_children:
         visit(top)
 
+    struct_names = {sname for sname, _ in structs}
+    static_bindings = find_static_bindings(root, struct_names)
+    free_fns = find_free_functions(root) if static_bindings else []
+
     out: list[tuple[str, int, int]] = []
     seen: set[str] = set()
     for sname, line in structs:
+        if sname in seen:
+            continue
         count = method_counts.get(sname, 0)
-        if sname not in seen and count >= 2:
+        if count >= 2:
             seen.add(sname)
             out.append((sname, line, count))
+            continue
+        if count == 0 and sname in static_bindings:
+            snames = {st for st, _ in static_bindings[sname]}
+            touch_count = sum(1 for fn in free_fns if fn_mentions_any(fn, snames))
+            if touch_count >= 2:
+                seen.add(sname)
+                out.append((sname, line, touch_count))
     return out
 
 
@@ -235,7 +329,7 @@ def has_enum_and_parallel_options(res: QuotientResult) -> bool:
         for a in set(res.lifecycle_axes) | set(res.guard_only_axes)
     )
     has_parallel_opt = any(
-        fp.option_inner is not None
+        fp.option_inner is not None and not fp.is_public
         for fs in prog.variant_fields.values()
         for fp in fs
     )

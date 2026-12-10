@@ -46,6 +46,7 @@ class Schema:
     domains: dict[str, Domain]
     enum_variants: dict[str, dict[str, list[tuple[str, str]]]]
     struct_fields: dict[str, list[tuple[str, str]]]
+    public_fields: dict[str, set[str]]
     target_type: str
     state_type: str
     wrapper_field: str | None
@@ -78,6 +79,7 @@ def collect_schema(root: 'Node', target_type: str) -> Schema:
     domains: dict[str, Domain] = dict(BUILTIN_DOMAINS)
     enum_variants: dict[str, dict[str, list[tuple[str, str]]]] = {}
     struct_fields: dict[str, list[tuple[str, str]]] = {}
+    public_fields: dict[str, set[str]] = {}
 
     for node in iter_items(root):
         if node.type == "enum_item":
@@ -104,13 +106,17 @@ def collect_schema(root: 'Node', target_type: str) -> Schema:
                 continue
             sname = node_text(sname_node)
             struct_fields[sname] = parse_field_list(body) if body is not None else []
+            public_fields[sname] = parse_public_field_names(body) if body is not None else set()
 
     state_type, wrapper_field = discover_state_type(target_type, struct_fields)
-    axis_domains, variant_fields = build_layout(state_type, domains, enum_variants, struct_fields)
+    axis_domains, variant_fields = build_layout(
+        state_type, domains, enum_variants, struct_fields, public_fields
+    )
     return Schema(
         domains=domains,
         enum_variants=enum_variants,
         struct_fields=struct_fields,
+        public_fields=public_fields,
         target_type=target_type,
         state_type=state_type,
         wrapper_field=wrapper_field,
@@ -124,11 +130,12 @@ def build_layout(
     domains: dict[str, Domain],
     enum_variants: dict[str, dict[str, list[tuple[str, str]]]],
     struct_fields: dict[str, list[tuple[str, str]]],
+    public_fields: dict[str, set[str]],
 ) -> tuple[dict[str, str], dict[str, tuple[FieldSpec, ...]]]:
     axis_domains: dict[str, str] = {}
     variant_fields: dict[str, tuple[FieldSpec, ...]] = {}
 
-    def register_field(fname: str, fty: str, path: str) -> FieldSpec:
+    def register_field(fname: str, fty: str, path: str, is_public: bool = False) -> FieldSpec:
         opt_inner = extract_option_inner(fty)
         base_ty = strip_type_name(fty)
         if opt_inner is not None:
@@ -138,7 +145,13 @@ def build_layout(
                 axis_domains[path] = "bool"
             else:
                 axis_domains[f"{path}.@tag"] = base_ty
-        return FieldSpec(name=fname, type_name=fty, path=path, option_inner=opt_inner)
+        return FieldSpec(
+            name=fname,
+            type_name=fty,
+            path=path,
+            option_inner=opt_inner,
+            is_public=is_public,
+        )
 
     if state_type in enum_variants:
         axis_domains["self.@tag"] = state_type
@@ -148,8 +161,11 @@ def build_layout(
             if len(raw_fields) == 1 and raw_fields[0][0] == "0":
                 inner_struct = strip_type_name(raw_fields[0][1])
                 if inner_struct in struct_fields:
+                    pub_set = public_fields.get(inner_struct, set())
                     for fname, fty in struct_fields[inner_struct]:
-                        specs.append(register_field(fname, fty, f"self@{vname}.0.{fname}"))
+                        specs.append(
+                            register_field(fname, fty, f"self@{vname}.0.{fname}", fname in pub_set)
+                        )
                 else:
                     specs.append(register_field("0", raw_fields[0][1], f"self@{vname}.0"))
             else:
@@ -157,8 +173,9 @@ def build_layout(
                     specs.append(register_field(fname, fty, f"self@{vname}.{fname}"))
             variant_fields[vname] = tuple(specs)
     elif state_type in struct_fields:
+        pub_set = public_fields.get(state_type, set())
         specs = [
-            register_field(fname, fty, f"self.{fname}")
+            register_field(fname, fty, f"self.{fname}", fname in pub_set)
             for fname, fty in struct_fields[state_type]
         ]
         variant_fields[""] = tuple(specs)
@@ -167,7 +184,8 @@ def build_layout(
 
 
 def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[MethodIR]:
-    impls: list['Node'] = [node for node in iter_items(root) if node.type == "impl_item"]
+    impls: list['Node'] = [node for node in non_test_items(root) if node.type == "impl_item"]
+    const_inits = collect_const_inits(root, schema.target_type)
     target_methods: dict[str, tuple[str, bool]] = {}
     has_public_api = False
 
@@ -221,6 +239,7 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                     is_ctor=is_ctor,
                     ret_kind=ret_kind,
                     target_methods=target_methods,
+                    const_inits=const_inits,
                 )
                 blocks = builder.lower_function(item)
                 methods.append(MethodIR(
@@ -243,6 +262,7 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                         is_ctor=False,
                         ret_kind=ret_kind,
                         target_methods={},
+                        const_inits=const_inits,
                     )
                     blocks = builder.lower_function(item)
                     label = fn_name if len(locked_roots) == 1 else f"{fn_name}[{rvar}]"
@@ -261,6 +281,7 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                         is_ctor=True,
                         ret_kind="ctor",
                         target_methods={},
+                        const_inits=const_inits,
                     )
                     blocks = builder.lower_function(item)
                     methods.append(MethodIR(
@@ -270,7 +291,214 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                         is_ctor=True,
                         blocks=blocks,
                     ))
+
+    if not target_methods:
+        methods.extend(collect_static_methods(root, schema, parser, const_inits))
     return methods
+
+
+def collect_static_methods(
+    root: 'Node',
+    schema: Schema,
+    parser: 'Parser',
+    const_inits: dict[str, 'Node'],
+) -> list[MethodIR]:
+    bindings = find_static_bindings(root, {schema.target_type}).get(schema.target_type, [])
+    if not bindings:
+        return []
+    static_names = {sname for sname, _ in bindings}
+    free_fns = find_free_functions(root)
+
+    relevant: list['Node'] = [fn for fn in free_fns if fn_mentions_any(fn, static_names)]
+    relevant_ids = {id(fn) for fn in relevant}
+    changed = True
+    while changed:
+        changed = False
+        priv_names: set[str] = set()
+        for fn in relevant:
+            if not has_visibility(fn) and not has_extern_qualifier(fn):
+                nm = fn.child_by_field_name("name")
+                if nm is not None:
+                    priv_names.add(node_text(nm))
+        if not priv_names:
+            break
+        for fn in free_fns:
+            if id(fn) not in relevant_ids and fn_mentions_any(fn, priv_names):
+                relevant.append(fn)
+                relevant_ids.add(id(fn))
+                changed = True
+
+    if not relevant:
+        return []
+
+    free_call_targets: dict[str, tuple[str, bool]] = {}
+    has_public_free = False
+    for fn in relevant:
+        nm = fn.child_by_field_name("name")
+        if nm is None:
+            continue
+        fname = node_text(nm)
+        free_call_targets[fname] = (classify_return_kind(fn, schema.target_type), False)
+        if has_visibility(fn) or has_extern_qualifier(fn):
+            has_public_free = True
+
+    methods: list[MethodIR] = []
+    for sname, init_node in bindings:
+        builder = CfgBuilder(
+            schema,
+            parser,
+            root_var="self",
+            is_ctor=True,
+            ret_kind="ctor",
+            target_methods={},
+            static_names=static_names,
+            const_inits=const_inits,
+            free_call_targets=free_call_targets,
+        )
+        blocks = builder.lower_static_init(init_node)
+        methods.append(MethodIR(
+            name=f"static:{sname}",
+            owner=schema.target_type,
+            actor="caller",
+            is_ctor=True,
+            blocks=blocks,
+            visibility="public",
+            params=(),
+        ))
+
+    for fn in relevant:
+        nm = fn.child_by_field_name("name")
+        if nm is None:
+            continue
+        fname = node_text(nm)
+        visibility = (
+            "public"
+            if (not has_public_free) or has_visibility(fn) or has_extern_qualifier(fn)
+            else "private"
+        )
+        builder = CfgBuilder(
+            schema,
+            parser,
+            root_var="self",
+            is_ctor=False,
+            ret_kind=classify_return_kind(fn, schema.target_type),
+            target_methods={},
+            static_names=static_names,
+            const_inits=const_inits,
+            free_call_targets=free_call_targets,
+        )
+        blocks = builder.lower_function(fn)
+        methods.append(MethodIR(
+            name=fname,
+            owner=schema.target_type,
+            actor="caller",
+            is_ctor=False,
+            blocks=blocks,
+            visibility=visibility,
+            params=extract_param_names(fn),
+        ))
+    return methods
+
+
+def find_static_bindings(
+    root: 'Node',
+    struct_names: set[str],
+) -> dict[str, list[tuple[str, 'Node | None']]]:
+    bindings: dict[str, list[tuple[str, 'Node | None']]] = {}
+    for node in non_test_items(root):
+        if node.type != "static_item":
+            continue
+        name_node = node.child_by_field_name("name")
+        type_node = node.child_by_field_name("type")
+        value_node = node.child_by_field_name("value")
+        if name_node is None or type_node is None:
+            continue
+        target = unwrap_static_target(node_text(type_node))
+        if target in struct_names:
+            bindings.setdefault(target, []).append((node_text(name_node), value_node))
+    return bindings
+
+
+def collect_const_inits(root: 'Node', target_type: str) -> dict[str, 'Node']:
+    inits: dict[str, 'Node'] = {}
+    for node in non_test_items(root):
+        if node.type != "impl_item":
+            continue
+        ty_node = node.child_by_field_name("type")
+        body = node.child_by_field_name("body")
+        if ty_node is None or body is None or node.child_by_field_name("trait") is not None:
+            continue
+        if strip_type_name(node_text(ty_node)) != target_type:
+            continue
+        for item in body.named_children:
+            if item.type != "const_item":
+                continue
+            cname_node = item.child_by_field_name("name")
+            cval_node = item.child_by_field_name("value")
+            if cname_node is None or cval_node is None:
+                continue
+            cname = node_text(cname_node)
+            inits[f"Self::{cname}"] = cval_node
+            inits[f"{target_type}::{cname}"] = cval_node
+    return inits
+
+
+def find_free_functions(root: 'Node') -> list['Node']:
+    return [node for node in non_test_items(root) if node.type == "function_item"]
+
+
+def fn_mentions_any(fn_node: 'Node', names: set[str]) -> bool:
+    body = fn_node.child_by_field_name("body")
+    if body is None:
+        return False
+    return bool(collect_identifiers(body) & names)
+
+
+def non_test_items(root: 'Node') -> list['Node']:
+    items: list['Node'] = []
+    for ch in root.named_children:
+        if ch.type == "mod_item":
+            if is_test_mod(ch):
+                continue
+            items.append(ch)
+            body = ch.child_by_field_name("body")
+            if body is not None:
+                items.extend(non_test_items(body))
+        else:
+            items.append(ch)
+    return items
+
+
+def is_test_mod(mod_node: 'Node') -> bool:
+    name_node = mod_node.child_by_field_name("name")
+    if name_node is not None and node_text(name_node) == "tests":
+        return True
+    prev = mod_node.prev_named_sibling
+    while prev is not None and prev.type in {"attribute_item", "line_comment", "block_comment"}:
+        if prev.type == "attribute_item" and "cfg(test)" in node_text(prev):
+            return True
+        prev = prev.prev_named_sibling
+    return False
+
+
+def unwrap_static_target(ty: str) -> str:
+    clean = ty.strip().lstrip("&").removeprefix("mut ").strip()
+    if clean.startswith("[") and clean.endswith("]") and ";" in clean:
+        elem = clean[1:-1].rsplit(";", 1)[0].strip()
+        return unwrap_static_target(elem)
+    base = strip_type_name(clean)
+    if base in WRAPPER_TYPES:
+        arg = first_type_arg(clean)
+        if arg is not None:
+            return unwrap_static_target(arg)
+    return base
+
+
+def has_extern_qualifier(fn_node: 'Node') -> bool:
+    for ch in fn_node.named_children:
+        if ch.type == "function_modifiers" and any(m.type == "extern_modifier" for m in ch.named_children):
+            return True
+    return False
 
 
 def find_locked_roots(fn_node: 'Node', wrapper_field: str | None) -> list[str]:
@@ -334,6 +562,9 @@ class CfgBuilder:
         is_ctor: bool,
         ret_kind: str,
         target_methods: dict[str, tuple[str, bool]],
+        static_names: set[str] | None = None,
+        const_inits: dict[str, 'Node'] | None = None,
+        free_call_targets: dict[str, tuple[str, bool]] | None = None,
     ) -> None:
         self.schema = schema
         self.parser = parser
@@ -341,6 +572,10 @@ class CfgBuilder:
         self.is_ctor = is_ctor
         self.ret_kind = ret_kind
         self.target_methods = target_methods
+        self.static_names = static_names or set()
+        self.const_inits = const_inits or {}
+        self.free_call_targets = free_call_targets or {}
+        self._expanding_consts: set[str] = set()
         self.blocks: dict[str, BasicBlock] = {}
         self.cur_label = "bb0"
         self.cur_stmts: list[Stmt] = []
@@ -355,6 +590,22 @@ class CfgBuilder:
             for vfields in schema.variant_fields.values():
                 for fs in vfields:
                     self.path_types[fs.path] = fs.type_name
+
+    def lower_static_init(self, init_node: 'Node | None') -> dict[str, BasicBlock]:
+        if init_node is not None:
+            node = init_node
+            if node.type == "array_expression" and any(ch.type == ";" for ch in node.children):
+                first = first_named_child(node)
+                if first is not None:
+                    node = first
+            expr = self.lower_expr(node)
+            if isinstance(expr, CtorVal) and (
+                expr.domain == self.schema.state_type
+                or (expr.domain is None and self.schema.state_type not in self.schema.domains)
+            ):
+                self.emit(WritePath("self", expr))
+        self.finish_block(Return("ctor"))
+        return self.blocks
 
     def lower_function(self, fn_node: 'Node') -> dict[str, BasicBlock]:
         body = fn_node.child_by_field_name("body")
@@ -500,6 +751,11 @@ class CfgBuilder:
     def lower_value_expr(self, node: 'Node', sink: 'Callable[[Node], None]') -> None:
         if self.terminated:
             return
+        if node.type == "unsafe_block":
+            blk = next((ch for ch in node.named_children if ch.type == "block"), None)
+            if blk is not None:
+                self.lower_block_into(blk, sink)
+            return
         if node.type == "block":
             self.lower_block_into(node, sink)
             return
@@ -560,6 +816,11 @@ class CfgBuilder:
                     self.finish_block(Goto(exit_bb))
                 self.start_bb(exit_bb)
             return
+        if node.type == "unsafe_block":
+            blk = next((ch for ch in node.named_children if ch.type == "block"), None)
+            if blk is not None:
+                self.lower_block_into(blk, None)
+            return
         if node.type == "block":
             self.lower_block_into(node, None)
             return
@@ -567,9 +828,18 @@ class CfgBuilder:
             recv_method = self.split_method_call(node)
             if recv_method is not None:
                 recv_node, mname, arg_nodes = recv_method
-                if recv_node.type == "self" and mname in self.target_methods:
+                if (recv_node.type == "self" or self.resolve_path(recv_node) == "self") and mname in self.target_methods:
                     arg_exprs = [self.lower_expr(a) for a in arg_nodes]
                     self.emit_self_call(mname, arg_exprs, self.target_methods[mname][0], as_stmt=True)
+                    return
+            fn_node = node.child_by_field_name("function")
+            if fn_node is not None and fn_node.type == "identifier":
+                fname = node_text(fn_node)
+                if fname in self.free_call_targets:
+                    args_node = node.child_by_field_name("arguments")
+                    arg_nodes = [ch for ch in args_node.named_children] if args_node is not None else []
+                    arg_exprs = [self.lower_expr(a) for a in arg_nodes]
+                    self.emit_self_call(fname, arg_exprs, self.free_call_targets[fname][0], as_stmt=True)
                     return
         self.lower_expr(node)
 
@@ -629,11 +899,19 @@ class CfgBuilder:
         if pat.type == "identifier":
             local_name = node_text(pat)
             vpath = self.resolve_path(val)
-            if vpath is not None and val.type == "reference_expression":
+            if vpath is not None and val.type in {
+                "reference_expression", "unsafe_block", "block",
+                "call_expression", "macro_invocation", "index_expression",
+            }:
                 self.aliases[local_name] = vpath
                 vty = self.infer_path_type(vpath, val)
                 if vty is not None:
                     self.path_types[vpath] = vty
+            elif self.is_ctor and self.constructs_self_expr(val, val_expr):
+                self.aliases[local_name] = "self"
+                self.path_types["self"] = self.schema.state_type
+                if val.type != "struct_expression":
+                    self.emit(WritePath("self", val_expr))
             elif isinstance(val_expr, CtorVal) and val_expr.domain == self.schema.state_type and self.is_ctor:
                 self.emit(WritePath("self", val_expr))
                 self.emit(AssignLocal(local_name, val_expr))
@@ -645,6 +923,31 @@ class CfgBuilder:
             _, bindings, btypes = self.lower_pattern(pat, vpath, vty, val_expr)
             self.aliases.update(bindings)
             self.path_types.update(btypes)
+
+    def constructs_self_expr(self, val_node: 'Node', val_expr: Expr) -> bool:
+        if val_node.type == "struct_expression":
+            name_node = val_node.child_by_field_name("name")
+            if name_node is not None and strip_type_name(node_text(name_node)) in {
+                self.schema.target_type,
+                self.schema.state_type,
+                "Self",
+            }:
+                return True
+        if isinstance(val_expr, CtorVal) and val_expr.domain == self.schema.state_type:
+            return True
+        if val_node.type == "call_expression":
+            fn_node = val_node.child_by_field_name("function")
+            if fn_node is not None:
+                fn_txt = node_text(fn_node)
+                if "::" in fn_txt:
+                    prefix, mname = fn_txt.rsplit("::", 1)
+                    if (
+                        strip_type_name(prefix) in {"Self", self.schema.target_type}
+                        and mname in self.target_methods
+                        and self.target_methods[mname][1]
+                    ):
+                        return True
+        return False
 
     def lower_for(self, node: 'Node') -> None:
         val = node.child_by_field_name("value")
@@ -1086,9 +1389,25 @@ class CfgBuilder:
                     p = self.aliases[txt]
                     self.emit(ReadPath(p))
                     return PathRef(p)
+                if txt in self.static_names:
+                    self.emit(ReadPath("self"))
+                    return PathRef("self")
+                if txt in self.const_inits and txt not in self._expanding_consts:
+                    self._expanding_consts.add(txt)
+                    try:
+                        return self.lower_expr(self.const_inits[txt])
+                    finally:
+                        self._expanding_consts.discard(txt)
                 return LocalRef(txt)
             if node.type in {"scoped_identifier", "scoped_type_identifier"}:
-                dom, var = split_enum_variant(node_text(node), self.schema.domains)
+                txt = node_text(node)
+                if txt in self.const_inits and txt not in self._expanding_consts:
+                    self._expanding_consts.add(txt)
+                    try:
+                        return self.lower_expr(self.const_inits[txt])
+                    finally:
+                        self._expanding_consts.discard(txt)
+                dom, var = split_enum_variant(txt, self.schema.domains)
                 if dom is not None and var is not None:
                     return ConstVal(var, dom)
                 return UnknownVal()
@@ -1102,7 +1421,14 @@ class CfgBuilder:
             return UnknownVal()
 
         if node.type in {"scoped_identifier", "scoped_type_identifier"}:
-            dom, var = split_enum_variant(node_text(node), self.schema.domains)
+            txt = node_text(node)
+            if txt in self.const_inits and txt not in self._expanding_consts:
+                self._expanding_consts.add(txt)
+                try:
+                    return self.lower_expr(self.const_inits[txt])
+                finally:
+                    self._expanding_consts.discard(txt)
+            dom, var = split_enum_variant(txt, self.schema.domains)
             if dom is not None and var is not None:
                 return ConstVal(var, dom)
             return UnknownVal()
@@ -1125,14 +1451,43 @@ class CfgBuilder:
         if node.type == "call_expression":
             return self.lower_call_expr(node)
 
+        if node.type == "array_expression" and any(ch.type == ";" for ch in node.children):
+            first = first_named_child(node)
+            if first is not None:
+                res = self.lower_expr(first)
+                if isinstance(res, CtorVal):
+                    return res
+            return UnknownVal()
+
         if node.type in {"array_expression", "tuple_expression"}:
             for ch in node.named_children:
                 self.lower_expr(ch)
             return UnknownVal()
 
+        if node.type == "unsafe_block":
+            blk = next((ch for ch in node.named_children if ch.type == "block"), None)
+            return self.lower_expr(blk) if blk is not None else UnknownVal()
+
         if node.type == "block":
-            self.lower_block_into(node, None)
-            return UnknownVal()
+            children = [ch for ch in node.named_children if ch.type != "line_comment"]
+            if not children:
+                return UnknownVal()
+            saved_aliases = dict(self.aliases)
+            saved_types = dict(self.path_types)
+            for ch in children[:-1]:
+                if self.terminated:
+                    break
+                self.lower_stmt(ch)
+            last = children[-1]
+            result: Expr = UnknownVal()
+            if not self.terminated:
+                if last.type in {"let_declaration", "expression_statement"}:
+                    self.lower_stmt(last)
+                else:
+                    result = self.lower_expr(last)
+            self.aliases = saved_aliases
+            self.path_types = saved_types
+            return result
 
         return UnknownVal()
 
@@ -1196,7 +1551,11 @@ class CfgBuilder:
         recv_method = self.split_method_call(node)
         if recv_method is not None:
             recv_node, mname, _ = recv_method
-            if self.root_var == "self" and recv_node.type == "self" and mname in self.target_methods:
+            if (
+                self.root_var == "self"
+                and (recv_node.type == "self" or self.resolve_path(recv_node) == "self")
+                and mname in self.target_methods
+            ):
                 return self.emit_self_call(mname, arg_exprs, self.target_methods[mname][0], as_stmt=False)
             rpath = self.resolve_path(recv_node)
             if rpath is not None:
@@ -1245,6 +1604,8 @@ class CfgBuilder:
 
         if fn_node is not None:
             fn_txt = node_text(fn_node)
+            if fn_node.type == "identifier" and fn_txt in self.free_call_targets:
+                return self.emit_self_call(fn_txt, arg_exprs, self.free_call_targets[fn_txt][0], as_stmt=False)
             dom, var = split_enum_variant(fn_txt, self.schema.domains)
             if dom is not None and var is not None:
                 fields = tuple((str(i), ex) for i, ex in enumerate(arg_exprs))
@@ -1260,7 +1621,10 @@ class CfgBuilder:
             if fn_txt in {"Vec::new", "VecDeque::new"}:
                 return CtorVal(None, None, (("len", ConstVal("0")),))
             if fn_txt in {"Arc::new", "IrqMutex::new", "Mutex::new"} and arg_exprs:
-                if self.is_ctor and isinstance(arg_exprs[0], CtorVal) and arg_exprs[0].domain == self.schema.state_type:
+                if self.is_ctor and isinstance(arg_exprs[0], CtorVal) and (
+                    arg_exprs[0].domain == self.schema.state_type
+                    or (arg_exprs[0].domain is None and self.schema.state_type not in self.schema.domains)
+                ):
                     self.emit(WritePath("self", arg_exprs[0]))
                 return arg_exprs[0]
 
@@ -1303,23 +1667,52 @@ class CfgBuilder:
             if node.type == "reference_expression":
                 sub = node.child_by_field_name("value")
             return self.resolve_path(sub) if sub is not None else None
+        if node.type == "unsafe_block":
+            blk = next((ch for ch in node.named_children if ch.type == "block"), None)
+            return self.resolve_path(blk) if blk is not None else None
+        if node.type == "block":
+            children = [ch for ch in node.named_children if ch.type != "line_comment"]
+            if len(children) == 1 and children[0].type not in {"let_declaration", "expression_statement"}:
+                return self.resolve_path(children[0])
+            return None
+        if node.type == "index_expression":
+            base = first_named_child(node)
+            return self.resolve_path(base) if base is not None else None
         if node.type == "unary_expression":
             txt = node_text(node)
             if txt.startswith("*"):
                 sub = first_named_child(node)
                 return self.resolve_path(sub) if sub is not None else None
             return None
+        if node.type == "macro_invocation":
+            mnode = node.child_by_field_name("macro")
+            tt = next((ch for ch in node.named_children if ch.type == "token_tree"), None)
+            if mnode is not None and tt is not None:
+                mtxt = node_text(mnode)
+                if (mtxt.endswith("addr_of_mut") or mtxt.endswith("addr_of")) and (
+                    collect_identifiers(tt) & self.static_names
+                ):
+                    return "self"
+            return None
         if node.type == "call_expression":
             if self.match_lock_expr(node) is not None:
                 return "self"
             rm = self.split_method_call(node)
-            if rm is not None and rm[1] in {"as_ref", "as_mut", "as_deref", "as_deref_mut"} and not rm[2]:
-                return self.resolve_path(rm[0])
+            if rm is not None:
+                if rm[1] in {"as_ref", "as_mut", "as_deref", "as_deref_mut"} and not rm[2]:
+                    return self.resolve_path(rm[0])
+                if rm[1] in {"cast", "add", "sub", "offset", "wrapping_add"}:
+                    return self.resolve_path(rm[0])
             return None
         if node.type == "self" and self.schema.wrapper_field is None and self.root_var == "self":
             return "self"
         if node.type == "identifier":
-            return self.aliases.get(node_text(node))
+            txt = node_text(node)
+            if txt in self.aliases:
+                return self.aliases[txt]
+            if txt in self.static_names:
+                return "self"
+            return None
         if node.type == "field_expression":
             base = node.child_by_field_name("value")
             fld = node.child_by_field_name("field")
@@ -1346,6 +1739,8 @@ class CfgBuilder:
         if node.type != "call_expression":
             return None
         fn_node = node.child_by_field_name("function")
+        if fn_node is not None and fn_node.type == "generic_function":
+            fn_node = fn_node.child_by_field_name("function")
         if fn_node is None or fn_node.type != "field_expression":
             return None
         recv = fn_node.child_by_field_name("value")
@@ -1453,6 +1848,17 @@ def parse_field_list(body: 'Node') -> list[tuple[str, str]]:
     return fields
 
 
+def parse_public_field_names(body: 'Node') -> set[str]:
+    names: set[str] = set()
+    if body.type == "field_declaration_list":
+        for ch in body.named_children:
+            if ch.type == "field_declaration":
+                fn = ch.child_by_field_name("name")
+                if fn is not None and has_pub_visibility(ch):
+                    names.add(node_text(fn))
+    return names
+
+
 def classify_return_kind(fn_node: 'Node', target_type: str) -> str:
     ret_node = fn_node.child_by_field_name("return_type")
     if ret_node is None:
@@ -1496,6 +1902,13 @@ def has_self_receiver(fn_node: 'Node') -> bool:
 
 def has_visibility(fn_node: 'Node') -> bool:
     return any(ch.type == "visibility_modifier" for ch in fn_node.named_children)
+
+
+def has_pub_visibility(node: 'Node') -> bool:
+    return any(
+        ch.type == "visibility_modifier" and node_text(ch).strip() == "pub"
+        for ch in node.named_children
+    )
 
 
 def extract_param_names(fn_node: 'Node') -> tuple[str, ...]:
@@ -1645,6 +2058,17 @@ def strip_generics_keep_colons(ty: str) -> str:
         elif depth == 0:
             out.append(ch)
     return "".join(out).replace(" ", "").strip()
+
+
+def collect_identifiers(node: 'Node') -> set[str]:
+    names: set[str] = set()
+    stack: list['Node'] = [node]
+    while stack:
+        cur = stack.pop()
+        if cur.type == "identifier":
+            names.add(node_text(cur))
+        stack.extend(cur.named_children)
+    return names
 
 
 def first_named_child(node: 'Node') -> 'Node | None':

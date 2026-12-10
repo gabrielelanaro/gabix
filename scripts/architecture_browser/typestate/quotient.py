@@ -946,7 +946,7 @@ def refine_option_projections(
         new_fields: list[FieldProjection] = []
         for fp in node.fields:
             matching = [fs for fs in specs if fs.name == fp.name and fs.type_name == fp.type_name]
-            if matching:
+            if matching and not any(fs.is_public for fs in matching):
                 vals: set[str] = set()
                 for fs in matching:
                     vals.update(env_here.get(f"{fs.path}.@tag", set()))
@@ -1056,7 +1056,7 @@ def project_fields(
     for var in variants:
         for fspec in program.variant_fields.get(var, ()):
             tag_axis = f"{fspec.path}.@tag"
-            if fspec.option_inner is not None and tag_axis in strict_axes:
+            if fspec.option_inner is not None and not fspec.is_public and tag_axis in strict_axes:
                 vals: set[str] = set()
                 for a in comp:
                     aset = atoms[a].get(tag_axis)

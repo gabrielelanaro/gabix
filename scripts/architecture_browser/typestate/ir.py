@@ -201,6 +201,7 @@ class FieldSpec:
     type_name: str
     path: str
     option_inner: str | None = None
+    is_public: bool = False
 
 
 @dataclass(frozen=True)
