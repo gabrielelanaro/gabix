@@ -79,6 +79,7 @@ mod status_field {
     pub(super) const LEASE_REMAINING_SECONDS: core::ops::Range<usize> = 64..72;
 }
 
+#[derive(Clone, Copy)]
 struct StorageCommand<'a> {
     operation: u32,
     session: u32,
@@ -90,6 +91,35 @@ struct StorageCommand<'a> {
 enum UploadTarget {
     Staging,
     Kernel(KernelTarget),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TransferOwner {
+    peer: ([u8; 4], u16),
+    session: u32,
+}
+
+struct Transfer {
+    owner: TransferOwner,
+    target: UploadTarget,
+    length: u32,
+    expected_crc: u32,
+}
+
+enum Storage {
+    Empty,
+    Staged {
+        length: u32,
+        expected_crc: u32,
+    },
+    Receiving {
+        transfer: Transfer,
+        // Next byte offset accepted for a new write; earlier offsets are retries.
+        next: u32,
+    },
+    Verified(Transfer),
+    // I/O error latch: ordinary storage requests stay disabled until reinit.
+    Failed,
 }
 
 /// Handle an update datagram before ordinary network traffic.
@@ -134,8 +164,8 @@ pub fn handle_frame(
 pub struct Receiver {
     card: SharedCard,
     journal: crate::diagnostics::journal::Journal,
-
     authentication: crate::management::auth::Authentication,
+    storage: Storage,
     status: [u8; status_field::BYTES],
     requests: u32,
     tx_failures: u32,
@@ -143,16 +173,6 @@ pub struct Receiver {
     reboot_at: Option<u64>,
     last_error: (u32, u32),
     repeated_errors: u32,
-    session: u32,
-    length: u32,
-    expected_crc: u32,
-    // Next byte offset accepted for a new write; earlier offsets are retries.
-    next: u32,
-    verified: bool,
-    // I/O error latch: ordinary storage requests stay disabled until reinit.
-    failed: bool,
-    peer: Option<([u8; 4], u16)>,
-    target: UploadTarget,
 }
 
 impl Receiver {
@@ -177,8 +197,12 @@ impl Receiver {
         Some(Self {
             card,
             journal,
-
             authentication,
+            storage: if verified {
+                Storage::Staged { length, expected_crc }
+            } else {
+                Storage::Empty
+            },
             status: [0; status_field::BYTES],
             requests: 0,
             tx_failures: 0,
@@ -186,14 +210,6 @@ impl Receiver {
             reboot_at: None,
             last_error: (0, 0),
             repeated_errors: 0,
-            session: 0,
-            length,
-            expected_crc,
-            next: if verified { length } else { 0 },
-            verified,
-            failed: false,
-            peer: None,
-            target: UploadTarget::Staging,
         })
     }
 
@@ -287,7 +303,7 @@ impl Receiver {
             }
         }
         if status == IO_ERROR {
-            self.failed = true;
+            self.storage = Storage::Failed;
         }
         reply[..4].copy_from_slice(WIRE_MAGIC);
         for (offset, value) in [
@@ -307,225 +323,42 @@ impl Receiver {
         command: StorageCommand<'_>,
         reply: &mut [u8; 532],
     ) -> (u32, usize) {
-        let StorageCommand { operation, session, argument, value, data } = command;
-        let mut status = INVALID;
-        let mut reply_data_len = 0;
+        let StorageCommand { operation, argument, value, data, .. } = command;
         if operation == STATUS && data.is_empty() {
             self.fill_storage_status();
             reply[HEADER_LEN..HEADER_LEN + status_field::BYTES].copy_from_slice(&self.status);
-            reply_data_len = status_field::BYTES;
-            status = OK;
-        } else if operation == READ_LOG && data.is_empty() {
+            return (OK, status_field::BYTES);
+        }
+        if operation == READ_LOG && data.is_empty() {
             let sequence = (value as u64) << 32 | argument as u64;
-            if let Some(bytes) = self.journal.read(&mut self.card, sequence) {
-                reply[20..532].copy_from_slice(&bytes);
-                reply_data_len = 512;
-                status = OK;
-            }
-        } else if operation == REBOOT && data.is_empty() {
+            return match self.journal.read(&mut self.card, sequence) {
+                Some(bytes) => {
+                    reply[20..532].copy_from_slice(&bytes);
+                    (OK, 512)
+                }
+                None => (INVALID, 0),
+            };
+        }
+        if operation == REBOOT && data.is_empty() {
             crate::diagnostics::journal::line(b"management reboot requested");
             self.maintenance(true);
-            if self.journal.flush(&mut self.card, self.last_request) {
+            let status = if self.journal.flush(&mut self.card, self.last_request) {
                 self.reboot_at = Some(self.last_request + 1000);
-                status = OK;
-            } else {
-                status = IO_ERROR;
-            }
-        } else if self.failed {
-            status = IO_ERROR;
-        } else if operation == CARD_INFO && data.is_empty() {
-            reply[20..28].copy_from_slice(&self.card.sector_count().to_le_bytes());
-            reply_data_len = 8;
-            status = OK;
-        } else if operation == READ_SECTOR
-            && data.is_empty()
-            && sd_install::readable(argument as u64)
-        {
-            if let Ok(sector) = self.card.read_sector(argument as u64) {
-                reply[20..532].copy_from_slice(&sector);
-                reply_data_len = 512;
-                status = OK;
-            } else {
-                status = IO_ERROR;
-            }
-        } else if operation == OPEN && data.is_empty() && session != 0 && self.verified {
-            self.peer = Some(peer);
-            self.session = session;
-            reply[20..24].copy_from_slice(&self.length.to_le_bytes());
-            reply[24..28].copy_from_slice(&self.expected_crc.to_le_bytes());
-            reply_data_len = 8;
-            status = OK;
-        } else if matches!(operation, BEGIN | BEGIN_KERNEL)
-            && data.is_empty()
-            && session != 0
-            && argument > 0
-            && argument
-                <= if operation == BEGIN_KERNEL {
-                    gabix_kernel::loader_protocol::KERNEL_LOAD_CAPACITY_BYTES
-                } else {
-                    MAX_BYTES
-                }
-        {
-            status = self.begin_transfer(peer, session, operation == BEGIN_KERNEL, argument, value);
-        } else if self.peer == Some(peer) && self.session == session {
-            return self.handle_active_transfer(operation, argument, value, data, reply);
-        }
-        (status, reply_data_len)
-    }
-
-    fn handle_active_transfer(
-        &mut self,
-        operation: u32,
-        argument: u32,
-        value: u32,
-        data: &[u8],
-        reply: &mut [u8; 532],
-    ) -> (u32, usize) {
-        let mut status = INVALID;
-        let mut reply_data_len = 0;
-        match operation {
-            DATA if argument.is_multiple_of(SECTOR_BYTES) && argument < self.length => {
-                status = self.store_data(argument, value, data);
-            }
-            INSTALL
-                if data.is_empty()
-                    && self.verified
-                    && matches!(self.target, UploadTarget::Staging) =>
-            {
-                status = if sd_install::apply(&mut self.card, DATA_SECTOR, self.length).is_some() {
-                    OK
-                } else {
-                    INVALID
-                };
-            }
-            // Verify exactly length bytes from SD, then publish metadata.
-            // Repeated FINISH rechecks the bytes but skips metadata rewrites
-            // once this receiver has marked the upload verified.
-            FINISH if data.is_empty() && self.next == self.length => {
-                status = self.finish_transfer();
-            }
-            READ if data.is_empty()
-                && self.verified
-                && argument.is_multiple_of(SECTOR_BYTES)
-                && argument < self.length =>
-            {
-                let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
-                status = match self.card.read_sector(lba) {
-                    Ok(sector) => {
-                        reply_data_len = (self.length - argument).min(SECTOR_BYTES) as usize;
-                        reply[HEADER_LEN..HEADER_LEN + reply_data_len]
-                            .copy_from_slice(&sector[..reply_data_len]);
-                        OK
-                    }
-                    Err(_) => IO_ERROR,
-                };
-            }
-            _ => {}
-        }
-        (status, reply_data_len)
-    }
-
-    fn begin_transfer(
-        &mut self,
-        peer: ([u8; 4], u16),
-        session: u32,
-        kernel: bool,
-        argument: u32,
-        value: u32,
-    ) -> u32 {
-        let mut status = INVALID;
-        // Repeated BEGIN with the same peer/session must match its metadata.
-        // A different peer/session can replace the in-progress transfer.
-        if self.peer == Some(peer) && self.session == session {
-            status = if self.length == argument
-                && self.expected_crc == value
-                && matches!(self.target, UploadTarget::Kernel(_)) == kernel
-            {
                 OK
             } else {
-                INVALID
+                IO_ERROR
             };
-        } else {
-            let target = if kernel {
-                KernelTarget::select(&mut self.card, argument).map(UploadTarget::Kernel)
-            } else {
-                Some(UploadTarget::Staging)
-            };
-            if let Some(target) = target {
-                self.target = target;
-                self.peer = Some(peer);
-                self.session = session;
-                self.length = argument;
-                self.expected_crc = value;
-                self.next = 0;
-                self.verified = false;
-                crate::diagnostics::journal::line(if kernel {
-                    b"kernel update started"
-                } else {
-                    b"staging upload started"
-                });
-                self.maintenance(true);
-                status = if self.persist_upload_state(false) {
-                    OK
-                } else {
-                    IO_ERROR
-                };
-            }
+            return (status, 0);
         }
-        status
-    }
-
-    fn store_data(&mut self, argument: u32, value: u32, data: &[u8]) -> u32 {
-        let expected_len = (self.length - argument).min(SECTOR_BYTES) as usize;
-        if data.len() != expected_len || crc32(data) != value {
-            return CHECKSUM;
-        }
-        if argument > self.next {
-            return ORDER;
-        }
-        let lba = self.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
-        if argument < self.next {
-            // A lost ACK must not cause another flash write.
-            return match self.card.read_sector(lba) {
-                Ok(stored) if stored[..data.len()] == *data => OK,
-                Ok(_) => CHECKSUM,
-                Err(_) => IO_ERROR,
-            };
-        }
-        if self.verified {
-            return INVALID;
-        }
-        // Pad the final partial sector with zeroes and verify the whole sector
-        // before advancing the next offset.
-        if !staging::write_verified(&mut self.card, lba, data) {
-            return IO_ERROR;
-        }
-        self.next += data.len() as u32;
-        OK
-    }
-
-    fn finish_transfer(&mut self) -> u32 {
-        match staging::matches_checksum(&mut self.card, self.target.data_sector(), self.length, self.expected_crc) {
-            Ok(true) => {}
-            Ok(false) => return CHECKSUM,
-            Err(_) => return IO_ERROR,
-        }
-        if !self.verified && !self.persist_upload_state(true) {
-            return IO_ERROR;
-        }
-        self.verified = true;
-        crate::diagnostics::journal::line(b"upload verified and committed");
-        self.maintenance(true);
-        OK
+        let journal = &mut self.journal;
+        let reboot_at = self.reboot_at;
+        self.storage.handle(&mut self.card, peer, command, reply, |card| {
+            drain_journal(card, journal, reboot_at, true);
+        })
     }
 
     pub(crate) fn maintenance(&mut self, critical: bool) {
-        let now = crate::drivers::timer::uptime_millis();
-        self.journal.drain(&mut self.card, now, critical);
-        if self.reboot_at.map(|at| now >= at).unwrap_or(false) {
-            self.journal.flush(&mut self.card, now);
-            crate::drivers::watchdog::bcm2835::reset();
-        }
+        drain_journal(&mut self.card, &mut self.journal, self.reboot_at, critical);
     }
 
     pub(crate) fn transmitted(&mut self, success: bool) {
@@ -628,16 +461,302 @@ impl Receiver {
         }
     }
 
-    // A failed read-back may follow a completed write. Callers latch I/O failure.
-    fn persist_upload_state(&mut self, complete: bool) -> bool {
-        if let UploadTarget::Kernel(target) = &self.target {
-            return if complete {
-                target.publish(&mut self.card, self.expected_crc)
-            } else {
-                target.invalidate(&mut self.card)
+}
+
+impl Storage {
+    fn handle(
+        &mut self,
+        card: &mut SharedCard,
+        peer: ([u8; 4], u16),
+        command: StorageCommand<'_>,
+        reply: &mut [u8; 532],
+        flush_journal: impl FnMut(&mut SharedCard),
+    ) -> (u32, usize) {
+        if matches!(self, Self::Failed) {
+            return (IO_ERROR, 0);
+        }
+        let StorageCommand { operation, session, argument, data, .. } = command;
+        if operation == CARD_INFO && data.is_empty() {
+            reply[20..28].copy_from_slice(&card.sector_count().to_le_bytes());
+            return (OK, 8);
+        }
+        if operation == READ_SECTOR && data.is_empty() && sd_install::readable(argument as u64) {
+            return match card.read_sector(argument as u64) {
+                Ok(sector) => {
+                    reply[20..532].copy_from_slice(&sector);
+                    (OK, 512)
+                }
+                Err(_) => (IO_ERROR, 0),
             };
         }
-        staging::persist(&mut self.card, self.length, self.expected_crc, complete)
+        let owner = TransferOwner { peer, session };
+        if operation == OPEN && data.is_empty() && session != 0 {
+            return self.open(owner, reply);
+        }
+        let limit = if operation == BEGIN_KERNEL {
+            gabix_kernel::loader_protocol::KERNEL_LOAD_CAPACITY_BYTES
+        } else {
+            MAX_BYTES
+        };
+        if matches!(operation, BEGIN | BEGIN_KERNEL)
+            && data.is_empty()
+            && session != 0
+            && argument > 0
+            && argument <= limit
+        {
+            return (self.begin_transfer(card, owner, command, flush_journal), 0);
+        }
+        self.handle_active_transfer(card, owner, command, reply, flush_journal)
+    }
+
+    fn open(&mut self, owner: TransferOwner, reply: &mut [u8; 532]) -> (u32, usize) {
+        match self {
+            Self::Staged { length, expected_crc } => {
+                let (length, expected_crc) = (*length, *expected_crc);
+                *self = Self::Verified(Transfer {
+                    owner,
+                    target: UploadTarget::Staging,
+                    length,
+                    expected_crc,
+                });
+                reply[20..24].copy_from_slice(&length.to_le_bytes());
+                reply[24..28].copy_from_slice(&expected_crc.to_le_bytes());
+                (OK, 8)
+            }
+            Self::Verified(transfer) => {
+                transfer.owner = owner;
+                reply[20..24].copy_from_slice(&transfer.length.to_le_bytes());
+                reply[24..28].copy_from_slice(&transfer.expected_crc.to_le_bytes());
+                (OK, 8)
+            }
+            Self::Empty | Self::Receiving { .. } | Self::Failed => (INVALID, 0),
+        }
+    }
+
+    fn begin_transfer(
+        &mut self,
+        card: &mut SharedCard,
+        owner: TransferOwner,
+        command: StorageCommand<'_>,
+        mut flush_journal: impl FnMut(&mut SharedCard),
+    ) -> u32 {
+        let kernel = command.operation == BEGIN_KERNEL;
+        // Repeated BEGIN with the same peer/session must match its metadata.
+        // A different peer/session can replace the in-progress transfer.
+        if let Some(transfer) = self.active_transfer() {
+            if transfer.owner == owner {
+                return if transfer.length == command.argument
+                    && transfer.expected_crc == command.value
+                    && matches!(transfer.target, UploadTarget::Kernel(_)) == kernel
+                {
+                    OK
+                } else {
+                    INVALID
+                };
+            }
+        }
+        let target = if kernel {
+            KernelTarget::select(card, command.argument).map(UploadTarget::Kernel)
+        } else {
+            Some(UploadTarget::Staging)
+        };
+        let Some(target) = target else {
+            return INVALID;
+        };
+        let transfer = Transfer {
+            owner,
+            target,
+            length: command.argument,
+            expected_crc: command.value,
+        };
+        crate::diagnostics::journal::line(if kernel {
+            b"kernel update started"
+        } else {
+            b"staging upload started"
+        });
+        flush_journal(card);
+        let status = if transfer.persist(card, false) { OK } else { IO_ERROR };
+        *self = Self::Receiving { transfer, next: 0 };
+        status
+    }
+
+    fn handle_active_transfer(
+        &mut self,
+        card: &mut SharedCard,
+        owner: TransferOwner,
+        command: StorageCommand<'_>,
+        reply: &mut [u8; 532],
+        flush_journal: impl FnMut(&mut SharedCard),
+    ) -> (u32, usize) {
+        let StorageCommand { operation, argument, value, data, .. } = command;
+        match self {
+            Self::Receiving { transfer, next } if transfer.owner == owner => match operation {
+                DATA if argument.is_multiple_of(SECTOR_BYTES) && argument < transfer.length => {
+                    (store_data(transfer, next, card, argument, value, data), 0)
+                }
+                // Verify exactly length bytes from SD, then publish metadata.
+                // Repeated FINISH rechecks the bytes but skips metadata rewrites
+                // once this receiver has marked the upload verified.
+                FINISH if data.is_empty() && *next == transfer.length => {
+                    (self.finish_transfer(card, flush_journal), 0)
+                }
+                _ => (INVALID, 0),
+            },
+            Self::Verified(transfer) if transfer.owner == owner => match operation {
+                DATA if argument.is_multiple_of(SECTOR_BYTES) && argument < transfer.length => {
+                    (verify_data_retry(transfer, card, argument, value, data), 0)
+                }
+                INSTALL if data.is_empty() && matches!(transfer.target, UploadTarget::Staging) => {
+                    let status =
+                        if sd_install::apply(card, DATA_SECTOR, transfer.length).is_some() {
+                            OK
+                        } else {
+                            INVALID
+                        };
+                    (status, 0)
+                }
+                FINISH if data.is_empty() => (self.finish_transfer(card, flush_journal), 0),
+                READ if data.is_empty()
+                    && argument.is_multiple_of(SECTOR_BYTES)
+                    && argument < transfer.length =>
+                {
+                    let lba = transfer.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
+                    match card.read_sector(lba) {
+                        Ok(sector) => {
+                            let reply_data_len =
+                                (transfer.length - argument).min(SECTOR_BYTES) as usize;
+                            reply[HEADER_LEN..HEADER_LEN + reply_data_len]
+                                .copy_from_slice(&sector[..reply_data_len]);
+                            (OK, reply_data_len)
+                        }
+                        Err(_) => (IO_ERROR, 0),
+                    }
+                }
+                _ => (INVALID, 0),
+            },
+            _ => (INVALID, 0),
+        }
+    }
+
+    fn finish_transfer(
+        &mut self,
+        card: &mut SharedCard,
+        mut flush_journal: impl FnMut(&mut SharedCard),
+    ) -> u32 {
+        let Some(transfer) = self.active_transfer() else {
+            return INVALID;
+        };
+        match staging::matches_checksum(
+            card,
+            transfer.target.data_sector(),
+            transfer.length,
+            transfer.expected_crc,
+        ) {
+            Ok(true) => {}
+            Ok(false) => return CHECKSUM,
+            Err(_) => return IO_ERROR,
+        }
+        if matches!(self, Self::Receiving { .. }) {
+            if !transfer.persist(card, true) {
+                return IO_ERROR;
+            }
+            if let Self::Receiving { transfer, .. } = core::mem::replace(self, Self::Failed) {
+                *self = Self::Verified(transfer);
+            }
+        }
+        crate::diagnostics::journal::line(b"upload verified and committed");
+        flush_journal(card);
+        OK
+    }
+
+    fn active_transfer(&self) -> Option<&Transfer> {
+        match self {
+            Self::Receiving { transfer, .. } | Self::Verified(transfer) => Some(transfer),
+            Self::Empty | Self::Staged { .. } | Self::Failed => None,
+        }
+    }
+}
+
+fn store_data(
+    transfer: &Transfer,
+    next: &mut u32,
+    card: &mut SharedCard,
+    argument: u32,
+    value: u32,
+    data: &[u8],
+) -> u32 {
+    if !matches_data_chunk(transfer, argument, value, data) {
+        return CHECKSUM;
+    }
+    if argument > *next {
+        return ORDER;
+    }
+    let lba = transfer.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
+    if argument < *next {
+        return verify_stored_sector(card, lba, data);
+    }
+    // Pad the final partial sector with zeroes and verify the whole sector
+    // before advancing the next offset.
+    if !staging::write_verified(card, lba, data) {
+        return IO_ERROR;
+    }
+    *next += data.len() as u32;
+    OK
+}
+
+fn verify_data_retry(
+    transfer: &Transfer,
+    card: &mut SharedCard,
+    argument: u32,
+    value: u32,
+    data: &[u8],
+) -> u32 {
+    if !matches_data_chunk(transfer, argument, value, data) {
+        return CHECKSUM;
+    }
+    let lba = transfer.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
+    verify_stored_sector(card, lba, data)
+}
+
+fn matches_data_chunk(transfer: &Transfer, argument: u32, value: u32, data: &[u8]) -> bool {
+    let expected_len = (transfer.length - argument).min(SECTOR_BYTES) as usize;
+    data.len() == expected_len && crc32(data) == value
+}
+
+fn verify_stored_sector(card: &mut SharedCard, lba: u64, data: &[u8]) -> u32 {
+    // A lost ACK must not cause another flash write.
+    match card.read_sector(lba) {
+        Ok(stored) if stored[..data.len()] == *data => OK,
+        Ok(_) => CHECKSUM,
+        Err(_) => IO_ERROR,
+    }
+}
+
+fn drain_journal(
+    card: &mut SharedCard,
+    journal: &mut crate::diagnostics::journal::Journal,
+    reboot_at: Option<u64>,
+    critical: bool,
+) {
+    let now = crate::drivers::timer::uptime_millis();
+    journal.drain(card, now, critical);
+    if reboot_at.map(|at| now >= at).unwrap_or(false) {
+        journal.flush(card, now);
+        crate::drivers::watchdog::bcm2835::reset();
+    }
+}
+
+impl Transfer {
+    // A failed read-back may follow a completed write. Callers latch I/O failure.
+    fn persist(&self, card: &mut SharedCard, complete: bool) -> bool {
+        if let UploadTarget::Kernel(target) = &self.target {
+            return if complete {
+                target.publish(card, self.expected_crc)
+            } else {
+                target.invalidate(card)
+            };
+        }
+        staging::persist(card, self.length, self.expected_crc, complete)
     }
 }
 
