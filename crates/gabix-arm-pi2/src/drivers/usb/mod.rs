@@ -1,4 +1,4 @@
-pub mod dwc2;
+pub(crate) mod dwc2;
 
 // USB setup-packet values, independent of the DWC2 register encodings above.
 mod request {
@@ -28,7 +28,7 @@ mod hub_port {
     pub(super) const STATUS_ENABLED: u16 = 2;
 }
 
-const HUB_DEVICE_CLASS: u8 = 9;
+pub(crate) const HUB_DEVICE_CLASS: u8 = 9;
 const DEFAULT_DEVICE_ADDRESS: u8 = 0;
 const ROOT_DEVICE_ADDRESS: u8 = 1;
 const MAX_DEVICE_ADDRESS: u8 = 127;
@@ -54,18 +54,19 @@ pub struct UsbDevice {
     max_packet_size: u8,
     pub(crate) device_class: u8,
     pub vendor_id: u16,
-    pub product_id: u16,
+    pub(crate) product_id: u16,
 }
 
-/// Bulk transfer parameters obtained from an addressed device's descriptors.
+/// Bulk transfer parameters and DATA0/DATA1 toggle state for an addressed device.
 pub(crate) struct BulkDevice {
     address: u8,
     endpoints: BulkEndpoints,
+    rx_pid: u32,
+    tx_pids: [u32; 3],
 }
 
 pub(crate) enum BulkOutput {
     /// Use the last bulk OUT endpoint in the configuration descriptor.
-    #[allow(dead_code, reason = "used by the Ethernet drivers, not by the standalone Wi-Fi example")]
     Last,
     /// Select an OUT pipe by its zero-based position in the descriptor.
     #[cfg(not(target_vendor = "qemu"))]
@@ -81,14 +82,6 @@ impl BulkDevice {
     pub(crate) fn packet_size(&self) -> usize {
         self.endpoints.max_packet_size.into()
     }
-
-    #[cfg(not(target_vendor = "qemu"))]
-    pub(crate) fn endpoint_numbers(&self) -> (u8, u8) {
-        (
-            self.endpoints.input,
-            self.endpoints.outputs[self.output_count() - 1],
-        )
-    }
 }
 
 struct BulkEndpoints {
@@ -96,21 +89,6 @@ struct BulkEndpoints {
     outputs: [u8; 3],
     output_count: usize,
     max_packet_size: u16,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum HubEnumerationError {
-    NotHub = 1,
-    SetConfiguration = 2,
-    ReadDescriptor = 3,
-    NoPorts = 4,
-    PowerPort = 5,
-    ReadPortStatus = 6,
-    ResetPort = 7,
-    ReadResetStatus = 8,
-    NoConnectedChild = 9,
-    NoEnabledChild = 10,
-    EnumerateChild = 11,
 }
 
 #[derive(Clone, Copy)]

@@ -118,7 +118,6 @@ impl Rtl8188cu {
                     && signed(a[RX_Q]).abs_diff(signed(b[RX_Q])) <= SAMPLE_TOLERANCE;
                 if tx_stable {
                     if rx_stable {
-                        self.rx_iq_calibrated = true;
                         return self.apply_iq(b, ReceiveCorrection::Apply);
                     }
                     transmit_only = Some(b);
@@ -129,7 +128,6 @@ impl Rtl8188cu {
         // The reference drivers support TX-only correction. Preserve the
         // receiver's table defaults when its measured correction is unstable.
         if let Some(values) = transmit_only {
-            self.rx_iq_calibrated = false;
             return self.apply_iq(values, ReceiveCorrection::KeepDefaults);
         }
         Err(Error::Calibration(samples))

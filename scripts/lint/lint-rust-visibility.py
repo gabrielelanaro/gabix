@@ -124,6 +124,7 @@ def inventory(root: Path, parser: 'Parser') -> tuple[list[tuple[str, str, Module
                 uses[word].add(unknown)
             continue
         parsed += 1
+        crate_name = package.name.replace("-", "_") if package is not None else None
         stack = [(syntax, Module(path, (), package))]
         while stack:
             node, module = stack.pop()
@@ -134,6 +135,12 @@ def inventory(root: Path, parser: 'Parser') -> tuple[list[tuple[str, str, Module
                 for token in identifiers(node):
                     uses[text(token)].add(unknown)
                 continue
+            if crate_name and node.type in {"scoped_identifier", "scoped_use_list"}:
+                first = next(identifiers(node), None)
+                if first is not None and text(first) == crate_name:
+                    external = Module(path, (), None)
+                    for token in identifiers(node):
+                        uses[text(token)].add(external)
             if node.type in IDENTIFIERS:
                 uses[text(node)].add(module)
             if node.type == "macro_invocation" and re.search(rb"\bpub\b", node.text):

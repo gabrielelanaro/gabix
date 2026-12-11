@@ -444,8 +444,6 @@ const WIFI_HEADER_BYTES: usize = 24;
 const WIFI_FRAME_TYPE_MASK: u8 = 0x0c;
 const WIFI_DATA_FRAME: u8 = 0x08;
 const WIFI_PROTECTED_FRAME: u8 = 0x40;
-// DWC2 encodes DATA0 as 0 and DATA1 as 2; XOR toggles the USB packet PID.
-const USB_DATA_PID_TOGGLE: u32 = 2;
 
 // Realtek vendor control requests: register address in wValue, zero wIndex,
 // byte count in wLength. USB encodes both 16-bit fields least-significant first.
@@ -479,11 +477,6 @@ pub(crate) enum Error {
     },
     InvalidRom,
     InvalidFirmware,
-    UnstableRegister {
-        iteration: usize,
-        expected: u32,
-        actual: u32,
-    },
     FirmwareReadback {
         page: u8,
         status: u32,
@@ -501,17 +494,7 @@ pub(crate) struct ReceivedFrame<'a> {
 
 struct Identity {
     system_config: u32,
-    mac: [u8; 6],
     rom: [u8; efuse::LOGICAL_BYTES],
-    // Keep the factory read in the startup sequence in both builds.
-    pa_setting: u8,
-}
-
-enum StartupStage {
-    WarmReset,
-    MacPowered,
-    FirmwareReady,
-    ReceiverReady,
 }
 
 pub(crate) enum CcmpKey<'a> {
@@ -524,9 +507,6 @@ pub(crate) struct Rtl8188cu {
     device: UsbDevice,
     bulk: BulkDevice,
     factory_rom: [u8; efuse::LOGICAL_BYTES],
-    rx_iq_calibrated: bool,
-    rx_pid: u32,
-    tx_pid: [u32; 3],
     channel_register: u32,
     firmware_mailbox: u8,
     phase: &'static str,
@@ -541,7 +521,7 @@ impl Rtl8188cu {
     ) -> Result<Self, Error> {
         let mut radio = Self::attach(usb, device)?;
         let identity = radio.identify()?;
-        radio.start(&identity, firmware, true, |_, _| {})?;
+        radio.start(&identity, firmware)?;
         Ok(radio)
     }
 
@@ -551,27 +531,13 @@ impl Rtl8188cu {
         mac
     }
 
-    fn start(
-        &mut self,
-        identity: &Identity,
-        firmware: &[u8],
-        start_receiver: bool,
-        mut report: impl FnMut(&Self, StartupStage),
-    ) -> Result<(), Error> {
+    fn start(&mut self, identity: &Identity, firmware: &[u8]) -> Result<(), Error> {
         self.power_off()?;
-        report(self, StartupStage::WarmReset);
         self.power_on()?;
-        report(self, StartupStage::MacPowered);
-        if start_receiver {
-            self.initialize_packet_memory()?;
-        }
+        self.initialize_packet_memory()?;
         self.load_firmware(firmware)?;
-        report(self, StartupStage::FirmwareReady);
-        if start_receiver {
-            self.initialize_receiver(identity)?;
-            self.factory_rom = identity.rom;
-            report(self, StartupStage::ReceiverReady);
-        }
+        self.initialize_receiver(identity)?;
+        self.factory_rom = identity.rom;
         Ok(())
     }
 
@@ -587,9 +553,6 @@ impl Rtl8188cu {
             device,
             bulk,
             factory_rom: [efuse::EMPTY; efuse::LOGICAL_BYTES],
-            rx_iq_calibrated: false,
-            rx_pid: 0,
-            tx_pid: [0; 3],
             channel_register: 0,
             firmware_mailbox: 0,
             phase: "identity",
@@ -853,7 +816,7 @@ impl Rtl8188cu {
             self.write8(register, value)?;
         }
         // 4. Set our MAC and enable management reception for passive scanning.
-        self.write(STATION_ADDRESS, &identity.mac)?;
+        self.write(STATION_ADDRESS, &identity.rom[efuse::MAC_BYTES])?;
         self.write8(DRIVER_INFO_SIZE, DRIVER_INFO_EIGHT_BYTE_UNITS)?;
         self.write8(station::NETWORK_TYPE, NO_LINK)?;
         self.write32(
@@ -1138,11 +1101,11 @@ impl Rtl8188cu {
         if mac[0] & 1 != 0 || mac == [0; 6] {
             return Err(Error::InvalidRom);
         }
+        // Keep the factory read in the startup sequence.
+        let _ = self.efuse_byte(efuse::PA_SETTING_ADDRESS)?;
         Ok(Identity {
             system_config,
-            mac,
             rom,
-            pa_setting: self.efuse_byte(efuse::PA_SETTING_ADDRESS)?,
         })
     }
     /// Set only the selected bits, preserving the register's other bits.
@@ -1493,20 +1456,6 @@ impl Rtl8188cu {
         }
         .ok_or(Error::UsbWrite(register))
     }
-    fn verify_identity_reads(&mut self, expected: u32) -> Result<(), Error> {
-        for iteration in 0..4096 {
-            let actual = self.read32(0x00f0)?;
-            if actual != expected {
-                return Err(Error::UnstableRegister {
-                    iteration,
-                    expected,
-                    actual,
-                });
-            }
-        }
-        Ok(())
-    }
-
     /// Validate the adapter descriptor before exposing its 802.11 payload.
     pub(crate) fn receive_frame<'b>(&mut self, buffer: &'b mut [u8]) -> Option<ReceivedFrame<'b>> {
         let length = self.receive(buffer)?;
@@ -1537,12 +1486,7 @@ impl Rtl8188cu {
 
     /// Receive a USB transfer containing the device descriptor and raw frame.
     fn receive(&mut self, buffer: &mut [u8]) -> Option<usize> {
-        let length = unsafe { self.usb.bulk_in(&self.bulk, self.rx_pid, buffer) }?;
-        let packets = length.max(1).div_ceil(self.bulk.packet_size());
-        if packets & 1 != 0 {
-            self.rx_pid ^= USB_DATA_PID_TOGGLE;
-        }
-        Some(length)
+        unsafe { self.usb.bulk_in(&mut self.bulk, buffer) }
     }
 
     /// Submit a raw frame through its management or data USB pipe.
@@ -1611,105 +1555,23 @@ impl Rtl8188cu {
         packet.0[tx_descriptor::BYTES..tx_descriptor::BYTES + frame.len()].copy_from_slice(frame);
         let length = frame.len() + tx_descriptor::BYTES;
         let sent = unsafe {
-            self.usb.bulk_out(
-                &self.bulk,
-                BulkOutput::Pipe(pipe),
-                self.tx_pid[pipe],
-                &packet.0[..length],
-            )
+            self.usb
+                .bulk_out(&mut self.bulk, BulkOutput::Pipe(pipe), &packet.0[..length])
         };
         if sent != Some(length) {
             return Err(Error::UsbTransmit(self.usb.channel_status()));
         }
-        if length.div_ceil(self.bulk.packet_size()) & 1 != 0 {
-            self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
-        }
         // A short USB packet terminates each adapter transmission. An exact
         // multiple of the endpoint size therefore needs a zero-length packet.
-        if length.is_multiple_of(self.bulk.packet_size()) {
-            if unsafe {
-                self.usb.bulk_out(
-                    &self.bulk,
-                    BulkOutput::Pipe(pipe),
-                    self.tx_pid[pipe],
-                    &packet.0[..0],
-                )
+        if length.is_multiple_of(self.bulk.packet_size())
+            && unsafe {
+                self.usb
+                    .bulk_out(&mut self.bulk, BulkOutput::Pipe(pipe), &packet.0[..0])
             } != Some(0)
-            {
-                return Err(Error::Configuration);
-            }
-            self.tx_pid[pipe] ^= USB_DATA_PID_TOGGLE;
+        {
+            return Err(Error::Configuration);
         }
         Ok(())
-    }
-}
-
-pub(super) mod diagnostics {
-    use super::{Dwc2, Error, Rtl8188cu, StartupStage, UsbDevice};
-    use core::fmt::Write;
-
-    #[allow(dead_code, reason = "checkpoint selection belongs to the standalone pi2-wifi-check example")]
-    pub(in super::super) enum Checkpoint {
-        Registers,
-        Firmware,
-        Receiver,
-    }
-
-    /// Run through the requested checkpoint, returning a radio once it can scan.
-    /// The USB hub has already assigned this device an address.
-    #[allow(dead_code, reason = "entry point for the standalone pi2-wifi-check example, not the kernel")]
-    pub(in super::super) unsafe fn run(
-        usb: Dwc2,
-        device: UsbDevice,
-        firmware: &[u8],
-        checkpoint: Checkpoint,
-        console: &mut impl Write,
-    ) -> Result<Option<Rtl8188cu>, Error> {
-        let mut radio = Rtl8188cu::attach(usb, device)?;
-        let (input, output) = radio.bulk.endpoint_numbers();
-        let _ = writeln!(
-            console,
-            "WIFI endpoints in={} out={} packet={}",
-            input,
-            output,
-            radio.bulk.packet_size()
-        );
-        let identity = radio.identify()?;
-        let _ = writeln!(
-            console,
-            "WIFI identity SYS_CFG={:08x} MAC={:02x?} PA={:02x} board={:02x}",
-            identity.system_config,
-            identity.mac,
-            identity.pa_setting,
-            identity.rom[super::receiver_setup::BOARD_TYPE_ROM_BYTE]
-        );
-        if matches!(checkpoint, Checkpoint::Registers) {
-            radio.verify_identity_reads(identity.system_config)?;
-            let _ = writeln!(console, "WIFI 4096 REGISTER READS MATCHED");
-            return Ok(None);
-        }
-
-        let start_receiver = matches!(checkpoint, Checkpoint::Receiver);
-        radio.start(&identity, firmware, start_receiver, |radio, stage| {
-            let _ = match stage {
-                StartupStage::WarmReset => writeln!(console, "WIFI WARM STATE RESET"),
-                StartupStage::MacPowered => {
-                    writeln!(console, "WIFI MAC POWERED uptime_us={}", unsafe {
-                        core::ptr::read_volatile(0x3f003004 as *const u32)
-                    })
-                }
-                StartupStage::FirmwareReady => writeln!(console, "WIFI FIRMWARE READY"),
-                StartupStage::ReceiverReady => {
-                    let _ = writeln!(console, "WIFI RECEIVER READY");
-                    writeln!(
-                        console,
-                        "WIFI IQ TX calibrated; RX correction={}",
-                        radio.rx_iq_calibrated
-                    )
-                }
-            };
-        })?;
-        Ok(start_receiver.then_some(radio))
     }
 }
 

@@ -13,7 +13,6 @@ use network::{DhcpSession, NetworkEvent};
 pub(super) static mut PI_SD_TRANSFER: Option<sd_transfer::Receiver> = None;
 // Fixed transaction ID used by the boot diagnostics on both platforms.
 const BOOT_DHCP_TRANSACTION_ID: u32 = 0x4741_4258;
-const USB_HUB_DEVICE_CLASS: u8 = 9;
 #[cfg(not(target_vendor = "qemu"))]
 const SUPPORTED_WIFI_USB_ID: (u16, u16) = (0x0bda, 0x8176);
 #[cfg(not(target_vendor = "qemu"))]
@@ -30,7 +29,7 @@ pub(super) unsafe fn initialize_pi_network(console: &mut impl serial::Write) {
     if let Some(mut usb) = drivers::usb::dwc2::Dwc2::initialize() {
         if let Some(device) = usb.enumerate_root() {
             write_line(console, b"gabix raspi2b usb enumerated");
-            let network_device = if device.device_class == USB_HUB_DEVICE_CLASS {
+            let network_device = if device.device_class == drivers::usb::HUB_DEVICE_CLASS {
                 #[cfg(not(target_vendor = "qemu"))]
                 {
                     let mut wireless = None;
@@ -48,7 +47,14 @@ pub(super) unsafe fn initialize_pi_network(console: &mut impl serial::Write) {
                     wireless.or(wired)
                 }
                 #[cfg(target_vendor = "qemu")]
-                usb.enumerate_hub_child(device)
+                {
+                    let mut first = None;
+                    let _ = usb.visit_hub_children(device, |_, child| {
+                        first = Some(child);
+                        false
+                    });
+                    first
+                }
             } else {
                 Some(device)
             };
@@ -71,22 +77,26 @@ pub(super) unsafe fn initialize_pi_network(console: &mut impl serial::Write) {
 unsafe fn start_pi_network(console: &mut impl serial::Write, mut network: drivers::net::usb_adapters::UsbEthernet) {
     #[cfg(not(target_vendor = "qemu"))]
     if !network.is_wifi() {
-        match network.link_up() {
-            Some(true) => write_line(console, b"gabix raspi2b ethernet link up"),
-            Some(false) => write_line(console, b"gabix raspi2b ethernet link down"),
-            None => write_line(console, b"gabix raspi2b ethernet link unknown"),
-        }
+        log_ethernet_link(console, network.link_up());
         write_line(console, b"gabix raspi2b waiting for ethernet link");
         drivers::timer::delay_us(ETHERNET_SETTLE_MICROS);
-        match network.link_up() {
-            Some(true) => write_line(console, b"gabix raspi2b ethernet link up"),
-            Some(false) => write_line(console, b"gabix raspi2b ethernet link down"),
-            None => write_line(console, b"gabix raspi2b ethernet link unknown"),
-        }
+        log_ethernet_link(console, network.link_up());
     }
     let session = poll_pi_boot_network(console, &mut network);
     PI_NETWORK = Some(network);
     PI_DHCP = Some(session);
+}
+
+#[cfg(not(target_vendor = "qemu"))]
+fn log_ethernet_link(console: &mut impl serial::Write, link: Option<bool>) {
+    write_line(
+        console,
+        match link {
+            Some(true) => b"gabix raspi2b ethernet link up",
+            Some(false) => b"gabix raspi2b ethernet link down",
+            None => b"gabix raspi2b ethernet link unknown",
+        },
+    );
 }
 
 unsafe fn poll_pi_boot_network(console: &mut impl serial::Write, network: &mut drivers::net::usb_adapters::UsbEthernet) -> DhcpSession {

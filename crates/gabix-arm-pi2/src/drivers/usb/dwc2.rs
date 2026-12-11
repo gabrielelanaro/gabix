@@ -97,6 +97,7 @@ const INTERRUPT_ERRORS: u32 = INTERRUPT_AHB_ERROR
     | INTERRUPT_TRANSACTION_ERROR
     | INTERRUPT_BABBLE_ERROR
     | INTERRUPT_DATA_TOGGLE_ERROR;
+const PID_DATA0: u32 = 0;
 const PID_DATA1: u32 = 2;
 const PID_SETUP: u32 = 3;
 const PID_SHIFT: u32 = 29;
@@ -195,26 +196,8 @@ impl Dwc2 {
         Some(Self(()))
     }
 
-    pub unsafe fn enumerate_root(&mut self) -> Option<UsbDevice> {
+    pub(crate) unsafe fn enumerate_root(&mut self) -> Option<UsbDevice> {
         self.enumerate_device(ROOT_DEVICE_ADDRESS)
-    }
-
-    #[cfg(target_vendor = "qemu")]
-    pub(crate) unsafe fn enumerate_hub_child(&mut self, hub: UsbDevice) -> Option<UsbDevice> {
-        self.enumerate_hub_child_diagnostic(hub).ok()
-    }
-
-    #[cfg(target_vendor = "qemu")]
-    pub(crate) unsafe fn enumerate_hub_child_diagnostic(
-        &mut self,
-        hub: UsbDevice,
-    ) -> Result<UsbDevice, HubEnumerationError> {
-        let mut first = None;
-        self.visit_hub_children(hub, |_, device| {
-            first = Some(device);
-            false
-        })?;
-        first.ok_or(HubEnumerationError::EnumerateChild)
     }
 
     /// Enumerate directly attached hub children with distinct USB addresses.
@@ -224,9 +207,9 @@ impl Dwc2 {
         &mut self,
         hub: UsbDevice,
         mut visit: impl FnMut(u8, UsbDevice) -> bool,
-    ) -> Result<(), HubEnumerationError> {
+    ) -> Option<()> {
         if hub.device_class != HUB_DEVICE_CLASS {
-            return Err(HubEnumerationError::NotHub);
+            return None;
         }
         self.control_write_no_data(
             hub,
@@ -234,8 +217,7 @@ impl Dwc2 {
             request::SET_CONFIGURATION,
             1,
             0,
-        )
-        .ok_or(HubEnumerationError::SetConfiguration)?;
+        )?;
         let mut descriptor = [0u8; 9];
         self.control_read(
             hub,
@@ -244,12 +226,11 @@ impl Dwc2 {
             request::HUB_DESCRIPTOR,
             0,
             &mut descriptor,
-        )
-        .ok_or(HubEnumerationError::ReadDescriptor)?;
+        )?;
         // bNbrPorts follows the descriptor length and type bytes.
         let ports = descriptor[2];
         if ports == 0 {
-            return Err(HubEnumerationError::NoPorts);
+            return None;
         }
         for port in 1..=ports {
             self.control_write_no_data(
@@ -258,14 +239,10 @@ impl Dwc2 {
                 request::SET_FEATURE,
                 hub_port::FEATURE_POWER,
                 port as u16,
-            )
-            .ok_or(HubEnumerationError::PowerPort)?;
+            )?;
         }
         delay_us(HUB_POWER_SETTLE_US);
 
-        let mut connected = false;
-        let mut enabled = false;
-        let mut found = false;
         for port in 1..=ports {
             let mut status = [0u8; 4];
             self.control_read(
@@ -275,21 +252,18 @@ impl Dwc2 {
                 0,
                 port as u16,
                 &mut status,
-            )
-            .ok_or(HubEnumerationError::ReadPortStatus)?;
+            )?;
             let port_status = u16::from_le_bytes([status[0], status[1]]);
             if port_status & hub_port::STATUS_CONNECTED == 0 {
                 continue;
             }
-            connected = true;
             self.control_write_no_data(
                 hub,
                 request::CLASS_PORT_OUT,
                 request::SET_FEATURE,
                 hub_port::FEATURE_RESET,
                 port as u16,
-            )
-            .ok_or(HubEnumerationError::ResetPort)?;
+            )?;
             delay_us(HUB_RESET_SETTLE_US);
             self.control_read(
                 hub,
@@ -298,13 +272,11 @@ impl Dwc2 {
                 0,
                 port as u16,
                 &mut status,
-            )
-            .ok_or(HubEnumerationError::ReadResetStatus)?;
+            )?;
             let port_status = u16::from_le_bytes([status[0], status[1]]);
             if port_status & hub_port::STATUS_ENABLED == 0 {
                 continue;
             }
-            enabled = true;
             let _ = self.control_write_no_data(
                 hub,
                 request::CLASS_PORT_OUT,
@@ -318,21 +290,12 @@ impl Dwc2 {
                 break;
             }
             if let Some(device) = self.enumerate_device(port + 1) {
-                found = true;
                 if !visit(port, device) {
-                    return Ok(());
+                    return Some(());
                 }
             }
         }
-        if found {
-            Ok(())
-        } else if !connected {
-            Err(HubEnumerationError::NoConnectedChild)
-        } else if !enabled {
-            Err(HubEnumerationError::NoEnabledChild)
-        } else {
-            Err(HubEnumerationError::EnumerateChild)
-        }
+        Some(())
     }
 
     unsafe fn enumerate_device(&mut self, new_address: u8) -> Option<UsbDevice> {
@@ -446,6 +409,8 @@ impl Dwc2 {
         Some(BulkDevice {
             address: device.address,
             endpoints,
+            rx_pid: PID_DATA0,
+            tx_pids: [PID_DATA0; 3],
         })
     }
 
@@ -500,48 +465,56 @@ impl Dwc2 {
 
     pub(crate) unsafe fn bulk_out(
         &mut self,
-        device: &BulkDevice,
+        device: &mut BulkDevice,
         output: BulkOutput,
-        data_pid: u32,
         bytes: &[u8],
     ) -> Option<usize> {
-        let endpoints = &device.endpoints;
-        let outputs = &endpoints.outputs[..endpoints.output_count];
-        let endpoint = *match output {
-            BulkOutput::Last => outputs.last(),
+        let slot = match output {
+            BulkOutput::Last => device.endpoints.output_count.checked_sub(1)?,
             #[cfg(not(target_vendor = "qemu"))]
-            BulkOutput::Pipe(pipe) => outputs.get(pipe),
-        }?;
-        transfer(
+            BulkOutput::Pipe(pipe) if pipe < device.endpoints.output_count => pipe,
+            #[cfg(not(target_vendor = "qemu"))]
+            BulkOutput::Pipe(_) => return None,
+        };
+        let sent = transfer(
             TransferEndpoint {
-                address: device.address, number: endpoint,
-                kind: ENDPOINT_TYPE_BULK, max_packet_size: endpoints.max_packet_size,
+                address: device.address,
+                number: device.endpoints.outputs[slot],
+                kind: ENDPOINT_TYPE_BULK,
+                max_packet_size: device.endpoints.max_packet_size,
             },
             Direction::HostToDevice,
-            data_pid,
+            device.tx_pids[slot],
             bytes.as_ptr(),
             bytes.len(),
             RetryPolicy::RetryTransient,
-        )
+        )?;
+        let packet_size = device.packet_size();
+        toggle_data_pid(&mut device.tx_pids[slot], bytes.len(), packet_size);
+        Some(sent)
     }
 
     pub(crate) unsafe fn bulk_in(
         &mut self,
-        device: &BulkDevice,
-        data_pid: u32,
+        device: &mut BulkDevice,
         bytes: &mut [u8],
     ) -> Option<usize> {
-        transfer(
+        let received = transfer(
             TransferEndpoint {
-                address: device.address, number: device.endpoints.input,
-                kind: ENDPOINT_TYPE_BULK, max_packet_size: device.endpoints.max_packet_size,
+                address: device.address,
+                number: device.endpoints.input,
+                kind: ENDPOINT_TYPE_BULK,
+                max_packet_size: device.endpoints.max_packet_size,
             },
             Direction::DeviceToHost,
-            data_pid,
+            device.rx_pid,
             bytes.as_mut_ptr(),
             bytes.len(),
             RetryPolicy::ReturnOnNak,
-        )
+        )?;
+        let packet_size = device.packet_size();
+        toggle_data_pid(&mut device.rx_pid, received, packet_size);
+        Some(received)
     }
 
     unsafe fn control_in(
@@ -554,17 +527,7 @@ impl Dwc2 {
         if out.len() > CONTROL_BUFFER_BYTES {
             return None;
         }
-        // SETUP stage: send the eight request bytes on endpoint zero.
-        let control = TransferEndpoint::control(address, max_packet_size);
-        write_setup(setup);
-        transfer(
-            control,
-            Direction::HostToDevice,
-            PID_SETUP,
-            core::ptr::addr_of!(SETUP.0).cast::<u8>(),
-            SETUP_PACKET_BYTES,
-            RetryPolicy::RetryTransient,
-        )?;
+        let control = control_setup(address, max_packet_size, setup)?;
 
         core::ptr::write_bytes(
             core::ptr::addr_of_mut!(DATA.0).cast::<u8>(),
@@ -589,15 +552,7 @@ impl Dwc2 {
         for (offset, byte) in out.iter_mut().take(received).enumerate() {
             *byte = core::ptr::read_volatile(core::ptr::addr_of!(DATA.0).cast::<u8>().add(offset));
         }
-        // STATUS stage: acknowledge the read with a zero-length OUT packet.
-        transfer(
-            control,
-            Direction::HostToDevice,
-            PID_DATA1,
-            core::ptr::addr_of!(DATA.0).cast::<u8>(),
-            0,
-            RetryPolicy::RetryTransient,
-        )?;
+        control_status(control, Direction::HostToDevice)?;
         Some(received)
     }
 
@@ -607,27 +562,8 @@ impl Dwc2 {
         max_packet_size: u8,
         setup: SetupPacket,
     ) -> Option<()> {
-        // SETUP stage: send the eight request bytes on endpoint zero.
-        let control = TransferEndpoint::control(address, max_packet_size);
-        write_setup(setup);
-        transfer(
-            control,
-            Direction::HostToDevice,
-            PID_SETUP,
-            core::ptr::addr_of!(SETUP.0).cast::<u8>(),
-            SETUP_PACKET_BYTES,
-            RetryPolicy::RetryTransient,
-        )?;
-        // This request has no DATA stage; receive its STATUS acknowledgement.
-        transfer(
-            control,
-            Direction::DeviceToHost,
-            PID_DATA1,
-            core::ptr::addr_of!(DATA.0).cast::<u8>(),
-            0,
-            RetryPolicy::RetryTransient,
-        )?;
-        Some(())
+        let control = control_setup(address, max_packet_size, setup)?;
+        control_status(control, Direction::DeviceToHost)
     }
 
     unsafe fn control_out(
@@ -640,17 +576,7 @@ impl Dwc2 {
         if bytes.len() > CONTROL_BUFFER_BYTES {
             return None;
         }
-        // SETUP stage: send the eight request bytes on endpoint zero.
-        let control = TransferEndpoint::control(address, max_packet_size);
-        write_setup(setup);
-        transfer(
-            control,
-            Direction::HostToDevice,
-            PID_SETUP,
-            core::ptr::addr_of!(SETUP.0).cast::<u8>(),
-            SETUP_PACKET_BYTES,
-            RetryPolicy::RetryTransient,
-        )?;
+        let control = control_setup(address, max_packet_size, setup)?;
         // DATA stage: copy the payload into DMA storage, then send it.
         for (offset, byte) in bytes.iter().enumerate() {
             core::ptr::write_volatile(
@@ -666,17 +592,45 @@ impl Dwc2 {
             bytes.len(),
             RetryPolicy::RetryTransient,
         )?;
-        // STATUS stage: receive the device's zero-length acknowledgement.
-        transfer(
-            control,
-            Direction::DeviceToHost,
-            PID_DATA1,
-            core::ptr::addr_of!(DATA.0).cast::<u8>(),
-            0,
-            RetryPolicy::RetryTransient,
-        )?;
-        Some(())
+        control_status(control, Direction::DeviceToHost)
     }
+}
+
+fn toggle_data_pid(pid: &mut u32, length: usize, packet_size: usize) {
+    // USB DATA0/DATA1 alternates per packet, including zero-length packets.
+    if length.max(1).div_ceil(packet_size) & 1 != 0 {
+        *pid = if *pid == PID_DATA0 { PID_DATA1 } else { PID_DATA0 };
+    }
+}
+
+unsafe fn control_setup(
+    address: u8,
+    max_packet_size: u8,
+    setup: SetupPacket,
+) -> Option<TransferEndpoint> {
+    let control = TransferEndpoint::control(address, max_packet_size);
+    write_setup(setup);
+    transfer(
+        control,
+        Direction::HostToDevice,
+        PID_SETUP,
+        core::ptr::addr_of!(SETUP.0).cast::<u8>(),
+        SETUP_PACKET_BYTES,
+        RetryPolicy::RetryTransient,
+    )?;
+    Some(control)
+}
+
+unsafe fn control_status(control: TransferEndpoint, direction: Direction) -> Option<()> {
+    transfer(
+        control,
+        direction,
+        PID_DATA1,
+        core::ptr::addr_of!(DATA.0).cast::<u8>(),
+        0,
+        RetryPolicy::RetryTransient,
+    )?;
+    Some(())
 }
 
 unsafe fn write_setup(setup: SetupPacket) {

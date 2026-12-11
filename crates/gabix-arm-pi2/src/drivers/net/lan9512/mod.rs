@@ -15,9 +15,6 @@ const CHECKSUM_OFFLOAD_DISABLED: u32 = 0;
 const CLEAR_ALL_INTERRUPT_STATUS: u32 = u32::MAX;
 const FALLBACK_MAC: [u8; 6] = [0x02, 0x47, 0x41, 0x42, 0x49, 0x58];
 
-const DATA0: u32 = 0;
-const DATA1: u32 = 2;
-
 const WRITE_REGISTER: u8 = 0xa0;
 const READ_REGISTER: u8 = 0xa1;
 const INT_STS: u16 = 0x08;
@@ -54,8 +51,6 @@ pub(crate) struct Lan9512Ethernet {
     device: UsbDevice,
     bulk: BulkDevice,
     mac: [u8; 6],
-    tx_pid: u32,
-    rx_pid: u32,
 }
 
 impl FrameDevice for Lan9512Ethernet {
@@ -69,8 +64,7 @@ impl FrameDevice for Lan9512Ethernet {
 
     fn receive(&mut self) -> Option<EthernetFrame> {
         let mut bytes = [0u8; RX_HEADER_LEN + MAX_ETHERNET_FRAME_LEN + FCS_LEN];
-        let length = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut bytes)? };
-        Self::update_pid(&mut self.rx_pid, length, self.bulk.packet_size());
+        let length = unsafe { self.host.bulk_in(&mut self.bulk, &mut bytes)? };
         let frame = read_rx_frame(&bytes[..length])?;
         Some(EthernetFrame::from_bytes(frame))
     }
@@ -128,8 +122,6 @@ impl Lan9512Ethernet {
             device,
             bulk,
             mac,
-            tx_pid: DATA0,
-            rx_pid: DATA0,
         })
     }
 
@@ -138,29 +130,9 @@ impl Lan9512Ethernet {
         let Some(length) = write_tx_frame(frame, &mut bytes) else {
             return false;
         };
-        if self
-            .host
-            .bulk_out(
-                &self.bulk,
-                BulkOutput::Last,
-                self.tx_pid,
-                &bytes[..length],
-            )
-            .is_none()
-        {
-            return false;
-        }
-        Self::update_pid(&mut self.tx_pid, length, self.bulk.packet_size());
-        true
-    }
-
-    fn update_pid(pid: &mut u32, length: usize, packet_size: usize) {
-        // USB DATA0/DATA1 alternates per packet. An odd packet count changes
-        // the starting PID for the next transfer; a zero-length packet counts.
-        let packets = length.max(1).div_ceil(packet_size);
-        if packets & 1 != 0 {
-            *pid = if *pid == DATA0 { DATA1 } else { DATA0 };
-        }
+        self.host
+            .bulk_out(&mut self.bulk, BulkOutput::Last, &bytes[..length])
+            .is_some()
     }
 
     #[cfg(not(target_vendor = "qemu"))]

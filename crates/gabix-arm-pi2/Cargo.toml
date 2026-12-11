@@ -28,11 +28,5 @@ path = "tests/loader_trial.rs"
 test = false
 bench = false
 
-[[example]]
-name = "pi2-wifi-check"
-path = "tests/wifi.rs"
-test = false
-bench = false
-
 [lints]
 workspace = true

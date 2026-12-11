@@ -6,8 +6,6 @@
 use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
 use gabix_kernel::device::{EthernetFrame, FrameDevice, MAX_ETHERNET_FRAME_LEN};
 
-const DATA0: u32 = 0;
-const DATA1: u32 = 2;
 const RNDIS_PACKET: u32 = 1;
 const RNDIS_INITIALIZE: u32 = 2;
 const RNDIS_SET: u32 = 5;
@@ -58,8 +56,6 @@ pub(crate) struct RndisEthernet {
     host: Dwc2,
     bulk: BulkDevice,
     mac: [u8; 6],
-    tx_pid: u32,
-    rx_pid: u32,
 }
 
 impl FrameDevice for RndisEthernet {
@@ -84,32 +80,19 @@ impl FrameDevice for RndisEthernet {
         put_u32(&mut message, field::DATA_LENGTH, frame_len as u32);
         message[RNDIS_HEADER_LEN..RNDIS_HEADER_LEN + frame.len()].copy_from_slice(frame);
         unsafe {
-            if self
-                .host
-                .bulk_out(
-                    &self.bulk,
-                    BulkOutput::Last,
-                    self.tx_pid,
-                    &message[..message_len],
-                )
+            self.host
+                .bulk_out(&mut self.bulk, BulkOutput::Last, &message[..message_len])
                 .is_some()
-            {
-                Self::update_pid(&mut self.tx_pid, message_len, self.bulk.packet_size());
-                true
-            } else {
-                false
-            }
         }
     }
 
     fn receive(&mut self) -> Option<EthernetFrame> {
         let mut message = [0u8; RNDIS_HEADER_LEN + MAX_ETHERNET_FRAME_LEN];
-        let message_len = unsafe { self.host.bulk_in(&self.bulk, self.rx_pid, &mut message)? };
+        let message_len = unsafe { self.host.bulk_in(&mut self.bulk, &mut message)? };
         if message_len < RNDIS_HEADER_LEN || get_u32(&message, field::MESSAGE_TYPE) != RNDIS_PACKET
         {
             return None;
         }
-        Self::update_pid(&mut self.rx_pid, message_len, self.bulk.packet_size());
         // DataOffset is relative to its own field, not the message beginning.
         let data_offset = get_u32(&message, field::DATA_OFFSET) as usize + field::DATA_OFFSET;
         let data_len = get_u32(&message, field::DATA_LENGTH) as usize;
@@ -185,17 +168,7 @@ impl RndisEthernet {
             host,
             bulk,
             mac: QEMU_TEST_MAC,
-            tx_pid: DATA0,
-            rx_pid: DATA0,
         })
-    }
-
-    fn update_pid(pid: &mut u32, length: usize, packet_size: usize) {
-        // Each USB packet toggles DATA0/DATA1, including a zero-length packet.
-        let packets = length.max(1).div_ceil(packet_size);
-        if packets & 1 != 0 {
-            *pid = if *pid == DATA0 { DATA1 } else { DATA0 };
-        }
     }
 }
 
