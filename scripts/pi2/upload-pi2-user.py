@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Upload one userspace ELF to a running Gabix Pi 2 development kernel."""
 
+from pathlib import Path
 from types import ModuleType
 import argparse
 import importlib.util
-import os
 import sys
-from pathlib import Path
-
 
 MAX_USER_ELF_SIZE = 512 * 1024
 USER_READY = b"GABIX USER READY"
@@ -33,57 +31,36 @@ def main() -> int:
     parser.add_argument("--reboot-timeout", type=float, default=15.0)
     args = parser.parse_args()
 
-    transport = load_transport()
-    transport.validate_transfer_options(
-        args.chunk_size, args.retries, args.inter_byte_delay_us
-    )
     image = args.user_elf.read_bytes()
     if not image or len(image) > MAX_USER_ELF_SIZE:
         raise ValueError(f"user ELF size must be 1..{MAX_USER_ELF_SIZE} bytes")
-    upload = transport.build_upload(image)
 
-    fd = transport.open_uart(args.uart)
-    try:
-        if args.wait_ready:
-            print(f"waiting for user loader on {args.uart}...", file=sys.stderr)
-            transport.wait_for(fd, USER_READY, args.ready_timeout)
-        for attempt in range(1, args.retries + 1):
-            print(
-                f"sending {len(image)}-byte user ELF "
-                f"(attempt {attempt}/{args.retries})",
-                file=sys.stderr,
-            )
-            transport.write_all(
-                fd, upload, args.chunk_size, args.inter_byte_delay_us
-            )
-            accepted, result = transport.wait_for_result(
-                fd,
-                args.result_timeout,
-                success_marker=USER_UPLOAD_OK,
-                failure_marker=USER_UPLOAD_FAILED,
-            )
-            if accepted:
-                if args.wait_for_exit and not transport.wait_for_marker_after(
-                    fd,
-                    result,
-                    after_marker=USER_UPLOAD_OK,
-                    marker=USER_READY,
-                    timeout=args.exit_timeout,
-                ):
-                    raise TimeoutError("timed out waiting for userspace exit")
-                if args.wait_for_reboot and not transport.wait_for_marker_after(
-                    fd,
-                    result,
-                    after_marker=USER_UPLOAD_OK,
-                    marker=LOADER_READY,
-                    timeout=args.reboot_timeout,
-                ):
-                    raise TimeoutError("timed out waiting for loader after reboot")
-                return 0
-            print("kernel rejected the user ELF; retrying", file=sys.stderr)
-        return 1
-    finally:
-        os.close(fd)
+    post_wait: tuple[bytes, float, str] | None = None
+    if args.wait_for_exit:
+        post_wait = (USER_READY, args.exit_timeout, "timed out waiting for userspace exit")
+    elif args.wait_for_reboot:
+        post_wait = (
+            LOADER_READY,
+            args.reboot_timeout,
+            "timed out waiting for loader after reboot",
+        )
+
+    transport = load_transport()
+    return transport.run_upload(
+        uart=args.uart,
+        payload=image,
+        label="user ELF",
+        chunk_size=args.chunk_size,
+        retries=args.retries,
+        inter_byte_delay_us=args.inter_byte_delay_us,
+        wait_ready=args.wait_ready,
+        ready_marker=USER_READY,
+        ready_timeout=args.ready_timeout,
+        result_timeout=args.result_timeout,
+        success_marker=USER_UPLOAD_OK,
+        failure_marker=USER_UPLOAD_FAILED,
+        post_wait=post_wait,
+    )
 
 
 def load_transport() -> ModuleType:

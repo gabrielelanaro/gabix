@@ -23,7 +23,6 @@ import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
-START = 4882432
 
 
 Patch = tuple[int, bytes, bytes]
@@ -40,9 +39,8 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 client = load_module("sd_client", ROOT / "scripts/pi2/pi2-sd-transfer.py")
 fat = load_module("fat", ROOT / "scripts/pi2/recovery/pi2_fat32.py")
-
-
 image_builder = load_module("image_builder", ROOT / "scripts/build/build-pi-image.py")
+START = image_builder.KERNEL_START
 COUNT = image_builder.KERNEL_SECTORS
 NONE = image_builder.NO_SLOT
 
@@ -180,19 +178,14 @@ def make_image(source: Path, path: Path, kernel: bytes, loader: bytes, record: b
 def partition_mbr(mbr: bytes) -> bytes:
     if mbr[510:] != b"\x55\xaa":
         raise ValueError("Invalid MBR")
-    expected = [(12, 16384, 1048576), (131, 1064960, 3817472)]
+    expected = [(12, image_builder.BOOT_START, 1048576), (131, 1064960, 3817472)]
     for index, wanted in enumerate(expected):
-        entry = mbr[446 + index * 16 : 462 + index * 16]
-        if (entry[4], *struct.unpack_from("<II", entry, 8)) != wanted:
+        if image_builder.partition(mbr, index) != wanted:
             raise ValueError("Existing partitions differ from the agreed layout")
     if any(mbr[494:510]):
         raise ValueError("Fourth partition is occupied")
     third = mbr[478:494]
-    if any(third) and (third[4], *struct.unpack_from("<II", third, 8)) != (
-        0xDA,
-        START,
-        COUNT,
-    ):
+    if any(third) and image_builder.partition(mbr, 2) != (0xDA, START, COUNT):
         raise ValueError("Third partition is occupied")
     result = bytearray(mbr)
     result[478:494] = bytes(16)
@@ -202,7 +195,9 @@ def partition_mbr(mbr: bytes) -> bytes:
 
 
 def loader_patches(read: Callable[[int], bytes], loader: bytes) -> list[Patch]:
-    directory, offset, sectors = file_location(read)
+    directory, offset, _, sectors = fat.locate_file_sectors(
+        read, b"KERNEL7 IMG", max_sectors=512
+    )
     if not loader or len(loader) > min(len(sectors) * 512, 256 * 1024):
         raise ValueError("Loader exceeds its existing FAT allocation")
     patches = []
@@ -219,54 +214,6 @@ def loader_patches(read: Callable[[int], bytes], loader: bytes) -> list[Patch]:
     if old != new:
         patches.append((directory, old, bytes(new)))
     return patches
-
-
-def file_location(read: Callable[[int], bytes]) -> tuple[int, int, list[int]]:
-    boot = read(16384)
-    if boot[11:13] != b"\x00\x02" or boot[82:90] != b"FAT32   ":
-        raise ValueError("Expected FAT32")
-    cluster_sectors = boot[13]
-    reserved = struct.unpack_from("<H", boot, 14)[0]
-    fat_size = struct.unpack_from("<I", boot, 36)[0]
-    fat_start = 16384 + reserved
-    data_start = fat_start + boot[16] * fat_size
-
-    def next_cluster(cluster: int) -> int:
-        byte = cluster * 4
-        return (
-            struct.unpack_from("<I", read(fat_start + byte // 512), byte % 512)[0]
-            & 0xFFFFFFF
-        )
-
-    def sectors(cluster: int) -> range:
-        start = data_start + (cluster - 2) * cluster_sectors
-        if cluster < 2 or start + cluster_sectors > 16384 + 1048576:
-            raise ValueError("Invalid FAT cluster")
-        return range(start, start + cluster_sectors)
-
-    root = struct.unpack_from("<I", boot, 44)[0]
-    for _ in range(64):
-        for lba in sectors(root):
-            entries = read(lba)
-            for offset in range(0, 512, 32):
-                entry = entries[offset : offset + 32]
-                if entry[:11] == b"KERNEL7 IMG":
-                    cluster = (
-                        struct.unpack_from("<H", entry, 20)[0] << 16
-                    ) | struct.unpack_from("<H", entry, 26)[0]
-                    result = []
-                    seen = set()
-                    while len(result) < 512 and cluster < 0xFFFFFF8:
-                        if cluster in seen:
-                            raise ValueError("Cyclic FAT chain")
-                        seen.add(cluster)
-                        result.extend(sectors(cluster))
-                        cluster = next_cluster(cluster)
-                    return lba, offset, result[:512]
-                if entry[0] == 0:
-                    raise ValueError("KERNEL7.IMG not found")
-        root = next_cluster(root)
-    raise ValueError("Root directory traversal limit")
 
 
 def apply(args: argparse.Namespace) -> None:

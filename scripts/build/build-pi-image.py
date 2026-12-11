@@ -63,9 +63,9 @@ def build() -> Path:
     wifi_config = load_wifi_configuration()
     management_key = load_management_key()
     boot_config = check_file(BOARD / 'boot/config.txt')
-    bootcode_bin = download_bootcode_bin()
-    start_elf = download_start_elf()
-    fixup_dat = download_fixup_dat()
+    bootcode_bin = download_pi_firmware('bootcode.bin')
+    start_elf = download_pi_firmware('start.elf')
+    fixup_dat = download_pi_firmware('fixup.dat')
     start_cd_elf = download_pi_firmware('start_cd.elf')  # gpu_mem=16
     fixup_cd_dat = download_pi_firmware('fixup_cd.dat')
     wifi_firmware = download_wifi_firmware()
@@ -106,18 +106,6 @@ def load_management_key() -> Path:
     if key.stat().st_size != 32:
         raise ValueError('Management key must be 32 bytes')
     return key
-
-
-def download_bootcode_bin() -> Path:
-    return download_pi_firmware('bootcode.bin')
-
-
-def download_start_elf() -> Path:
-    return download_pi_firmware('start.elf')
-
-
-def download_fixup_dat() -> Path:
-    return download_pi_firmware('fixup.dat')
 
 
 def download_pi_firmware(name: str) -> Path:

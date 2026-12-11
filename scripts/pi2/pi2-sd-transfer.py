@@ -6,24 +6,25 @@ Default uploads store a staging file. --kernel writes the inactive kernel copy
 and marks it for a trial boot after whole-image verification.
 """
 
+from collections.abc import Callable
+from pathlib import Path
 import argparse
 import binascii
-import hashlib
 import hmac
 import os
-import weakref
-from pathlib import Path
 import secrets
 import socket
 import struct
 import time
+import weakref
 
 HEADER = struct.Struct("<4sIIII")
 MAGIC = b"GBSD"
 MAX_BYTES = 4095 * 512
 
-
-_AUTH: weakref.WeakKeyDictionary[socket.socket, tuple[bytes, int, int]] = weakref.WeakKeyDictionary()
+_AUTH: weakref.WeakKeyDictionary[socket.socket, tuple[bytes, int, int]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def main() -> None:
@@ -46,7 +47,9 @@ def main() -> None:
     upload(args.file, args.address, args.verify_only, args.kernel)
 
 
-def upload(path: Path, address: str, verify_only: bool=False, kernel: bool=False) -> None:
+def upload(
+    path: Path, address: str, verify_only: bool = False, kernel: bool = False
+) -> None:
     data = path.read_bytes()
     limit = 16 * 1024 * 1024 if kernel else MAX_BYTES
     if not 0 < len(data) <= limit:
@@ -71,12 +74,18 @@ def upload(path: Path, address: str, verify_only: bool=False, kernel: bool=False
             if received != data[offset : offset + 512]:
                 raise RuntimeError(f"SD read-back differs at offset {offset}")
         print(
-            f"PASS: {len(data)} bytes stored on SD and read back exactly; CRC32 {checksum:08x}; {time.monotonic()-started:.2f}s"
+            f"PASS: {len(data)} bytes stored on SD and read back exactly; CRC32 {checksum:08x}; {time.monotonic() - started:.2f}s"
         )
 
 
 def exchange(
-    connection: socket.socket, session: int, operation: int, argument: int=0, value: int=0, payload: bytes=b"", timeout: float=2
+    connection: socket.socket,
+    session: int,
+    operation: int,
+    argument: int = 0,
+    value: int = 0,
+    payload: bytes = b"",
+    timeout: float = 2,
 ) -> bytes:
     if os.environ.get("GABIX_PI_LEGACY") == "1":
         return _exchange_plain(
@@ -98,9 +107,73 @@ def exchange(
         _AUTH[connection] = state
     key, boot, sequence = state
     sequence += 1
+    prefix = struct.pack("<4sQQ", b"GBAU", boot, sequence)
     inner = HEADER.pack(MAGIC, operation, session, argument, value) + payload
-    signed = struct.pack("<4sQQ", b"GBAU", boot, sequence) + inner
+    signed = prefix + inner
     packet = signed + hmac.digest(key, b"request" + signed, "sha256")
+
+    def unwrap_auth(reply: bytes) -> bytes | None:
+        if len(reply) < 72 or reply[:20] != prefix:
+            return None
+        if not hmac.compare_digest(
+            reply[-32:], hmac.digest(key, b"response" + reply[:-32], "sha256")
+        ):
+            return None
+        return reply[20:-32]
+
+    try:
+        body = _send_and_receive(
+            connection,
+            packet,
+            operation,
+            session,
+            argument,
+            timeout,
+            unwrap_auth,
+            f"No authenticated acknowledgement for operation {operation}; check address/key/link",
+        )
+    except TimeoutError:
+        # Another authorized client may have advanced the counter; the next
+        # command obtains a new challenge. Never fall back to unsigned requests.
+        _AUTH.pop(connection, None)
+        raise
+    _AUTH[connection] = (key, boot, sequence)
+    return body
+
+
+def _exchange_plain(
+    connection: socket.socket,
+    session: int,
+    operation: int,
+    argument: int = 0,
+    value: int = 0,
+    payload: bytes = b"",
+    timeout: float = 2,
+) -> bytes:
+    packet = HEADER.pack(MAGIC, operation, session, argument, value) + payload
+    return _send_and_receive(
+        connection,
+        packet,
+        operation,
+        session,
+        argument,
+        timeout,
+        lambda reply: reply if len(reply) >= HEADER.size else None,
+        f"No acknowledgement for operation {operation}, offset {argument}",
+    )
+
+
+def _send_and_receive(
+    connection: socket.socket,
+    packet: bytes,
+    operation: int,
+    session: int,
+    argument: int,
+    timeout: float,
+    unwrap: Callable[[bytes], bytes | None],
+    timeout_message: str,
+) -> bytes:
+    expected = (MAGIC, operation | 0x80000000, session, argument)
     for _ in range(8):
         connection.send(packet)
         deadline = time.monotonic() + timeout
@@ -108,74 +181,22 @@ def exchange(
             connection.settimeout(max(0.001, deadline - time.monotonic()))
             try:
                 reply = connection.recv(1024)
-            except socket.timeout:
+            except TimeoutError:
                 break
-            if len(reply) < 72 or reply[:20] != struct.pack(
-                "<4sQQ", b"GBAU", boot, sequence
-            ):
+            response = unwrap(reply)
+            if response is None or len(response) < HEADER.size:
                 continue
-            if not hmac.compare_digest(
-                reply[-32:], hmac.digest(key, b"response" + reply[:-32], "sha256")
-            ):
-                continue
-            response = reply[20:-32]
-            magic, reply_op, reply_session, reply_argument, status = HEADER.unpack_from(
-                response
+            magic, reply_op, reply_session, reply_argument, status = (
+                HEADER.unpack_from(response)
             )
-            if (magic, reply_op, reply_session, reply_argument) != (
-                MAGIC,
-                operation | 0x80000000,
-                session,
-                argument,
-            ):
+            if (magic, reply_op, reply_session, reply_argument) != expected:
                 continue
-            _AUTH[connection] = (key, boot, sequence)
             if status:
                 raise RuntimeError(
                     f"Pi rejected operation {operation}, offset {argument}: status {status}"
                 )
             return response[HEADER.size :]
-    # Another authorized client may have advanced the counter; the next command
-    # obtains a new challenge. Never fall back to an unsigned request.
-    _AUTH.pop(connection, None)
-    raise TimeoutError(
-        f"No authenticated acknowledgement for operation {operation}; check address/key/link"
-    )
-
-
-def _exchange_plain(
-    connection: socket.socket, session: int, operation: int, argument: int=0, value: int=0, payload: bytes=b"", timeout: float=2
-) -> bytes:
-    packet = HEADER.pack(MAGIC, operation, session, argument, value) + payload
-    for _ in range(8):
-        connection.send(packet)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            connection.settimeout(max(0.001, deadline - time.monotonic()))
-            try:
-                reply = connection.recv(1024)
-            except socket.timeout:
-                break
-            if len(reply) < HEADER.size:
-                continue
-            magic, reply_op, reply_session, reply_argument, status = HEADER.unpack_from(
-                reply
-            )
-            if (magic, reply_op, reply_session, reply_argument) != (
-                MAGIC,
-                operation | 0x80000000,
-                session,
-                argument,
-            ):
-                continue
-            if status:
-                raise RuntimeError(
-                    f"Pi rejected operation {operation}, offset {argument}: status {status}"
-                )
-            return reply[HEADER.size :]
-    raise TimeoutError(
-        f"No acknowledgement for operation {operation}, offset {argument}"
-    )
+    raise TimeoutError(timeout_message)
 
 
 if __name__ == "__main__":

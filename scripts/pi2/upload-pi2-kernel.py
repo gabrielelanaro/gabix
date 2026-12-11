@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Upload a development kernel to the Gabix Raspberry Pi 2 UART loader."""
 
+from collections.abc import Sequence
 import argparse
 import binascii
 import os
@@ -47,44 +48,80 @@ def main() -> int:
     parser.add_argument("--reboot-timeout", type=float, default=15.0)
     parser.add_argument("--user-ready-timeout", type=float, default=30.0)
     args = parser.parse_args()
-    validate_transfer_options(
-        args.chunk_size, args.retries, args.inter_byte_delay_us
-    )
 
     kernel = open(args.kernel, "rb").read()
-    upload = build_upload(kernel)
-    fd = open_uart(args.uart)
+    post_wait: tuple[bytes, float, str] | None = None
+    if args.wait_for_reboot:
+        post_wait = (READY, args.reboot_timeout, "timed out waiting for loader after reboot")
+    elif args.wait_for_user_ready:
+        post_wait = (
+            b"GABIX USER READY",
+            args.user_ready_timeout,
+            "timed out waiting for kernel user loader",
+        )
+    return run_upload(
+        uart=args.uart,
+        payload=kernel,
+        label="kernel",
+        chunk_size=args.chunk_size,
+        retries=args.retries,
+        inter_byte_delay_us=args.inter_byte_delay_us,
+        wait_ready=args.wait_ready,
+        ready_marker=READY,
+        ready_timeout=args.ready_timeout,
+        result_timeout=args.result_timeout,
+        post_wait=post_wait,
+    )
+
+
+def run_upload(
+    *,
+    uart: str,
+    payload: bytes,
+    label: str,
+    chunk_size: int,
+    retries: int,
+    inter_byte_delay_us: int,
+    wait_ready: bool,
+    ready_marker: bytes,
+    ready_timeout: float,
+    result_timeout: float,
+    success_marker: bytes = b"UPLOAD OK",
+    failure_marker: bytes = b"UPLOAD FAILED",
+    post_wait: tuple[bytes, float, str] | None = None,
+) -> int:
+    validate_transfer_options(chunk_size, retries, inter_byte_delay_us)
+    upload = build_upload(payload)
+    fd = open_uart(uart)
     try:
-        if args.wait_ready:
-            print(f"waiting for loader on {args.uart}...", file=sys.stderr)
-            wait_for(fd, READY, args.ready_timeout)
-        for attempt in range(1, args.retries + 1):
+        if wait_ready:
+            print(f"waiting for {label} loader on {uart}...", file=sys.stderr)
+            wait_for(fd, ready_marker, ready_timeout)
+        for attempt in range(1, retries + 1):
             print(
-                f"sending {len(kernel)}-byte kernel (attempt {attempt}/{args.retries})",
+                f"sending {len(payload)}-byte {label} (attempt {attempt}/{retries})",
                 file=sys.stderr,
             )
-            write_all(
+            write_all(fd, upload, chunk_size, inter_byte_delay_us)
+            uploaded, result = wait_for_result(
                 fd,
-                upload,
-                args.chunk_size,
-                args.inter_byte_delay_us,
+                result_timeout,
+                success_marker=success_marker,
+                failure_marker=failure_marker,
             )
-            uploaded, result = wait_for_result(fd, args.result_timeout)
             if uploaded:
-                if args.wait_for_reboot and not wait_for_reboot(
-                    fd, result, args.reboot_timeout
-                ):
-                    raise TimeoutError("timed out waiting for loader after reboot")
-                if args.wait_for_user_ready and not wait_for_marker_after(
-                    fd,
-                    result,
-                    after_marker=b"UPLOAD OK",
-                    marker=b"GABIX USER READY",
-                    timeout=args.user_ready_timeout,
-                ):
-                    raise TimeoutError("timed out waiting for kernel user loader")
+                if post_wait is not None:
+                    marker, timeout, error_message = post_wait
+                    if not wait_for_marker_after(
+                        fd,
+                        result,
+                        after_marker=success_marker,
+                        marker=marker,
+                        timeout=timeout,
+                    ):
+                        raise TimeoutError(error_message)
                 return 0
-            print("loader rejected the upload; retrying complete image", file=sys.stderr)
+            print(f"loader rejected the {label}; retrying", file=sys.stderr)
         return 1
     finally:
         os.close(fd)
@@ -124,22 +161,10 @@ def open_uart(path: str) -> int:
 
 
 def wait_for(fd: int, marker: bytes, timeout: float, echo: bool = True) -> bytes:
-    deadline = time.monotonic() + timeout
-    received = bytearray()
-    while time.monotonic() < deadline:
-        readable, _, _ = select.select([fd], [], [], min(0.2, deadline - time.monotonic()))
-        if not readable:
-            continue
-        chunk = os.read(fd, 4096)
-        if echo and chunk:
-            sys.stdout.buffer.write(chunk)
-            sys.stdout.buffer.flush()
-        received.extend(chunk)
-        if marker in received:
-            return bytes(received)
-        if len(received) > 8192:
-            del received[:-4096]
-    raise TimeoutError(f"timed out waiting for {marker.decode(errors='replace')}")
+    matched, received = poll_markers(fd, (marker,), timeout, echo=echo, trim=True)
+    if matched is None:
+        raise TimeoutError(f"timed out waiting for {marker.decode(errors='replace')}")
+    return received
 
 
 def wait_for_result(
@@ -148,31 +173,12 @@ def wait_for_result(
     success_marker: bytes = b"UPLOAD OK",
     failure_marker: bytes = b"UPLOAD FAILED",
 ) -> tuple[bool, bytes]:
-    deadline = time.monotonic() + timeout
-    received = bytearray()
-    while time.monotonic() < deadline:
-        readable, _, _ = select.select([fd], [], [], min(0.2, deadline - time.monotonic()))
-        if not readable:
-            continue
-        chunk = os.read(fd, 4096)
-        sys.stdout.buffer.write(chunk)
-        sys.stdout.buffer.flush()
-        received.extend(chunk)
-        if success_marker in received:
-            return True, bytes(received)
-        if failure_marker in received:
-            return False, bytes(received)
-    raise TimeoutError("timed out waiting for upload result")
-
-
-def wait_for_reboot(fd: int, initial: bytes, timeout: float) -> bool:
-    return wait_for_marker_after(
-        fd,
-        initial,
-        after_marker=b"UPLOAD OK",
-        marker=b"GABIX LOADER READY",
-        timeout=timeout,
+    matched, received = poll_markers(
+        fd, (success_marker, failure_marker), timeout, echo=True, trim=False
     )
+    if matched is None:
+        raise TimeoutError("timed out waiting for upload result")
+    return matched == success_marker, received
 
 
 def wait_for_marker_after(
@@ -182,9 +188,23 @@ def wait_for_marker_after(
     marker: bytes,
     timeout: float,
 ) -> bool:
-    received = bytearray(initial.split(after_marker, 1)[-1])
-    if marker in received:
-        return True
+    tail = initial.split(after_marker, 1)[-1]
+    matched, _ = poll_markers(fd, (marker,), timeout, initial=tail, echo=True, trim=True)
+    return matched is not None
+
+
+def poll_markers(
+    fd: int,
+    markers: Sequence[bytes],
+    timeout: float,
+    initial: bytes = b"",
+    echo: bool = True,
+    trim: bool = True,
+) -> tuple[bytes | None, bytes]:
+    received = bytearray(initial)
+    for marker in markers:
+        if marker in received:
+            return marker, bytes(received)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         readable, _, _ = select.select(
@@ -193,15 +213,18 @@ def wait_for_marker_after(
         if not readable:
             continue
         chunk = os.read(fd, 4096)
-        if chunk:
+        if not chunk:
+            continue
+        if echo:
             sys.stdout.buffer.write(chunk)
             sys.stdout.buffer.flush()
-            received.extend(chunk)
+        received.extend(chunk)
+        for marker in markers:
             if marker in received:
-                return True
-            if len(received) > 8192:
-                del received[:-4096]
-    return False
+                return marker, bytes(received)
+        if trim and len(received) > 8192:
+            del received[:-4096]
+    return None, bytes(received)
 
 
 def write_all(
