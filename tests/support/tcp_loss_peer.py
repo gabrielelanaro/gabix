@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 
+from pathlib import Path
 import socket
 import struct
 import sys
-from pathlib import Path
+
+from eth_peer import checksum, receive_frame, send_frame, serve_one
 
 SERVER_MAC = bytes.fromhex("525400123499")
 SERVER_IP = bytes((10, 0, 2, 2))
@@ -12,120 +14,96 @@ SERVER_ISN = 0x10203040
 
 
 def run(socket_path: Path) -> None:
-    socket_path.unlink(missing_ok=True)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind(str(socket_path))
-        listener.listen(1)
-        with listener.accept()[0] as connection:
-            guest_mac = None
-            guest_ip = None
-            guest_port = None
-            dropped = None
+    serve_one(socket_path, handle)
 
-            while True:
-                frame = receive_frame(connection)
-                if len(frame) < 14:
-                    continue
-                ethertype = frame[12:14]
 
-                if ethertype == b"\x08\x06" and len(frame) >= 42:
-                    arp = frame[14:42]
-                    if arp[6:8] == b"\x00\x01" and arp[24:28] == SERVER_IP:
-                        guest_mac = frame[6:12]
-                        guest_ip = arp[14:18]
-                        send_frame(connection, arp_reply(frame))
-                    continue
+def handle(connection: socket.socket) -> None:
+    guest_mac = None
+    guest_ip = None
+    guest_port = None
+    dropped = None
 
-                if ethertype != b"\x08\x00" or len(frame) < 54:
-                    continue
-                ip = frame[14:]
-                header_length = (ip[0] & 0x0F) * 4
-                total_length = struct.unpack("!H", ip[2:4])[0]
-                if ip[9] != 6 or ip[16:20] != SERVER_IP:
-                    continue
-                tcp = ip[header_length:total_length]
-                guest_port, destination, sequence, acknowledgment = struct.unpack(
-                    "!HHII", tcp[:12]
-                )
-                if destination != SERVER_PORT:
-                    continue
-                flags = tcp[13]
-                tcp_header_length = (tcp[12] >> 4) * 4
-                payload = tcp[tcp_header_length:]
+    while True:
+        frame = receive_frame(connection, max_length=65535)
+        if len(frame) < 14:
+            continue
+        ethertype = frame[12:14]
+
+        if ethertype == b"\x08\x06" and len(frame) >= 42:
+            arp = frame[14:42]
+            if arp[6:8] == b"\x00\x01" and arp[24:28] == SERVER_IP:
                 guest_mac = frame[6:12]
-                guest_ip = ip[12:16]
+                guest_ip = arp[14:18]
+                send_frame(connection, arp_reply(frame))
+            continue
 
-                if flags & 0x02:
-                    send_frame(
-                        connection,
-                        tcp_frame(
-                            guest_mac,
-                            guest_ip,
-                            guest_port,
-                            SERVER_ISN,
-                            sequence + 1,
-                            0x12,
-                        ),
-                    )
-                    continue
+        if ethertype != b"\x08\x00" or len(frame) < 54:
+            continue
+        ip = frame[14:]
+        header_length = (ip[0] & 0x0F) * 4
+        total_length = struct.unpack("!H", ip[2:4])[0]
+        if ip[9] != 6 or ip[16:20] != SERVER_IP:
+            continue
+        tcp = ip[header_length:total_length]
+        guest_port, destination, sequence, _ = struct.unpack("!HHII", tcp[:12])
+        if destination != SERVER_PORT:
+            continue
+        flags = tcp[13]
+        tcp_header_length = (tcp[12] >> 4) * 4
+        payload = tcp[tcp_header_length:]
+        guest_mac = frame[6:12]
+        guest_ip = ip[12:16]
 
-                if not payload:
-                    continue
+        if flags & 0x02:
+            send_frame(
+                connection,
+                tcp_frame(
+                    guest_mac,
+                    guest_ip,
+                    guest_port,
+                    SERVER_ISN,
+                    sequence + 1,
+                    0x12,
+                ),
+            )
+            continue
 
-                identity = (sequence, payload)
-                if dropped is None:
-                    dropped = identity
-                    continue
-                if identity != dropped:
-                    raise RuntimeError("guest sent different data before retransmitting")
+        if not payload:
+            continue
 
-                next_guest_sequence = sequence + len(payload)
-                send_frame(
-                    connection,
-                    tcp_frame(
-                        guest_mac,
-                        guest_ip,
-                        guest_port,
-                        SERVER_ISN + 1,
-                        next_guest_sequence,
-                        0x10,
-                    ),
-                )
-                send_frame(
-                    connection,
-                    tcp_frame(
-                        guest_mac,
-                        guest_ip,
-                        guest_port,
-                        SERVER_ISN + 1,
-                        next_guest_sequence,
-                        0x18,
-                        b"!",
-                    ),
-                )
-                print("[peer] retransmission observed", flush=True)
-                return
+        identity = (sequence, payload)
+        if dropped is None:
+            dropped = identity
+            continue
+        if identity != dropped:
+            raise RuntimeError("guest sent different data before retransmitting")
 
-
-def send_frame(connection: socket.socket, frame: bytes) -> None:
-    connection.sendall(struct.pack("!I", len(frame)) + frame)
-
-
-def receive_frame(connection: socket.socket) -> bytes:
-    length = struct.unpack("!I", receive_exact(connection, 4))[0]
-    if length > 65535:
-        raise RuntimeError(f"invalid Ethernet frame length {length}")
-    return receive_exact(connection, length)
-
-
-def receive_exact(connection: socket.socket, length: int) -> bytes:
-    data = b""
-    while len(data) < length:
-        chunk = connection.recv(length - len(data))
-        if not chunk:
-            raise EOFError("QEMU disconnected")
-        data += chunk
-    return data
+        next_guest_sequence = sequence + len(payload)
+        send_frame(
+            connection,
+            tcp_frame(
+                guest_mac,
+                guest_ip,
+                guest_port,
+                SERVER_ISN + 1,
+                next_guest_sequence,
+                0x10,
+            ),
+        )
+        send_frame(
+            connection,
+            tcp_frame(
+                guest_mac,
+                guest_ip,
+                guest_port,
+                SERVER_ISN + 1,
+                next_guest_sequence,
+                0x18,
+                b"!",
+            ),
+        )
+        print("[peer] retransmission observed", flush=True)
+        return
 
 
 def arp_reply(frame: bytes) -> bytes:
@@ -185,15 +163,6 @@ def tcp_frame(
     )
     ip = ip[:10] + struct.pack("!H", checksum(ip)) + ip[12:]
     return guest_mac + SERVER_MAC + b"\x08\x00" + ip + tcp
-
-
-def checksum(data: bytes) -> int:
-    if len(data) % 2:
-        data += b"\0"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return (~total) & 0xFFFF
 
 
 if __name__ == "__main__":

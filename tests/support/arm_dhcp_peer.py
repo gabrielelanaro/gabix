@@ -1,30 +1,34 @@
 #!/usr/bin/env python3
 
+from pathlib import Path
 import socket
 import struct
 import sys
-from pathlib import Path
+
+from eth_peer import build_udp_ipv4_frame, receive_frame, send_frame, serve_one
 
 GUEST_MAC = bytes.fromhex("525400123456")
 SERVER_MAC = bytes.fromhex("525400123499")
-ZERO_IP = bytes(4)
+BROADCAST_MAC = bytes([255] * 6)
 BROADCAST_IP = bytes([255, 255, 255, 255])
 SERVER_IP = bytes([10, 0, 2, 2])
 LEASE_IP = bytes([10, 0, 2, 15])
 
 
 def run(socket_path: Path) -> None:
-    socket_path.unlink(missing_ok=True)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
-        listener.bind(str(socket_path))
-        listener.listen(1)
-        with listener.accept()[0] as connection:
-            discover = receive_dhcp(connection, 1)
-            send_frame(connection, udp_frame(reply_payload(discover, 2)))
-            request = receive_dhcp(connection, 3)
-            send_frame(connection, udp_frame(reply_payload(request, 5)))
-            while connection.recv(4096):
-                pass
+    def handle(connection: socket.socket) -> None:
+        complete_dhcp(connection)
+        while connection.recv(4096):
+            pass
+
+    serve_one(socket_path, handle)
+
+
+def complete_dhcp(connection: socket.socket) -> None:
+    discover = receive_dhcp(connection, 1)
+    send_frame(connection, udp_frame(reply_payload(discover, 2)))
+    request = receive_dhcp(connection, 3)
+    send_frame(connection, udp_frame(reply_payload(request, 5)))
 
 
 def receive_dhcp(connection: socket.socket, expected_type: int) -> bytes:
@@ -39,21 +43,6 @@ def receive_dhcp(connection: socket.socket, expected_type: int) -> bytes:
         payload = udp[8:]
         if dhcp_message_type(payload) == expected_type:
             return payload
-
-
-def receive_frame(connection: socket.socket) -> bytes:
-    length = struct.unpack("!I", receive_exact(connection, 4))[0]
-    return receive_exact(connection, length)
-
-
-def receive_exact(connection: socket.socket, length: int) -> bytes:
-    data = bytearray()
-    while len(data) < length:
-        chunk = connection.recv(length - len(data))
-        if not chunk:
-            raise ConnectionError("QEMU disconnected during DHCP exchange")
-        data.extend(chunk)
-    return bytes(data)
 
 
 def dhcp_message_type(payload: bytes) -> int | None:
@@ -102,41 +91,9 @@ def reply_payload(request: bytes, message_type: int) -> bytes:
 
 
 def udp_frame(payload: bytes) -> bytes:
-    udp_length = 8 + len(payload)
-    udp = bytearray(struct.pack("!HHHH", 67, 68, udp_length, 0) + payload)
-    pseudo = SERVER_IP + BROADCAST_IP + bytes([0, 17]) + struct.pack("!H", udp_length)
-    udp[6:8] = struct.pack("!H", checksum(pseudo + udp))
-    ip_length = 20 + udp_length
-    ip = bytearray(
-        struct.pack(
-            "!BBHHHBBH4s4s",
-            0x45,
-            0,
-            ip_length,
-            1,
-            0x4000,
-            64,
-            17,
-            0,
-            SERVER_IP,
-            BROADCAST_IP,
-        )
+    return build_udp_ipv4_frame(
+        SERVER_MAC, BROADCAST_MAC, SERVER_IP, BROADCAST_IP, 67, 68, payload
     )
-    ip[10:12] = struct.pack("!H", checksum(ip))
-    return bytes([255] * 6) + SERVER_MAC + b"\x08\x00" + ip + udp
-
-
-def checksum(data: bytes | bytearray) -> int:
-    if len(data) % 2:
-        data += b"\0"
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return (~total) & 0xFFFF
-
-
-def send_frame(connection: socket.socket, frame: bytes) -> None:
-    connection.sendall(struct.pack("!I", len(frame)) + frame)
 
 
 if __name__ == "__main__":

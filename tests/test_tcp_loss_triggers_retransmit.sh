@@ -7,59 +7,26 @@ prepare_test_disk tests/fixtures/tcp_handshake.rs
 build_kernel
 
 out=$(mktemp /tmp/mini-os-test-tcp-loss.XXXXXX)
-qemu_log="${out}.qemu"
 peer_log="${out}.peer"
-socket_path="${out}.sock"
-qemu_pid=""
-peer_pid=""
+PEER_SOCKET_PATH="${out}.sock"
+trap cleanup_x86_qemu_bg EXIT INT TERM
 
-cleanup() {
-    if [ -n "$qemu_pid" ] && kill -0 "$qemu_pid" 2>/dev/null; then
-        kill "$qemu_pid" 2>/dev/null || true
-        wait "$qemu_pid" 2>/dev/null || true
-    fi
-    if [ -n "$peer_pid" ] && kill -0 "$peer_pid" 2>/dev/null; then
-        kill "$peer_pid" 2>/dev/null || true
-        wait "$peer_pid" 2>/dev/null || true
-    fi
-    rm -f "$socket_path"
-}
-trap cleanup EXIT INT TERM
+python3 "$TESTS_DIR/support/tcp_loss_peer.py" "$PEER_SOCKET_PATH" >"$peer_log" 2>&1 &
+PEER_BG_PID=$!
 
-python3 "$TESTS_DIR/support/tcp_loss_peer.py" "$socket_path" >"$peer_log" 2>&1 &
-peer_pid=$!
-
-i=0
-while [ "$i" -lt 100 ] && [ ! -S "$socket_path" ]; do
-    sleep 0.02
-    i=$((i + 1))
-done
-if [ ! -S "$socket_path" ]; then
+if ! wait_for_socket "$PEER_SOCKET_PATH"; then
     echo "[tcp-loss] FAIL; external peer did not start; log left at $peer_log" >&2
     exit 1
 fi
 
-(
-    cd "$REPO_ROOT"
-    "$TIMEOUT_CMD" "$QEMU_TIMEOUT" qemu-system-x86_64 \
-        -drive format=raw,file="$KERNEL" \
-        -drive file="$DISK_IMG",format=raw,if=none,id=drv0 \
-        -device virtio-blk-pci,drive=drv0 \
-        -netdev stream,id=n0,server=off,addr.type=unix,addr.path="$socket_path" \
-        -device virtio-net-pci,netdev=n0,disable-legacy=on,disable-modern=off \
-        -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-        -display none \
-        -serial "file:$out" \
-        -no-reboot
-) >"$qemu_log" 2>&1 &
-qemu_pid=$!
+start_x86_qemu_bg "$out" "stream,id=n0,server=off,addr.type=unix,addr.path=$PEER_SOCKET_PATH"
 
-wait "$qemu_pid"
+wait "$QEMU_BG_PID"
 exit_code=$?
-qemu_pid=""
-wait "$peer_pid"
+QEMU_BG_PID=""
+wait "$PEER_BG_PID"
 peer_exit=$?
-peer_pid=""
+PEER_BG_PID=""
 
 if qemu_exit_was_success "$exit_code" \
     && [ "$peer_exit" -eq 0 ] \
@@ -67,12 +34,13 @@ if qemu_exit_was_success "$exit_code" \
     && grep -Fq "[tcp-client] response arrived after retransmit" "$out"; then
     echo "[tcp-loss] PASS"
     trap - EXIT INT TERM
-    cleanup
-    rm -f "$out" "$qemu_log" "$peer_log"
+    cleanup_x86_qemu_bg
+    rm -f "$out" "$peer_log"
     exit 0
 fi
 
-cat "$qemu_log" >>"$out"
+trap - EXIT INT TERM
+cleanup_x86_qemu_bg
 cat "$peer_log" >>"$out"
 echo "[tcp-loss] FAIL; log left at $out" >&2
 exit 1

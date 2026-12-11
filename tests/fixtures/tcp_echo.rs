@@ -1,15 +1,9 @@
 #![no_std]
 #![no_main]
 
-const AF_INET: u64 = 2;
-const SOCK_STREAM: u64 = 1;
-const SYS_READ: u64 = 0;
-const SYS_WRITE: u64 = 1;
-const SYS_CLOSE: u64 = 3;
-const SYS_SOCKET: u64 = 41;
-const SYS_BIND: u64 = 49;
-const SYS_LISTEN: u64 = 50;
-const SYS_ACCEPT: u64 = 43;
+#[allow(dead_code)]
+mod x86_common;
+use x86_common::*;
 
 #[no_mangle]
 pub extern "C" fn _start() -> ! {
@@ -17,8 +11,8 @@ pub extern "C" fn _start() -> ! {
     if listener == u64::MAX {
         exit(10);
     }
-    let address = sockaddr(8080);
-    if syscall3(SYS_BIND, listener, address.as_ptr() as u64, 16) != 0 {
+    let address = SockAddrIn::new(8080, [0; 4]);
+    if syscall3(SYS_BIND, listener, &address as *const _ as u64, 16) != 0 {
         exit(11);
     }
     if syscall2(SYS_LISTEN, listener, 4) != 0 {
@@ -62,53 +56,4 @@ pub extern "C" fn _start() -> ! {
     let _ = syscall1(SYS_CLOSE, listener);
     log(b"[tcp-echo] peer FIN acknowledged; server FIN sent\n");
     exit(0)
-}
-
-fn sockaddr(port: u16) -> [u8; 16] {
-    let mut value = [0u8; 16];
-    value[0..2].copy_from_slice(&(AF_INET as u16).to_ne_bytes());
-    value[2..4].copy_from_slice(&port.to_be_bytes());
-    value
-}
-
-fn syscall1(n: u64, a: u64) -> u64 {
-    let result;
-    unsafe {
-        core::arch::asm!("syscall", in("rax") n, inlateout("rdi") a => _,
-            lateout("rax") result, lateout("rcx") _, lateout("r11") _)
-    }
-    result
-}
-
-fn syscall2(n: u64, a: u64, b: u64) -> u64 {
-    let result;
-    unsafe {
-        core::arch::asm!("syscall", in("rax") n, inlateout("rdi") a => _,
-            inlateout("rsi") b => _,
-            lateout("rax") result, lateout("rcx") _, lateout("r11") _)
-    }
-    result
-}
-
-fn syscall3(n: u64, a: u64, b: u64, c: u64) -> u64 {
-    let result;
-    unsafe {
-        core::arch::asm!("syscall", in("rax") n, inlateout("rdi") a => _,
-            inlateout("rsi") b => _, inlateout("rdx") c => _,
-            lateout("rax") result, lateout("rcx") _, lateout("r11") _)
-    }
-    result
-}
-
-fn log(message: &[u8]) {
-    let _ = syscall3(SYS_WRITE, 1, message.as_ptr() as u64, message.len() as u64);
-}
-
-fn exit(code: u64) -> ! {
-    unsafe { core::arch::asm!("syscall", in("rax") 60u64, in("rdi") code, options(noreturn)) }
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    exit(99)
 }
