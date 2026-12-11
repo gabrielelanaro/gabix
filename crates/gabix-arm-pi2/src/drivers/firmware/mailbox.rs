@@ -3,7 +3,7 @@
 //! the request and writes its reply into that same buffer.
 //! Format: raspberrypi/firmware wiki, "Mailbox property interface".
 
-use core::arch::asm;
+use gabix_armv7::memory::{data_cache_lines, CacheOp};
 
 const BASE: usize = 0x3f00_b880;
 const READ: usize = 0x00;
@@ -29,18 +29,17 @@ const RESOURCE_ID_WORD: usize = 5;
 const VALUE_WORD: usize = 6;
 const RAM_ADDRESS_MASK: u32 = 0x3fff_ffff;
 const VIDEOCORE_BUS_ALIAS: u32 = 0xc000_0000;
-// Iteration bound, not a duration: each attempt polls a device register.
-const POLL_LIMIT: usize = 10_000_000;
+const MAILBOX_TIMEOUT_US: u32 = 1_000_000;
 
 // Firmware requires 16-byte alignment; 64 also isolates our cache maintenance
-// from adjacent objects. Only the first 32 bytes belong to the wire message.
+// from adjacent objects.
 #[repr(C, align(64))]
-struct PropertyMessage([u32; 8]);
+struct PropertyMessage([u32; 16]);
 
-static mut MESSAGE: PropertyMessage = PropertyMessage([0; 8]);
+static mut MESSAGE: PropertyMessage = PropertyMessage([0; 16]);
 
 /// # Safety
-/// The Pi mailbox registers must be mapped. Serialize requests: both operations share MESSAGE.
+/// The Pi mailbox registers must be mapped. Serialize requests: callers share MESSAGE.
 pub unsafe fn power_on_usb() -> Option<()> {
     let returned_state = exchange_id_value(
         SET_POWER_STATE,
@@ -51,7 +50,7 @@ pub unsafe fn power_on_usb() -> Option<()> {
 }
 
 /// Firmware owns the EMMC source clock. Query it before calculating SD dividers.
-/// Caller must serialize requests with power_on_usb: both share MESSAGE.
+/// Caller must serialize requests with other mailbox operations: all share MESSAGE.
 pub(crate) unsafe fn emmc_clock_rate() -> Option<u32> {
     const GET_CLOCK_RATE: u32 = 0x0003_0002;
     const EMMC_CLOCK: u32 = 1;
@@ -63,8 +62,7 @@ pub(crate) unsafe fn emmc_clock_rate() -> Option<u32> {
 // Both supported tags exchange an ID and one value. Keep the wire offsets
 // visible here so the response checks can be read against the request layout.
 unsafe fn exchange_id_value(tag: u32, id: u32, value: u32) -> Option<u32> {
-    let message = &mut *core::ptr::addr_of_mut!(MESSAGE);
-    message.0 = [
+    let mut words = [
         MESSAGE_BYTES,
         PROCESS_REQUEST,
         tag,
@@ -74,57 +72,49 @@ unsafe fn exchange_id_value(tag: u32, id: u32, value: u32) -> Option<u32> {
         value,
         END_TAG,
     ];
-    let address = bus_address(core::ptr::addr_of!(MESSAGE) as u32);
-    // Alignment leaves the low four address bits free for the channel number.
-    let request = address | PROPERTY_CHANNEL;
+    property_call(&mut words, VALUE_BYTES)?;
+    (words[RESOURCE_ID_WORD] == id).then_some(words[VALUE_WORD])
+}
+
+/// Exchange a single-tag property message with firmware and copy the reply back into `words`.
+/// # Safety
+/// The Pi mailbox registers must be mapped and callers must serialize access to `MESSAGE`.
+pub unsafe fn property_call(words: &mut [u32], response_bytes: u32) -> Option<()> {
+    let message = &mut *core::ptr::addr_of_mut!(MESSAGE);
+    if words.len() > message.0.len() {
+        return None;
+    }
+    message.0[..words.len()].copy_from_slice(words);
+    let ptr = core::ptr::addr_of!(MESSAGE).cast::<u8>();
+    let request = bus_address(ptr as u32) | PROPERTY_CHANNEL;
 
     // Publish the RAM request before notifying firmware through the mailbox.
-    clean_invalidate_message();
-    wait_until(|| read32(STATUS) & STATUS_FULL == 0)?;
+    data_cache_lines(ptr, core::mem::size_of::<PropertyMessage>(), CacheOp::CleanInvalidate);
+    if !crate::drivers::timer::bcm2835_system::wait_until_us(MAILBOX_TIMEOUT_US, || {
+        read32(STATUS) & STATUS_FULL == 0
+    }) {
+        return None;
+    }
     write32(WRITE, request);
-    for _ in 0..POLL_LIMIT {
-        if read32(STATUS) & STATUS_EMPTY != 0 {
-            core::hint::spin_loop();
-            continue;
-        }
-        // Accept the reply identifying this buffer and property channel.
-        // Reads remove mailbox entries; unmatched replies are discarded.
-        if read32(READ) == request {
-            // Discard the CPU's cached request before reading firmware's reply.
-            invalidate_message();
-            return (message.0[BUFFER_RESPONSE_WORD] == RESPONSE_SUCCESS
-                && message.0[TAG_RESPONSE_WORD] == (RESPONSE_SUCCESS | VALUE_BYTES)
-                && message.0[RESOURCE_ID_WORD] == id)
-                .then_some(message.0[VALUE_WORD]);
-        }
+    if !crate::drivers::timer::bcm2835_system::wait_until_us(MAILBOX_TIMEOUT_US, || {
+        read32(STATUS) & STATUS_EMPTY == 0 && read32(READ) == request
+    }) {
+        return None;
     }
-    None
+    // Discard the CPU's cached request before reading firmware's reply.
+    data_cache_lines(ptr, core::mem::size_of::<PropertyMessage>(), CacheOp::Invalidate);
+    if message.0[BUFFER_RESPONSE_WORD] != RESPONSE_SUCCESS
+        || message.0[TAG_RESPONSE_WORD] != (RESPONSE_SUCCESS | response_bytes)
+    {
+        return None;
+    }
+    words.copy_from_slice(&message.0[..words.len()]);
+    Some(())
 }
 
-unsafe fn clean_invalidate_message() {
-    let address = core::ptr::addr_of!(MESSAGE) as u32;
-    asm!("mcr p15, 0, {address}, c7, c14, 1", address = in(reg) address);
-    asm!("dsb sy");
-}
-
-unsafe fn invalidate_message() {
-    let address = core::ptr::addr_of!(MESSAGE) as u32;
-    asm!("mcr p15, 0, {address}, c7, c6, 1", address = in(reg) address);
-    asm!("dsb sy");
-}
-
-const fn bus_address(address: u32) -> u32 {
+/// Convert a low-RAM physical address to the uncached VideoCore DMA bus alias.
+pub const fn bus_address(address: u32) -> u32 {
     (address & RAM_ADDRESS_MASK) | VIDEOCORE_BUS_ALIAS
-}
-
-unsafe fn wait_until(mut condition: impl FnMut() -> bool) -> Option<()> {
-    for _ in 0..POLL_LIMIT {
-        if condition() {
-            return Some(());
-        }
-        core::hint::spin_loop();
-    }
-    None
 }
 
 unsafe fn read32(offset: usize) -> u32 {

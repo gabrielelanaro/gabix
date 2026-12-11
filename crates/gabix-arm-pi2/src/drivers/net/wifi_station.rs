@@ -30,7 +30,6 @@ const EAPOL_ETHERTYPE: [u8; 2] = [0x88, 0x8e];
 // EAPOL header (4 bytes) + descriptor type (1 byte), then key-information flags.
 const EAPOL_KEY_INFORMATION: core::ops::Range<usize> = 5..7;
 const PAIRWISE_MESSAGE_1_FLAGS: [u8; 2] = [0, 0x8a];
-const SYSTEM_TIMER_LOW: *const u32 = 0x3f00_3004 as *const u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
@@ -293,112 +292,78 @@ impl WifiEthernet {
             return Ok(());
         }
         let mut reply = [0u8; 1024];
-        match &mut self.phase {
-            Phase::Securing { ap, supplicant, .. } => {
-                let ap_address = ap.address;
-                let response = match supplicant.receive(packet, &mut reply) {
-                    Ok(response) => response,
+        let (ap_address, response, established) = match &mut self.phase {
+            Phase::Securing { ap, supplicant, .. } | Phase::Online { ap, supplicant, .. } => {
+                match supplicant.receive(packet, &mut reply) {
+                    Ok(response) => (ap.address, response, supplicant.established()),
                     Err(error) => {
                         self.event = Some(Event::Rejected(error));
                         return Ok(());
                     }
-                };
-                let mut new_link = None;
-                if let Some(keys) = response.install {
-                    let pairwise = keys.pairwise.ok_or(Error::Configuration)?;
-                    self.radio.install_key(CcmpKey::Pairwise {
-                        peer: ap_address,
-                        key: &pairwise,
-                    })?;
-                    new_link = Some(
-                        CcmpLink::new(
-                            self.radio.mac_address(),
-                            ap_address,
-                            keys.group_id,
-                            keys.group_receive_counter,
-                        )
-                        .ok_or(Error::Configuration)?,
-                    );
-                    self.radio.install_key(CcmpKey::Group {
-                        id: keys.group_id,
-                        key: &keys.group,
-                    })?;
                 }
-                let established = supplicant.established();
-                transmit_eapol(
-                    &mut self.radio,
-                    &mut self.sequence,
+            }
+            _ => return Ok(()),
+        };
+        let mut new_link = None;
+        if let Some(keys) = response.install {
+            if let Some(pairwise) = keys.pairwise {
+                self.radio.install_key(CcmpKey::Pairwise {
+                    peer: ap_address,
+                    key: &pairwise,
+                })?;
+                let built = CcmpLink::new(
+                    self.radio.mac_address(),
                     ap_address,
-                    &reply[..response.length],
-                )?;
-                if established {
-                    let link = new_link.ok_or(Error::Configuration)?;
-                    if let Phase::Securing { ap, supplicant, .. } =
-                        core::mem::replace(&mut self.phase, Phase::Backoff { entered: 0 })
-                    {
-                        self.transition(Phase::Online {
-                            ap,
-                            supplicant,
-                            link,
-                            last_beacon: clock(),
-                        });
-                    }
-                }
-            }
-            Phase::Online {
-                ap,
-                supplicant,
-                link,
-                ..
-            } => {
-                let ap_address = ap.address;
-                let response = match supplicant.receive(packet, &mut reply) {
-                    Ok(response) => response,
-                    Err(error) => {
-                        self.event = Some(Event::Rejected(error));
-                        return Ok(());
-                    }
-                };
-                if let Some(keys) = response.install {
-                    if let Some(pairwise) = keys.pairwise {
-                        self.radio.install_key(CcmpKey::Pairwise {
-                            peer: ap_address,
-                            key: &pairwise,
-                        })?;
-                        *link = CcmpLink::new(
-                            self.radio.mac_address(),
-                            ap_address,
-                            keys.group_id,
-                            keys.group_receive_counter,
-                        )
-                        .ok_or(Error::Configuration)?;
-                    } else {
-                        link.install_group(keys.group_id, keys.group_receive_counter)
-                            .ok_or(Error::Configuration)?;
-                        self.event = Some(Event::GroupKeyUpdated);
-                    }
-                    self.radio.install_key(CcmpKey::Group {
-                        id: keys.group_id,
-                        key: &keys.group,
-                    })?;
-                }
-                if encrypted {
-                    let mut ethernet = [0u8; 1100];
-                    ethernet[..6].copy_from_slice(&ap_address);
-                    ethernet[6..12].copy_from_slice(&self.radio.mac_address());
-                    ethernet[12..14].copy_from_slice(&EAPOL_ETHERTYPE);
-                    ethernet[14..14 + response.length].copy_from_slice(&reply[..response.length]);
-                    transmit_encrypted(&mut self.radio, link, &ethernet[..14 + response.length])?;
+                    keys.group_id,
+                    keys.group_receive_counter,
+                )
+                .ok_or(Error::Configuration)?;
+                if let Phase::Online { link, .. } = &mut self.phase {
+                    *link = built;
                 } else {
-                    transmit_eapol(
-                        &mut self.radio,
-                        &mut self.sequence,
-                        ap_address,
-                        &reply[..response.length],
-                    )?;
+                    new_link = Some(built);
                 }
+            } else if let Phase::Online { link, .. } = &mut self.phase {
+                link.install_group(keys.group_id, keys.group_receive_counter)
+                    .ok_or(Error::Configuration)?;
+                self.event = Some(Event::GroupKeyUpdated);
+            } else {
+                return Err(Error::Configuration);
             }
-            _ => {}
+            self.radio.install_key(CcmpKey::Group {
+                id: keys.group_id,
+                key: &keys.group,
+            })?;
+        }
+        if encrypted {
+            if let Phase::Online { link, .. } = &mut self.phase {
+                let mut ethernet = [0u8; 1100];
+                ethernet[..6].copy_from_slice(&ap_address);
+                ethernet[6..12].copy_from_slice(&self.radio.mac_address());
+                ethernet[12..14].copy_from_slice(&EAPOL_ETHERTYPE);
+                ethernet[14..14 + response.length].copy_from_slice(&reply[..response.length]);
+                transmit_encrypted(&mut self.radio, link, &ethernet[..14 + response.length])?;
+            }
+        } else {
+            transmit_eapol(
+                &mut self.radio,
+                &mut self.sequence,
+                ap_address,
+                &reply[..response.length],
+            )?;
+        }
+        if established && matches!(self.phase, Phase::Securing { .. }) {
+            let link = new_link.ok_or(Error::Configuration)?;
+            if let Phase::Securing { ap, supplicant, .. } =
+                core::mem::replace(&mut self.phase, Phase::Backoff { entered: 0 })
+            {
+                self.transition(Phase::Online {
+                    ap,
+                    supplicant,
+                    link,
+                    last_beacon: clock(),
+                });
+            }
         }
         Ok(())
     }
@@ -562,5 +527,5 @@ fn transmit_encrypted(
     radio.transmit(&frame[..length])
 }
 fn clock() -> u32 {
-    unsafe { core::ptr::read_volatile(SYSTEM_TIMER_LOW) }
+    crate::drivers::timer::now_us()
 }

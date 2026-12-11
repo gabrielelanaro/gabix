@@ -27,16 +27,7 @@ pub fn arm_deadman(seconds: u32) {
     // counting down. It supports explicit reset(), but not a deadman timer.
     if cfg!(target_vendor = "qemu") { return; }
     let ticks = seconds.saturating_mul(WATCHDOG_TICKS_PER_SECOND) & WATCHDOG_TICKS_MASK;
-    unsafe {
-        // Load the countdown before selecting full-board reset on expiry.
-        write_volatile(WATCHDOG, REGISTER_WRITE_KEY | ticks);
-        let control = read_volatile(RESET_CONTROL);
-        write_volatile(
-            RESET_CONTROL,
-            REGISTER_WRITE_KEY | (control & !RESET_CONFIG_BITS) | FULL_RESET,
-        );
-        asm!("dsb sy", options(nostack, preserves_flags));
-    }
+    unsafe { start_countdown(ticks); }
 }
 
 /// Cancel watchdog-triggered reset after the protected operation succeeds.
@@ -50,13 +41,7 @@ pub fn stop_deadman() {
 /// Ask the BCM2836 power manager to reset the board through its watchdog.
 pub fn reset() -> ! {
     unsafe {
-        write_volatile(WATCHDOG, REGISTER_WRITE_KEY | REBOOT_DELAY_TICKS);
-        let control = read_volatile(RESET_CONTROL);
-        write_volatile(
-            RESET_CONTROL,
-            REGISTER_WRITE_KEY | (control & !RESET_CONFIG_BITS) | FULL_RESET,
-        );
-        asm!("dsb sy", options(nostack, preserves_flags));
+        start_countdown(REBOOT_DELAY_TICKS);
         loop {
             asm!("wfe", options(nomem, nostack, preserves_flags));
         }
@@ -66,4 +51,15 @@ pub fn reset() -> ! {
 /// Raw PM_RSTS value; callers retain the register bits without guessing a cause.
 pub fn status() -> u32 {
     unsafe { read_volatile(RESET_STATUS) }
+}
+
+unsafe fn start_countdown(ticks: u32) {
+    // Load the countdown before selecting full-board reset on expiry.
+    write_volatile(WATCHDOG, REGISTER_WRITE_KEY | ticks);
+    let control = read_volatile(RESET_CONTROL);
+    write_volatile(
+        RESET_CONTROL,
+        REGISTER_WRITE_KEY | (control & !RESET_CONFIG_BITS) | FULL_RESET,
+    );
+    asm!("dsb sy", options(nostack, preserves_flags));
 }

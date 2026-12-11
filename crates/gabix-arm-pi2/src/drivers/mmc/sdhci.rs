@@ -3,6 +3,7 @@
 //! report progress; SIGNAL_ENABLE stays zero, so this path does not use IRQs.
 //! Register/command references: Linux drivers/mmc/host/sdhci.h and include/linux/mmc/{sd,mmc}.h.
 
+use crate::drivers::timer::bcm2835_system::{now_us, wait_until_us};
 use gabix_kernel::device::{BlockDevice, BlockError, WritableBlockDevice};
 
 mod card_command {
@@ -56,7 +57,6 @@ const CARD_READY_FOR_DATA: u32 = 1 << 8;
 const CARD_STATE_SHIFT: u32 = 9;
 const CARD_STATE_MASK: u32 = 0xf;
 const CARD_STATE_TRANSFER: u32 = 4;
-const SYSTEM_TIMER_LOW: *const u32 = 0x3f00_3004 as *const u32;
 
 const BASE: usize = 0x3f30_0000;
 const BLOCK_SIZE: usize = 0x04;
@@ -153,7 +153,7 @@ impl WritableBlockDevice for SdCard {
 
             // CMD13 confirms the card finished programming and returned to
             // transfer state before we report success to the caller.
-            let started = microseconds();
+            let started = now_us();
             loop {
                 start_command(
                     card_command::SEND_STATUS,
@@ -170,7 +170,7 @@ impl WritableBlockDevice for SdCard {
                 if ready_for_data && transfer_state {
                     return Ok(());
                 }
-                if microseconds().wrapping_sub(started) >= IO_TIMEOUT_US {
+                if now_us().wrapping_sub(started) >= IO_TIMEOUT_US {
                     return Err(BlockError::Timeout);
                 }
                 wait_data_idle()?;
@@ -341,14 +341,11 @@ fn check_card_status(status: u32) -> Result<(), BlockError> {
 }
 
 unsafe fn wait_data_idle() -> Result<(), BlockError> {
-    let started = microseconds();
-    while read32(PRESENT_STATE) & (COMMAND_INHIBIT | DATA_INHIBIT) != 0 {
-        if microseconds().wrapping_sub(started) >= IO_TIMEOUT_US {
-            return Err(BlockError::Timeout);
-        }
-        core::hint::spin_loop();
-    }
-    Ok(())
+    wait_until_us(IO_TIMEOUT_US, || {
+        read32(PRESENT_STATE) & (COMMAND_INHIBIT | DATA_INHIBIT) == 0
+    })
+    .then_some(())
+    .ok_or(BlockError::Timeout)
 }
 
 unsafe fn command(index: u16, argument: u32, flags: u16) -> Option<u32> {
@@ -370,7 +367,7 @@ unsafe fn wait_interrupt(mask: u32) -> Option<()> {
 /// Poll latched status despite the register's interrupt name. A written one
 /// acknowledges that status bit; no CPU interrupt handler participates here.
 unsafe fn wait_interrupt_result(mask: u32) -> Result<(), BlockError> {
-    let started = microseconds();
+    let started = now_us();
     loop {
         let status = read32(INTERRUPT_STATUS);
         if status & INTERRUPT_ERROR != 0 {
@@ -381,7 +378,7 @@ unsafe fn wait_interrupt_result(mask: u32) -> Result<(), BlockError> {
             write32(INTERRUPT_STATUS, mask);
             return Ok(());
         }
-        if microseconds().wrapping_sub(started) >= IO_TIMEOUT_US {
+        if now_us().wrapping_sub(started) >= IO_TIMEOUT_US {
             return Err(BlockError::Timeout);
         }
         core::hint::spin_loop();
@@ -411,19 +408,8 @@ unsafe fn set_clock(source_hz: u32, maximum_hz: u32) -> Option<()> {
 }
 
 /// Busy-poll a register condition until it succeeds or one second elapses.
-unsafe fn wait_until(mut condition: impl FnMut() -> bool) -> Option<()> {
-    let started = microseconds();
-    while !condition() {
-        if microseconds().wrapping_sub(started) >= IO_TIMEOUT_US {
-            return None;
-        }
-        core::hint::spin_loop();
-    }
-    Some(())
-}
-
-unsafe fn microseconds() -> u32 {
-    core::ptr::read_volatile(SYSTEM_TIMER_LOW)
+unsafe fn wait_until(condition: impl FnMut() -> bool) -> Option<()> {
+    wait_until_us(IO_TIMEOUT_US, condition).then_some(())
 }
 
 unsafe fn start_single_block(index: u16, argument: u32, transfer_mode: u16) {

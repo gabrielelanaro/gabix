@@ -1,12 +1,12 @@
 //! BCM2835-family hardware random-number generator.
 //! Register contract: Linux drivers/char/hw_random/bcm2835-rng.c.
+use crate::drivers::timer::now_us;
 use core::ptr::{read_volatile, write_volatile};
 
 const BASE: usize = 0x3f10_4000;
 const CONTROL: usize = BASE;
 const STATUS: usize = BASE + 4;
 const DATA: usize = BASE + 8;
-const SYSTEM_TIMER_LOW: *const u32 = 0x3f00_3004 as *const u32;
 
 const GENERATOR_ENABLED: u32 = 1;
 const WARMUP_SAMPLES: u32 = 0x40000;
@@ -25,13 +25,13 @@ pub fn nonce() -> Option<[u8; NONCE_BYTES]> {
             write_volatile(CONTROL as *mut u32, GENERATOR_ENABLED);
         }
         // One deadline covers all eight words, including the initial warm-up.
-        let start = read_volatile(SYSTEM_TIMER_LOW);
+        let start = now_us();
         let mut bytes = [0u8; NONCE_BYTES];
         for chunk in bytes.chunks_exact_mut(DATA_WORD_BYTES) {
             // STATUS bits 31:24 count unread 32-bit words in the hardware FIFO.
             // Poll until DATA has a word to consume.
             while read_volatile(STATUS as *const u32) >> AVAILABLE_WORDS_SHIFT == 0 {
-                if read_volatile(SYSTEM_TIMER_LOW).wrapping_sub(start) > NONCE_TIMEOUT_US {
+                if now_us().wrapping_sub(start) > NONCE_TIMEOUT_US {
                     return None;
                 }
                 core::hint::spin_loop();

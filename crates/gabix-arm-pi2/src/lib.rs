@@ -5,6 +5,9 @@
 pub mod drivers {
     pub mod firmware;
     pub mod serial;
+    pub mod timer {
+        pub mod bcm2835_system;
+    }
     pub mod mmc {
         pub mod sdhci;
     }

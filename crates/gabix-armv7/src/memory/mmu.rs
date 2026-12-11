@@ -262,12 +262,61 @@ pub(crate) fn process_range_is_valid(address: u32, length: u32) -> bool {
             .is_some_and(|end| end <= PROCESS_END)
 }
 
+/// ARMv7 Cortex-A7 data-cache line maintenance operation.
+#[derive(Clone, Copy)]
+pub enum CacheOp {
+    Clean,
+    Invalidate,
+    CleanInvalidate,
+}
+
+/// Perform CP15 data-cache maintenance over every 64-byte line covering `[start, start + length)`.
+/// # Safety
+/// The memory range must be mapped and not concurrently mutated by DMA during an invalidate.
+pub unsafe fn data_cache_lines(start: *const u8, length: usize, op: CacheOp) {
+    const LINE_BYTES: usize = 64;
+    let mut line = start as usize & !(LINE_BYTES - 1);
+    let end = (start as usize)
+        .saturating_add(length)
+        .saturating_add(LINE_BYTES - 1)
+        & !(LINE_BYTES - 1);
+    while line < end {
+        match op {
+            CacheOp::Clean => {
+                asm!("mcr p15, 0, {a}, c7, c10, 1", a = in(reg) line as u32);
+            }
+            CacheOp::Invalidate => {
+                asm!("mcr p15, 0, {a}, c7, c6, 1", a = in(reg) line as u32);
+            }
+            CacheOp::CleanInvalidate => {
+                asm!("mcr p15, 0, {a}, c7, c14, 1", a = in(reg) line as u32);
+            }
+        }
+        line += LINE_BYTES;
+    }
+    asm!("dsb sy");
+}
+
 /// User code was written through its noncacheable user mapping. Invalidate
 /// instruction-cache entries before executing it (including reused VA entries).
 /// Safety: caller must finish writing code and exclude concurrent execution.
 /// This does not clean a dirty data-cache alias of the code.
 pub(crate) unsafe fn synchronize_process_code() {
-    asm!("dsb sy", "mcr p15, 0, {zero}, c7, c5, 0", "dsb sy", "isb", zero = in(reg) 0u32);
+    invalidate_instruction_cache();
+}
+
+/// Invalidate all instruction-cache entries after writing executable code.
+/// # Safety
+/// Caller must finish writing code and exclude concurrent execution.
+pub unsafe fn invalidate_instruction_cache() {
+    asm!(
+        "dsb sy",
+        "mcr p15, 0, {zero}, c7, c5, 0",
+        "mcr p15, 0, {zero}, c7, c5, 6",
+        "dsb sy",
+        "isb",
+        zero = in(reg) 0u32
+    );
 }
 
 

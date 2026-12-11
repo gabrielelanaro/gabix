@@ -7,7 +7,9 @@ use core::arch::asm;
 use core::convert::Infallible;
 use core::fmt;
 use core::panic::PanicInfo;
-use gabix_arm_pi2::drivers::{mmc::sdhci, serial as pi_serial, watchdog::bcm2835 as reset};
+use gabix_arm_pi2::drivers::{
+    mmc::sdhci, serial as pi_serial, timer::bcm2835_system::now_us, watchdog::bcm2835 as reset,
+};
 use gabix_kernel::boot_record::{
     find_partition, update_crc, BootHandoff, BootRecord, KernelCopy, HANDOFF_ADDRESS,
 };
@@ -136,14 +138,14 @@ fn load_kernel(
         return Err(BootError::ImageTooLarge);
     }
     // The loader reserves KERNEL_LOAD_CAPACITY_BYTES bytes at KERNEL_LOAD_ADDRESS for this image.
-    let started = timer_low();
+    let started = now_us();
     let destination = unsafe {
         core::slice::from_raw_parts_mut(KERNEL_LOAD_ADDRESS as *mut u8, slot.copy.image_bytes as usize)
     };
     copy_kernel_to_ram(card, slot, destination, watchdog, log)?;
     // Complete ordinary RAM stores before reading back the bytes we'll execute.
     unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
-    let check_started = timer_low();
+    let check_started = now_us();
     let mut crc = !0;
     for chunk in destination.chunks(16 * 1024) {
         watchdog.refresh();
@@ -151,7 +153,7 @@ fn load_kernel(
     }
     let actual = !crc;
     log.info(format_args!("SD load + RAM verification: {} bytes in {} us (RAM CRC {} us)",
-        destination.len(), timer_low().wrapping_sub(started), timer_low().wrapping_sub(check_started)));
+        destination.len(), now_us().wrapping_sub(started), now_us().wrapping_sub(check_started)));
     let expected = slot.copy.image_crc32;
     if actual != expected {
         return Err(BootError::ImageChecksum { expected, actual });
@@ -177,7 +179,7 @@ fn copy_kernel_to_ram(
         "Loading {size} bytes from slot {} (first sector {start})",
         slot.index
     ));
-    let started = timer_low();
+    let started = now_us();
     let mut read_us = 0u64;
     let mut copy_us = 0u64;
     for offset in (0..size).step_by(SECTOR_BYTES as usize) {
@@ -188,11 +190,11 @@ fn copy_kernel_to_ram(
         if offset == 0 {
             log.info(format_args!("Reading first kernel sector {lba}"));
         }
-        let before_read = timer_low();
+        let before_read = now_us();
         let sector = card
             .read_sector(lba)
             .map_err(|error| BootError::ImageRead { lba, error })?;
-        read_us += u64::from(timer_low().wrapping_sub(before_read));
+        read_us += u64::from(now_us().wrapping_sub(before_read));
         if offset == 0 {
             log.info(format_args!(
                 "First kernel sector read; copying to RAM"
@@ -200,15 +202,15 @@ fn copy_kernel_to_ram(
         }
         let count = (size - offset).min(SECTOR_BYTES) as usize;
         let image_bytes = &sector[..count];
-        let before_copy = timer_low();
+        let before_copy = now_us();
         destination[offset as usize..][..count].copy_from_slice(image_bytes);
-        copy_us += u64::from(timer_low().wrapping_sub(before_copy));
+        copy_us += u64::from(now_us().wrapping_sub(before_copy));
         let copied = offset + count as u32;
         if offset == 0 || copied.is_multiple_of(PROGRESS_BYTES) || copied == size {
             log.info(format_args!("Copied {copied}/{size} kernel bytes"));
         }
     }
-    let total_us = timer_low().wrapping_sub(started);
+    let total_us = now_us().wrapping_sub(started);
     log.info(format_args!(
         "SD copy: {size} bytes in {total_us} us (read {read_us} us, copy {copy_us} us)"
     ));
@@ -334,7 +336,9 @@ fn handle_event(uart: &mut impl serial::Write, event: UploadEvent) {
             uart.write(b"\r\nHANDOFF LENGTH ");
             write_hex32(uart, offset + 1);
             uart.write(b"\r\nHANDOFF FIRST WORD ");
-            write_hex32(uart, unsafe { read32(KERNEL_LOAD_ADDRESS) });
+            write_hex32(uart, unsafe {
+                core::ptr::read_volatile(KERNEL_LOAD_ADDRESS as *const u32)
+            });
             uart.write(b"\r\nHANDOFF SCTLR ");
             write_hex32(uart, read_sctlr());
             uart.write(b"\r\nHANDOFF CPSR ");
@@ -375,15 +379,11 @@ fn write_kernel_byte(offset: u32, byte: u8) {
 
 fn call_development_kernel() {
     unsafe {
+        // RAM was written with D-cache off. Synchronize instruction fetch
+        // on both SD and UART paths, including a re-upload to the same address.
+        gabix_armv7::memory::invalidate_instruction_cache();
         asm!(
-            // RAM was written with D-cache off. Synchronize instruction fetch
-            // on both SD and UART paths, including a re-upload to the same address.
-            "dsb sy",
-            "mcr p15, 0, {zero}, c7, c5, 0",
-            "dsb sy",
-            "isb",
             "blx {entry}",
-            zero = in(reg) 0u32,
             entry = in(reg) KERNEL_LOAD_ADDRESS,
             clobber_abi("C"),
         );
@@ -416,12 +416,14 @@ fn read_cpsr() -> u32 {
 
 // The Pi system timer sets the upload deadline. A queued byte wins at the deadline.
 fn read_with_timeout(uart: &mut impl serial::Read, timeout_microseconds: u32) -> Option<u8> {
-    let started = timer_low();
+    let started = gabix_arm_pi2::drivers::timer::bcm2835_system::now_us();
     loop {
         if let Some(byte) = uart.poll_byte() {
             return Some(byte);
         }
-        if timer_low().wrapping_sub(started) >= timeout_microseconds {
+        if gabix_arm_pi2::drivers::timer::bcm2835_system::now_us().wrapping_sub(started)
+            >= timeout_microseconds
+        {
             return None;
         }
         core::hint::spin_loop();
@@ -434,15 +436,6 @@ fn write_hex32(uart: &mut impl serial::Write, value: u32) {
     for shift in (0..8).rev() {
         uart.write(&[HEX[((value >> (shift * 4)) & 0xf) as usize]]);
     }
-}
-
-fn timer_low() -> u32 {
-    const SYSTEM_TIMER_LOW: usize = 0x3f00_3004;
-    unsafe { read32(SYSTEM_TIMER_LOW) }
-}
-
-unsafe fn read32(address: usize) -> u32 {
-    core::ptr::read_volatile(address as *const u32)
 }
 
 // The loader uses fixed buffers. Reject heap allocations.

@@ -1,6 +1,9 @@
 //! Synchronous 64x64 VC4 triangle rendering for the Pi 2B.
-use core::arch::{asm, global_asm};
+use core::arch::global_asm;
 use core::ptr::{addr_of, addr_of_mut, read_volatile, write_volatile};
+use gabix_arm_pi2::drivers::firmware::{bus_address, property_call};
+use gabix_arm_pi2::drivers::timer::bcm2835_system::wait_until_us;
+use gabix_armv7::memory::{data_cache_lines, CacheOp};
 
 global_asm!(include_str!("v3d_lists.S"));
 extern "C" {
@@ -21,17 +24,18 @@ extern "C" {
     static mut fragment_color: u32;
 }
 
-const MAILBOX: usize = 0x3f00_b880;
 const V3D: usize = 0x3fc0_0000;
 const IDENT0: usize = 0;
 const BINNING: usize = 0;
 const RENDERING: usize = 1;
 const EXPECTED_ID: u32 = 0x02443356;
+const TIMEOUT_US: u32 = 1_000_000;
 pub const FRAME_BYTES: usize = 64 * 64 * 4;
+pub type Triangle = [[i16; 2]; 3];
 
 #[repr(align(64))]
-struct Message([u32; 16]);
-static mut MESSAGE: Message = Message([0; 16]);
+struct DmaControlBlock([u32; 8]);
+static mut DMA_BLOCK: DmaControlBlock = DmaControlBlock([0; 8]);
 
 /// Called by the single foreground SVC after validating the destination.
 pub(crate) unsafe fn triangle(output: *mut u8, background: u32, foreground: u32, points: Triangle) -> i32 {
@@ -54,15 +58,15 @@ pub(crate) unsafe fn triangle(output: *mut u8, background: u32, foreground: u32,
     clear.write_unaligned(background);
     clear.add(1).write_unaligned(background);
     addr_of_mut!(fragment_color).write(foreground);
-    cache(
-        addr_of!(gpu_data) as usize,
-        addr_of!(gpu_data_end) as usize,
-        false,
+    data_cache_lines(
+        addr_of!(gpu_data),
+        addr_of!(gpu_data_end) as usize - addr_of!(gpu_data) as usize,
+        CacheOp::CleanInvalidate,
     );
-    cache(
-        addr_of!(gpu_work) as usize,
-        addr_of!(gpu_work_end) as usize,
-        false,
+    data_cache_lines(
+        addr_of!(gpu_work),
+        addr_of!(gpu_work_end) as usize - addr_of!(gpu_work) as usize,
+        CacheOp::CleanInvalidate,
     );
     write(V3D + 0x504, 0); // Allocate VPM to graphics shaders
     if let Err(error) = publish_shader() {
@@ -76,14 +80,11 @@ pub(crate) unsafe fn triangle(output: *mut u8, background: u32, foreground: u32,
     if !submit(RENDERING, addr_of!(render_list), addr_of!(render_end)) {
         return stop_stalled_job(-21);
     }
-    cache(
-        addr_of!(pixels) as usize,
-        addr_of!(pixels) as usize + FRAME_BYTES,
-        true,
-    );
+    data_cache_lines(addr_of!(pixels).cast::<u8>(), FRAME_BYTES, CacheOp::Invalidate);
     core::ptr::copy_nonoverlapping(addr_of!(pixels).cast::<u8>(), output, FRAME_BYTES);
     FRAME_BYTES as i32
 }
+
 // Stop DMA before allowing another render. If the power manager also
 // stalls, the already-armed board watchdog resets the Pi.
 unsafe fn stop_stalled_job(error: i32) -> i32 {
@@ -94,14 +95,16 @@ unsafe fn stop_stalled_job(error: i32) -> i32 {
     }
     error
 }
+
 unsafe fn set_v3d_power(on: bool) -> Result<(), i32> {
     if on && v3d_ready() {
         return Ok(());
     }
     // Firmware domain identifiers are one-based. Linux DT index 10 is V3D.
-    let reply = property(&[32, 0, 0x00038030, 8, 0, 11, on as u32, 0], 8)?;
-    if read_volatile(reply.add(6)) != on as u32
-        || !wait(|| {
+    let mut words = [32, 0, 0x00038030, 8, 0, 11, on as u32, 0];
+    property_call(&mut words, 8).ok_or(-12)?;
+    if words[6] != on as u32
+        || !wait_until_us(TIMEOUT_US, || {
             if on {
                 v3d_ready()
             } else {
@@ -113,6 +116,7 @@ unsafe fn set_v3d_power(on: bool) -> Result<(), i32> {
     }
     Ok(())
 }
+
 // The ARM publishes the source through the direct alias. Write the executable
 // copy through the same VideoCore cache alias the QPU uses for instructions.
 // On this Pi, changing the source through the direct alias alone allowed the
@@ -128,26 +132,26 @@ unsafe fn publish_shader() -> Result<(), i32> {
     const RESET: u32 = 1 << 31;
     const WAIT_FOR_WRITES: u32 = 1 << 28;
     const COPY: u32 = (1 << 8) | (1 << 4) | (1 << 3); // SRC_INC, DEST_INC, WAIT_RESP
-    let reply = property(&[28, 0, 0x00060001, 4, 0, 0, 0], 4)?;
-    if read_volatile(reply.add(5)) & CHANNEL_BIT == 0 || read(CS) & ACTIVE != 0 {
+    let mut words = [28, 0, 0x00060001, 4, 0, 0, 0];
+    property_call(&mut words, 4).ok_or(-12)?;
+    if words[5] & CHANNEL_BIT == 0 || read(CS) & ACTIVE != 0 {
         return Err(-30);
     }
     let enabled = read(ENABLE);
     write(ENABLE, enabled | CHANNEL_BIT);
     write(CS, RESET);
-    if !wait(|| read(CS) & RESET == 0) {
+    if !wait_until_us(TIMEOUT_US, || read(CS) & RESET == 0) {
         if enabled & CHANNEL_BIT == 0 {
             write(ENABLE, read(ENABLE) & !CHANNEL_BIT);
         }
         return Err(-31);
     }
-    // Reuse the aligned mailbox buffer after firmware has returned ownership.
-    let block = addr_of_mut!(MESSAGE.0).cast::<u32>();
+    let block = addr_of_mut!(DMA_BLOCK.0);
     let start = addr_of!(fragment_code);
     let size = addr_of!(fragment_end) as usize - start as usize;
-    let words = [
+    *block = [
         COPY,
-        bus(start),
+        bus_address(start as u32),
         addr_of!(shader_storage) as u32 | 0x40000000,
         size as u32,
         0,
@@ -155,11 +159,10 @@ unsafe fn publish_shader() -> Result<(), i32> {
         0,
         0,
     ];
-    core::ptr::copy_nonoverlapping(words.as_ptr(), block, words.len());
-    cache(block as usize, block as usize + 64, false);
-    write(CS + 4, bus(block.cast()));
+    data_cache_lines(block.cast::<u8>(), core::mem::size_of::<DmaControlBlock>(), CacheOp::CleanInvalidate);
+    write(CS + 4, bus_address(block as u32));
     write(CS, WAIT_FOR_WRITES | ACTIVE);
-    if !wait(|| read(CS) & ACTIVE == 0) {
+    if !wait_until_us(TIMEOUT_US, || read(CS) & ACTIVE == 0) {
         // The watchdog recovers ownership if the DMA controller is wedged.
         loop {
             core::hint::spin_loop();
@@ -176,46 +179,13 @@ unsafe fn publish_shader() -> Result<(), i32> {
     Ok(())
 }
 
-unsafe fn property(words: &[u32], response_bytes: u32) -> Result<*mut u32, i32> {
-    let message = addr_of_mut!(MESSAGE.0).cast::<u32>();
-    core::ptr::copy_nonoverlapping(words.as_ptr(), message, words.len());
-    let address = message as usize;
-    cache(address, address + 64, false);
-    if !wait(|| read(MAILBOX + 0x38) & (1 << 31) == 0) {
-        return Err(-10);
-    }
-    let request = bus(message.cast()) | 8;
-    write(MAILBOX + 0x20, request);
-    if !wait(|| read(MAILBOX + 0x18) & (1 << 30) == 0 && read(MAILBOX) == request) {
-        return Err(-11);
-    }
-    cache(address, address + 64, true);
-    if read_volatile(message.add(1)) != 0x80000000
-        || read_volatile(message.add(4)) != (0x80000000 | response_bytes)
-    {
-        return Err(-12);
-    }
-    Ok(message)
-}
-
 // Start a control thread and wait for its flush or completed-frame counter.
 unsafe fn submit(thread: usize, start: *const u8, end: *const u8) -> bool {
     let counter = V3D + 0x134 + thread * 4;
     let previous = read(counter);
-    write(V3D + 0x110 + thread * 4, bus(start));
-    write(V3D + 0x108 + thread * 4, bus(end));
-    wait(|| read(counter) != previous)
-}
-
-unsafe fn wait(mut done: impl FnMut() -> bool) -> bool {
-    let counter = 0x3f003004;
-    let start = read(counter);
-    while !done() {
-        if read(counter).wrapping_sub(start) > 1_000_000 {
-            return false;
-        }
-    }
-    true
+    write(V3D + 0x110 + thread * 4, bus_address(start as u32));
+    write(V3D + 0x108 + thread * 4, bus_address(end as u32));
+    wait_until_us(TIMEOUT_US, || read(counter) != previous)
 }
 
 // Reset released, clock busy and both AXI bridges accepting transactions.
@@ -232,23 +202,4 @@ unsafe fn read(address: usize) -> u32 {
 
 unsafe fn write(address: usize, value: u32) {
     write_volatile(address as *mut u32, value);
-}
-
-fn bus(address: *const u8) -> u32 {
-    address as u32 | 0xc0000000
-}
-
-pub type Triangle = [[i16; 2]; 3];
-
-// All ranges are cache-line isolated. The CPU hands dirty data to the device
-// before submission and discards cached GPU output before readback.
-unsafe fn cache(start: usize, end: usize, invalidate_only: bool) {
-    for address in ((start & !31)..end).step_by(32) {
-        if invalidate_only {
-            asm!("mcr p15, 0, {a}, c7, c6, 1", a=in(reg) address);
-        } else {
-            asm!("mcr p15, 0, {a}, c7, c14, 1", a=in(reg) address);
-        }
-    }
-    asm!("dsb sy");
 }

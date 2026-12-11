@@ -20,6 +20,7 @@
  */
 
 use super::usb::{BulkDevice, BulkOutput, dwc2::Dwc2, UsbDevice};
+use crate::drivers::timer::delay_us;
 
 mod calibration;
 mod tables;
@@ -581,15 +582,7 @@ impl Rtl8188cu {
         // 2. Ask any running firmware to stop its processor. Preserve the
         // existing bounded wait and final explicit processor-disable write.
         if self.read8(fw::CONTROL)? & fw::DOWNLOAD_READY as u8 != 0 {
-            self.write8(fw::CONTROL, 0)?;
-            self.write8(fw::SELF_RESET_REGISTER, fw::SELF_RESET_REQUEST)?;
-            for _ in 0..fw::RESET_ATTEMPTS {
-                if self.read16(fw::SYSTEM_FUNCTIONS)? & fw::PROCESSOR_ENABLED == 0 {
-                    break;
-                }
-                delay_us(fw::RESET_POLL_US);
-            }
-            self.clear_bits16(fw::SYSTEM_FUNCTIONS, fw::PROCESSOR_ENABLED)?;
+            self.reset_mcu()?;
         }
 
         // 3. Apply the reference digital reset, stop clocks, and isolate the
@@ -930,19 +923,7 @@ impl Rtl8188cu {
         if self.read8(fw::CONTROL)? & fw::RUNNING_FROM_RAM != 0 {
             // A USB reset can leave the radio MCU running. Hold it in reset
             // before replacing its program, then release it after verification.
-            self.write8(fw::CONTROL, 0)?;
-            self.write8(fw::SELF_RESET_REGISTER, fw::SELF_RESET_REQUEST)?; // Ask the running 8051 to reset itself.
-            let mut reset = false;
-            for _ in 0..fw::RESET_ATTEMPTS {
-                if self.read16(fw::SYSTEM_FUNCTIONS)? & fw::PROCESSOR_ENABLED == 0 {
-                    reset = true;
-                    break;
-                }
-                delay_us(fw::RESET_POLL_US);
-            }
-            if !reset {
-                self.clear_bits16(fw::SYSTEM_FUNCTIONS, fw::PROCESSOR_ENABLED)?;
-            }
+            self.reset_mcu()?;
         }
         self.phase = "firmware download enable";
         let value = self.read8(fw::CONTROL)?;
@@ -973,44 +954,15 @@ impl Rtl8188cu {
                 } else {
                     1
                 };
-                self.write(
-                    fw::WRITE_WINDOW + offset as u16,
-                    &bytes[offset..offset + length],
-                )?;
-                let mut readback = [0u8; fw::USB_BLOCK_BYTES];
                 let address = fw::WRITE_WINDOW + offset as u16;
-                let received = unsafe {
-                    self.usb.control_read(
-                        self.device,
-                        USB_VENDOR_DEVICE_READ,
-                        REALTEK_REGISTER_REQUEST,
-                        address,
-                        UNUSED_REQUEST_INDEX,
-                        &mut readback[..length],
-                    )
-                };
-                if received != Some(length) {
-                    return Err(Error::UsbRead(
-                        address,
-                        received,
-                        self.usb.channel_status(),
-                        self.phase,
-                    ));
-                }
+                self.write(address, &bytes[offset..offset + length])?;
+                let mut readback = [0u8; fw::USB_BLOCK_BYTES];
+                self.read_slice(address, &mut readback[..length])?;
                 for index in 0..length {
                     if readback[index] != bytes[offset + index] {
                         delay_us(fw::READBACK_RETRY_US);
                         let mut repeated = [0u8; fw::USB_BLOCK_BYTES];
-                        let _ = unsafe {
-                            self.usb.control_read(
-                                self.device,
-                                USB_VENDOR_DEVICE_READ,
-                                REALTEK_REGISTER_REQUEST,
-                                address,
-                                UNUSED_REQUEST_INDEX,
-                                &mut repeated[..length],
-                            )
-                        };
+                        let _ = self.read_slice(address, &mut repeated[..length]);
                         return Err(Error::FirmwareReadback {
                             page: page as u8,
                             status: self.read32(fw::CONTROL)?,
@@ -1052,6 +1004,18 @@ impl Rtl8188cu {
             BitState::Set,
             fw::READY_POLL_US,
         )
+    }
+
+    fn reset_mcu(&mut self) -> Result<(), Error> {
+        self.write8(fw::CONTROL, 0)?;
+        self.write8(fw::SELF_RESET_REGISTER, fw::SELF_RESET_REQUEST)?;
+        for _ in 0..fw::RESET_ATTEMPTS {
+            if self.read16(fw::SYSTEM_FUNCTIONS)? & fw::PROCESSOR_ENABLED == 0 {
+                break;
+            }
+            delay_us(fw::RESET_POLL_US);
+        }
+        self.clear_bits16(fw::SYSTEM_FUNCTIONS, fw::PROCESSOR_ENABLED)
     }
     fn read8(&mut self, register: u16) -> Result<u8, Error> {
         Ok(self.read::<1>(register)?[0])
@@ -1399,6 +1363,11 @@ impl Rtl8188cu {
     /// an eight-byte SETUP request, then receives the register bytes into RAM.
     fn read<const N: usize>(&mut self, register: u16) -> Result<[u8; N], Error> {
         let mut bytes = [0; N];
+        self.read_slice(register, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn read_slice(&mut self, register: u16, out: &mut [u8]) -> Result<(), Error> {
         let received = unsafe {
             self.usb.control_read(
                 self.device,
@@ -1406,10 +1375,10 @@ impl Rtl8188cu {
                 REALTEK_REGISTER_REQUEST,
                 register,
                 UNUSED_REQUEST_INDEX,
-                &mut bytes,
+                out,
             )
         };
-        if received != Some(N) {
+        if received != Some(out.len()) {
             return Err(Error::UsbRead(
                 register,
                 received,
@@ -1417,7 +1386,7 @@ impl Rtl8188cu {
                 self.phase,
             ));
         }
-        Ok(bytes)
+        Ok(())
     }
 
     fn write8(&mut self, register: u16, value: u8) -> Result<(), Error> {
@@ -1572,13 +1541,5 @@ impl Rtl8188cu {
             return Err(Error::Configuration);
         }
         Ok(())
-    }
-}
-
-fn delay_us(microseconds: u32) {
-    let timer = 0x3f003004 as *const u32;
-    let start = unsafe { core::ptr::read_volatile(timer) };
-    while unsafe { core::ptr::read_volatile(timer) }.wrapping_sub(start) < microseconds {
-        core::hint::spin_loop();
     }
 }

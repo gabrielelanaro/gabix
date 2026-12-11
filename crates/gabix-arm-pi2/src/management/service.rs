@@ -225,9 +225,13 @@ impl Receiver {
             && &packet[..4] == WIRE_MAGIC
             && word(packet, wire_field::OPERATION) == AUTH_CHALLENGE
         {
-            reply[..20].copy_from_slice(packet);
-            reply[4..8].copy_from_slice(&(AUTH_CHALLENGE | REPLY_OPERATION_BIT).to_le_bytes());
-            reply[16..20].fill(0);
+            write_reply_header(
+                reply,
+                AUTH_CHALLENGE,
+                word(packet, wire_field::SESSION),
+                word(packet, wire_field::ARGUMENT),
+                0,
+            );
             let (boot_number, sequence) = self.authentication.challenge();
             reply[20..28].copy_from_slice(&boot_number.to_le_bytes());
             reply[28..36].copy_from_slice(&sequence.to_le_bytes());
@@ -268,24 +272,25 @@ impl Receiver {
         if crate::user_program::managed_execution::running()
             && !matches!(operation, STATUS | READ_LOG | REBOOT | crate::user_program::managed_execution::RESULT)
         {
-            reply[..HEADER_LEN].copy_from_slice(&packet[..HEADER_LEN]);
-            reply[4..8].copy_from_slice(&(operation | REPLY_OPERATION_BIT).to_le_bytes());
-            reply[16..20].copy_from_slice(&ORDER.to_le_bytes());
+            write_reply_header(reply, operation, session, argument, ORDER);
             return Some(HEADER_LEN);
         }
         let data = &packet[HEADER_LEN..];
-        let result = self.handle_storage_command(
-            peer,
-            StorageCommand { operation, session, argument, value, data },
-            reply,
-        );
-
         let result = match crate::user_program::managed_execution::command(
-            operation, session, argument, value, data, &mut reply[HEADER_LEN..],
+            operation,
+            session,
+            argument,
+            value,
+            data,
+            &mut reply[HEADER_LEN..],
         ) {
             Some(Ok(length)) => (OK, length),
-            Some(Err(error)) => (error, result.1),
-            None => result,
+            Some(Err(error)) => (error, 0),
+            None => self.handle_storage_command(
+                peer,
+                StorageCommand { operation, session, argument, value, data },
+                reply,
+            ),
         };
         let (status, reply_data_len) = result;
         if status != OK {
@@ -305,15 +310,7 @@ impl Receiver {
         if status == IO_ERROR {
             self.storage = Storage::Failed;
         }
-        reply[..4].copy_from_slice(WIRE_MAGIC);
-        for (offset, value) in [
-            (wire_field::OPERATION, operation | REPLY_OPERATION_BIT),
-            (wire_field::SESSION, session),
-            (wire_field::ARGUMENT, argument),
-            (wire_field::VALUE_OR_STATUS, status),
-        ] {
-            reply[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        }
+        write_reply_header(reply, operation, session, argument, status);
         Some(HEADER_LEN + reply_data_len)
     }
 
@@ -510,7 +507,7 @@ impl Storage {
     }
 
     fn open(&mut self, owner: TransferOwner, reply: &mut [u8; 532]) -> (u32, usize) {
-        match self {
+        let (length, expected_crc) = match self {
             Self::Staged { length, expected_crc } => {
                 let (length, expected_crc) = (*length, *expected_crc);
                 *self = Self::Verified(Transfer {
@@ -519,18 +516,17 @@ impl Storage {
                     length,
                     expected_crc,
                 });
-                reply[20..24].copy_from_slice(&length.to_le_bytes());
-                reply[24..28].copy_from_slice(&expected_crc.to_le_bytes());
-                (OK, 8)
+                (length, expected_crc)
             }
             Self::Verified(transfer) => {
                 transfer.owner = owner;
-                reply[20..24].copy_from_slice(&transfer.length.to_le_bytes());
-                reply[24..28].copy_from_slice(&transfer.expected_crc.to_le_bytes());
-                (OK, 8)
+                (transfer.length, transfer.expected_crc)
             }
-            Self::Empty | Self::Receiving { .. } | Self::Failed => (INVALID, 0),
-        }
+            Self::Empty | Self::Receiving { .. } | Self::Failed => return (INVALID, 0),
+        };
+        reply[20..24].copy_from_slice(&length.to_le_bytes());
+        reply[24..28].copy_from_slice(&expected_crc.to_le_bytes());
+        (OK, 8)
     }
 
     fn begin_transfer(
@@ -685,6 +681,9 @@ fn store_data(
     value: u32,
     data: &[u8],
 ) -> u32 {
+    if argument < *next {
+        return verify_data_retry(transfer, card, argument, value, data);
+    }
     if !matches_data_chunk(transfer, argument, value, data) {
         return CHECKSUM;
     }
@@ -692,9 +691,6 @@ fn store_data(
         return ORDER;
     }
     let lba = transfer.target.data_sector() + argument as u64 / SECTOR_BYTES as u64;
-    if argument < *next {
-        return verify_stored_sector(card, lba, data);
-    }
     // Pad the final partial sector with zeroes and verify the whole sector
     // before advancing the next offset.
     if !staging::write_verified(card, lba, data) {
@@ -729,6 +725,24 @@ fn verify_stored_sector(card: &mut SharedCard, lba: u64, data: &[u8]) -> u32 {
         Ok(stored) if stored[..data.len()] == *data => OK,
         Ok(_) => CHECKSUM,
         Err(_) => IO_ERROR,
+    }
+}
+
+fn write_reply_header(
+    reply: &mut [u8],
+    operation: u32,
+    session: u32,
+    argument: u32,
+    status: u32,
+) {
+    reply[..4].copy_from_slice(WIRE_MAGIC);
+    for (offset, field_value) in [
+        (wire_field::OPERATION, operation | REPLY_OPERATION_BIT),
+        (wire_field::SESSION, session),
+        (wire_field::ARGUMENT, argument),
+        (wire_field::VALUE_OR_STATUS, status),
+    ] {
+        reply[offset..offset + 4].copy_from_slice(&field_value.to_le_bytes());
     }
 }
 

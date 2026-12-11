@@ -3,12 +3,16 @@
 //! channel status until the controller releases the buffer. Global USB IRQ
 //! signaling stays disabled; status-register bits still record transfer events.
 
-#[cfg(not(target_vendor = "qemu"))]
-use core::arch::asm;
 use super::*;
+use crate::drivers::timer::delay_us;
+#[cfg(not(target_vendor = "qemu"))]
+use crate::drivers::timer::wait_until_us;
+#[cfg(not(target_vendor = "qemu"))]
+use gabix_arm_pi2::drivers::firmware::bus_address;
+#[cfg(not(target_vendor = "qemu"))]
+use gabix_armv7::memory::{data_cache_lines, CacheOp};
 
 const BASE: usize = 0x3f98_0000;
-const SYSTEM_TIMER_LOW: *const u32 = 0x3f00_3004 as *const u32;
 
 // Register names follow the controller manual: G* are global core registers,
 // H* are host registers, and HC* configure/status one host channel.
@@ -119,8 +123,6 @@ enum RetryPolicy {
     // Incoming bulk polling returns when the device has no packet available.
     ReturnOnNak,
 }
-#[cfg(not(target_vendor = "qemu"))]
-const DATA_CACHE_LINE_SIZE: usize = 64;
 const ROOT_POWER_SETTLE_US: u32 = 100_000;
 const ROOT_RESET_HOLD_US: u32 = 50_000;
 const ROOT_RESET_RECOVERY_US: u32 = 20_000;
@@ -137,8 +139,6 @@ mod hardware_setup {
     pub(super) const FIFO_DEPTH_SHIFT: u32 = 16;
     pub(super) const FIFO_REGION_WORDS: u32 = 1024;
     pub(super) const FIFO_REGION_COUNT: u32 = 3;
-    pub(super) const RAM_ADDRESS_MASK: u32 = 0x3fff_ffff;
-    pub(super) const VIDEOCORE_BUS_ALIAS: u32 = 0xc000_0000;
 }
 
 #[repr(C, align(64))]
@@ -180,9 +180,10 @@ impl Dwc2 {
 
         write32(HPRT, port_value() | PORT_POWER);
         #[cfg(not(target_vendor = "qemu"))]
-        wait_for_us(hardware_setup::CONNECTION_TIMEOUT_US, || {
+        wait_until_us(hardware_setup::CONNECTION_TIMEOUT_US, || {
             read32(HPRT) & PORT_CONNECTED != 0
-        })?;
+        })
+        .then_some(())?;
         #[cfg(target_vendor = "qemu")]
         if port_value() & PORT_CONNECTED == 0 {
             return None;
@@ -813,13 +814,13 @@ unsafe fn prepare_dma_buffer(_: *const u8, _: usize, _: bool) {}
 #[cfg(not(target_vendor = "qemu"))]
 unsafe fn prepare_dma_buffer(buffer: *const u8, length: usize, direction_in: bool) {
     if length != 0 {
-        cache_lines(
+        data_cache_lines(
             buffer,
             length,
             if direction_in {
-                CacheOperation::CleanInvalidate
+                CacheOp::CleanInvalidate
             } else {
-                CacheOperation::Clean
+                CacheOp::Clean
             },
         );
     }
@@ -831,48 +832,8 @@ unsafe fn complete_dma_buffer(_: *const u8, _: usize, _: bool) {}
 #[cfg(not(target_vendor = "qemu"))]
 unsafe fn complete_dma_buffer(buffer: *const u8, length: usize, direction_in: bool) {
     if direction_in && length != 0 {
-        cache_lines(buffer, length, CacheOperation::Invalidate);
+        data_cache_lines(buffer, length, CacheOp::Invalidate);
     }
-}
-
-#[cfg(not(target_vendor = "qemu"))]
-#[derive(Clone, Copy)]
-enum CacheOperation {
-    Clean,
-    Invalidate,
-    CleanInvalidate,
-}
-
-#[cfg(not(target_vendor = "qemu"))]
-unsafe fn cache_lines(buffer: *const u8, length: usize, operation: CacheOperation) {
-    // Maintenance works on entire cache lines, including the partial lines
-    // at either end of the buffer. Round the start down and the end up.
-    let mut line = buffer as usize & !(DATA_CACHE_LINE_SIZE - 1);
-    let end = (buffer as usize)
-        .saturating_add(length)
-        .saturating_add(DATA_CACHE_LINE_SIZE - 1)
-        & !(DATA_CACHE_LINE_SIZE - 1);
-    while line < end {
-        match operation {
-            CacheOperation::Clean => {
-                // DCCMVAC: clean by address to the point of coherency.
-                asm!("mcr p15, 0, {address}, c7, c10, 1", address = in(reg) line as u32);
-            }
-            CacheOperation::Invalidate => {
-                // DCIMVAC: invalidate by address to the point of coherency.
-                // Cortex-A7 upgrades this to clean-and-invalidate locally;
-                // the CPU must not dirty these lines while DMA owns them.
-                asm!("mcr p15, 0, {address}, c7, c6, 1", address = in(reg) line as u32);
-            }
-            CacheOperation::CleanInvalidate => {
-                // DCCIMVAC: clean and invalidate by address.
-                asm!("mcr p15, 0, {address}, c7, c14, 1", address = in(reg) line as u32);
-            }
-        }
-        line += DATA_CACHE_LINE_SIZE;
-    }
-    // Complete the cache maintenance before subsequent memory/device access.
-    asm!("dsb sy");
 }
 
 // Reusing status bits in a port write can acknowledge changes or disable the
@@ -938,31 +899,10 @@ unsafe fn initialize_hardware() -> Option<()> {
     Some(())
 }
 
-unsafe fn delay_us(microseconds: u32) {
-    let start = core::ptr::read_volatile(SYSTEM_TIMER_LOW);
-    while core::ptr::read_volatile(SYSTEM_TIMER_LOW).wrapping_sub(start) < microseconds {
-        core::hint::spin_loop();
-    }
-}
-
-#[cfg(not(target_vendor = "qemu"))]
-unsafe fn wait_for_us(microseconds: u32, mut condition: impl FnMut() -> bool) -> Option<()> {
-    let start = core::ptr::read_volatile(SYSTEM_TIMER_LOW);
-    while core::ptr::read_volatile(SYSTEM_TIMER_LOW).wrapping_sub(start) < microseconds {
-        if condition() {
-            return Some(());
-        }
-        core::hint::spin_loop();
-    }
-    None
-}
-
 fn dma_address(buffer: *const u8) -> u32 {
     #[cfg(not(target_vendor = "qemu"))]
     {
-        // Buffers use identity-mapped low RAM. Preserve its physical offset
-        // and select the VideoCore bus alias used by this DMA controller.
-        (buffer as u32 & hardware_setup::RAM_ADDRESS_MASK) | hardware_setup::VIDEOCORE_BUS_ALIAS
+        bus_address(buffer as u32)
     }
     #[cfg(target_vendor = "qemu")]
     {
