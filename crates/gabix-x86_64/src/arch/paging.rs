@@ -13,7 +13,6 @@ use crate::println;
 use bootloader::bootinfo::BootInfo;
 use core::sync::atomic::{AtomicU64, Ordering};
 use gabix_kernel::memory::FRAME_SIZE;
-use lazy_static::lazy_static;
 use x86_64::{
     registers::control::Cr3,
     structures::paging::{
@@ -37,13 +36,8 @@ const HEAP_START: u64 = 0x4444_4444_0000;
 const HEAP_SIZE: u64 = 100 * 1024;
 
 // Mapper for the page table captured during boot; switching CR3 does not retarget it.
-//
-// Stored as `Option<...>` because `lazy_static!` can't see `BootInfo` at
-// construction time — we fill it in from `init()`. After init, callers can
-// assume it's `Some` and lock it to translate or modify mappings.
-lazy_static! {
-    static ref MAPPER: IrqMutex<Option<OffsetPageTable<'static>>> = IrqMutex::new(None);
-}
+// Populated from `init()` once `BootInfo` is available.
+static MAPPER: IrqMutex<Option<OffsetPageTable<'static>>> = IrqMutex::new(None);
 
 /// The bootloader's physical-memory offset, captured at init. Adding this
 /// to any physical address gives a virtual address we can dereference from

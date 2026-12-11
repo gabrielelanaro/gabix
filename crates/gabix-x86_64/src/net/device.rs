@@ -26,9 +26,7 @@ struct NetDevice {
     inner: Box<dyn FrameDevice>,
 }
 
-lazy_static::lazy_static! {
-    static ref NET_DEVICE: spin::Mutex<Option<NetDevice>> = spin::Mutex::new(None);
-}
+static NET_DEVICE: spin::Mutex<Option<NetDevice>> = spin::Mutex::new(None);
 
 pub(crate) fn start(device: impl FrameDevice + 'static) {
     let mac = device.mac_address();

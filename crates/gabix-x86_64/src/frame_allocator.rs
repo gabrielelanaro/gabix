@@ -3,13 +3,10 @@
 use crate::arch::interrupts::IrqMutex;
 use bootloader::bootinfo::{MemoryMap, MemoryRegionType};
 use gabix_kernel::memory::{FrameAllocator, FRAME_SIZE};
-use lazy_static::lazy_static;
 
-lazy_static! {
-    /// Global frame allocator. Locked because page-fault and task paths can
-    /// mutate it while interrupts are enabled.
-    static ref FRAMES: IrqMutex<FrameAllocator> = IrqMutex::new(FrameAllocator::empty());
-}
+/// Global frame allocator. Locked because page-fault and task paths can
+/// mutate it while interrupts are enabled.
+static FRAMES: IrqMutex<FrameAllocator> = IrqMutex::new(FrameAllocator::empty());
 
 /// Initialize once before allocating frames. Reset discards allocation history.
 /// Only Usable regions become available; their frame numbers are converted to

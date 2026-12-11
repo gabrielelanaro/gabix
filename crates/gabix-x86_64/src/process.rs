@@ -9,7 +9,6 @@ use crate::arch::interrupts::IrqMutex;
 use crate::memory::AddressSpace;
 use crate::println;
 use alloc::vec::Vec;
-use lazy_static::lazy_static;
 use x86_64::structures::paging::PhysFrame;
 
 /// Maximum bytes kept for a process name. This is a fixed kernel-side
@@ -170,13 +169,9 @@ pub(crate) fn reap_zombie_child(
     Some((pid, child.exit_status.unwrap_or(0)))
 }
 
-lazy_static! {
-    /// The kernel's one process table. Mirrors the `SCHEDULER` pattern:
-    /// an `IrqMutex` behind `lazy_static!`. The guard disables interrupts
-    /// before acquiring the spinlock and restores the previous IF state
-    /// after unlocking, so timer preemption cannot strand the lock owner.
-    static ref PROCESS_TABLE: IrqMutex<ProcessTable> = IrqMutex::new(ProcessTable::new());
-}
+/// The kernel's one process table. The guard disables interrupts before
+/// acquiring the spinlock and restores the previous IF state on drop.
+static PROCESS_TABLE: IrqMutex<ProcessTable> = IrqMutex::new(ProcessTable::new());
 
 pub(crate) fn has_child(parent: Pid, matches: impl Fn(Pid) -> bool) -> bool {
     PROCESS_TABLE

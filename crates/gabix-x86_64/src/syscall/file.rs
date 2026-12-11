@@ -30,8 +30,7 @@ pub(super) fn read(fd: u64, buffer_ptr: u64, length: u64) -> u64 {
             if let Some(count) = socket.read(output) {
                 return count as u64;
             }
-            crate::task::block_current_if(|pid| socket.register_recv_waiter(pid));
-            crate::task::yield_now();
+            crate::task::block_and_yield_if(|pid| socket.register_recv_waiter(pid));
         }
     }
 
@@ -81,8 +80,7 @@ pub(super) fn close(fd: u64) -> u64 {
                 return u64::MAX;
             }
             while !socket.is_closed() {
-                crate::task::block_current_if(|pid| socket.register_close_waiter(pid));
-                crate::task::yield_now();
+                crate::task::block_and_yield_if(|pid| socket.register_close_waiter(pid));
             }
         }
     }

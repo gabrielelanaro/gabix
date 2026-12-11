@@ -3,7 +3,7 @@
 use crate::println;
 use core::arch::naked_asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use lazy_static::lazy_static;
+use spin::Lazy;
 pub(crate) use x86_64::instructions::interrupts::{are_enabled, disable, enable, enable_and_hlt, without_interrupts};
 use x86_64::structures::idt::{
     HandlerFunc, InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode,
@@ -64,86 +64,75 @@ const PAGE_FAULT_FRAME_OFFSET: usize = PAGE_FAULT_CALL_PADDING_BYTES + INTERRUPT
 // handler still reads it unconditionally; it may itself fault if unmapped.
 const FAULT_DEMO_USER_ADDRESS: usize = 0x7000_0000;
 
-lazy_static! {
-    /// The kernel's IDT. Add handlers here as we implement them.
-    static ref IDT: InterruptDescriptorTable = {
-        let mut idt = InterruptDescriptorTable::new();
-        // IDT entries hold wrapper addresses. Each naked wrapper must
-        // implement the CPU entry/return convention and prepare the C call
-        // itself; this transmute supplies the type required by set_handler_fn.
-        let bp: HandlerFunc =
-            unsafe { core::mem::transmute(breakpoint_wrapper as unsafe extern "C" fn()) };
-        idt.breakpoint.set_handler_fn(bp);
-
-        let timer: HandlerFunc =
-            unsafe { core::mem::transmute(timer_wrapper as unsafe extern "C" fn()) };
-        idt[TIMER_VECTOR].set_handler_fn(timer);
-
-        let virtio_blk: HandlerFunc =
-            unsafe { core::mem::transmute(virtio_blk_wrapper as unsafe extern "C" fn()) };
-        idt[VIRTIO_BLK_VECTOR].set_handler_fn(virtio_blk);
-
-        let virtio_net_rx: HandlerFunc =
-            unsafe { core::mem::transmute(virtio_net_rx_wrapper as unsafe extern "C" fn()) };
-        idt[VIRTIO_NET_RX_VECTOR].set_handler_fn(virtio_net_rx);
-
-        let virtio_net_tx: HandlerFunc =
-            unsafe { core::mem::transmute(virtio_net_tx_wrapper as unsafe extern "C" fn()) };
-        idt[VIRTIO_NET_TX_VECTOR].set_handler_fn(virtio_net_tx);
-
-        // Page fault handler (vector 14). Different signature: has an
-        // error code pushed by the CPU. The wrapper extracts both the
-        // stack frame and the error code and passes them to the inner.
-        // The transmute target type must match what set_handler_fn
-        // expects: specifically PageFaultHandlerFunc (which is
-        // extern "x86-interrupt" fn(InterruptStackFrame, PageFaultErrorCode)).
-        let pf: PageFaultHandlerFunc =
-            unsafe { core::mem::transmute(page_fault_wrapper as unsafe extern "C" fn()) };
-        idt.page_fault.set_handler_fn(pf);
-
-        idt
+/// Generate a naked IRQ wrapper that saves all 15 general-purpose registers,
+/// calls `inner` with RSP 16-byte aligned (40-byte CPU frame + 120 bytes),
+/// restores all registers, and returns via `iretq`. SIMD state is not saved.
+macro_rules! irq_wrapper {
+    ($wrapper:ident, $inner:ident) => {
+        #[unsafe(naked)]
+        unsafe extern "C" fn $wrapper() {
+            naked_asm!(
+                "push rax", "push rbx", "push rcx", "push rdx", "push rsi",
+                "push rdi", "push rbp", "push r8", "push r9", "push r10",
+                "push r11", "push r12", "push r13", "push r14", "push r15",
+                "call {inner}",
+                "pop r15", "pop r14", "pop r13", "pop r12", "pop r11",
+                "pop r10", "pop r9", "pop r8", "pop rbp", "pop rdi",
+                "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
+                "iretq",
+                inner = sym $inner,
+            );
+        }
     };
 }
 
-#[unsafe(naked)]
-unsafe extern "C" fn virtio_blk_wrapper() {
-    naked_asm!(
-        "push rax", "push rbx", "push rcx", "push rdx", "push rsi",
-        "push rdi", "push rbp", "push r8", "push r9", "push r10",
-        "push r11", "push r12", "push r13", "push r14", "push r15",
-        "call {inner}",
-        "pop r15", "pop r14", "pop r13", "pop r12", "pop r11",
-        "pop r10", "pop r9", "pop r8", "pop rbp", "pop rdi",
-        "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
-        "iretq",
-        inner = sym virtio_blk_inner,
-    );
-}
+/// The kernel's IDT. Add handlers here as we implement them.
+static IDT: Lazy<InterruptDescriptorTable> = Lazy::new(|| {
+    let mut idt = InterruptDescriptorTable::new();
+    // IDT entries hold wrapper addresses. Each naked wrapper must
+    // implement the CPU entry/return convention and prepare the C call
+    // itself; this transmute supplies the type required by set_handler_fn.
+    let bp: HandlerFunc =
+        unsafe { core::mem::transmute(breakpoint_wrapper as unsafe extern "C" fn()) };
+    idt.breakpoint.set_handler_fn(bp);
+
+    let timer: HandlerFunc =
+        unsafe { core::mem::transmute(timer_wrapper as unsafe extern "C" fn()) };
+    idt[TIMER_VECTOR].set_handler_fn(timer);
+
+    let virtio_blk: HandlerFunc =
+        unsafe { core::mem::transmute(virtio_blk_wrapper as unsafe extern "C" fn()) };
+    idt[VIRTIO_BLK_VECTOR].set_handler_fn(virtio_blk);
+
+    let virtio_net_rx: HandlerFunc =
+        unsafe { core::mem::transmute(virtio_net_rx_wrapper as unsafe extern "C" fn()) };
+    idt[VIRTIO_NET_RX_VECTOR].set_handler_fn(virtio_net_rx);
+
+    let virtio_net_tx: HandlerFunc =
+        unsafe { core::mem::transmute(virtio_net_tx_wrapper as unsafe extern "C" fn()) };
+    idt[VIRTIO_NET_TX_VECTOR].set_handler_fn(virtio_net_tx);
+
+    // Page fault handler (vector 14). Different signature: has an
+    // error code pushed by the CPU. The wrapper extracts both the
+    // stack frame and the error code and passes them to the inner.
+    // The transmute target type must match what set_handler_fn
+    // expects: specifically PageFaultHandlerFunc (which is
+    // extern "x86-interrupt" fn(InterruptStackFrame, PageFaultErrorCode)).
+    let pf: PageFaultHandlerFunc =
+        unsafe { core::mem::transmute(page_fault_wrapper as unsafe extern "C" fn()) };
+    idt.page_fault.set_handler_fn(pf);
+
+    idt
+});
+
+irq_wrapper!(virtio_blk_wrapper, virtio_blk_inner);
 
 extern "C" fn virtio_blk_inner() {
     VIRTIO_BLK_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
     crate::drivers::interrupt::local_apic::end_of_interrupt();
 }
 
-/// Naked wrapper for the virtio-net RX interrupt (vector 0x30).
-///
-/// Same shape as `virtio_blk_wrapper`: save all 15 general-purpose
-/// registers, call the inner handler, restore, `iretq`. The 40-byte CPU
-/// frame plus 120 bytes of pushes leaves RSP 16-aligned for the call.
-#[unsafe(naked)]
-unsafe extern "C" fn virtio_net_rx_wrapper() {
-    naked_asm!(
-        "push rax", "push rbx", "push rcx", "push rdx", "push rsi",
-        "push rdi", "push rbp", "push r8", "push r9", "push r10",
-        "push r11", "push r12", "push r13", "push r14", "push r15",
-        "call {inner}",
-        "pop r15", "pop r14", "pop r13", "pop r12", "pop r11",
-        "pop r10", "pop r9", "pop r8", "pop rbp", "pop rdi",
-        "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
-        "iretq",
-        inner = sym virtio_net_rx_inner,
-    );
-}
+irq_wrapper!(virtio_net_rx_wrapper, virtio_net_rx_inner);
 
 /// Count the receive interrupt, wake `net::device::network_task`, and
 /// acknowledge the local APIC. The task drains the receive ring and handles
@@ -155,23 +144,7 @@ extern "C" fn virtio_net_rx_inner() {
     crate::drivers::interrupt::local_apic::end_of_interrupt();
 }
 
-/// Naked wrapper for the virtio-net TX interrupt (vector 0x31). The
-/// handler only counts and EOIs — `send_frame` re-checks the TX used
-/// ring itself after its hlt wakes, the same design as virtio-blk.
-#[unsafe(naked)]
-unsafe extern "C" fn virtio_net_tx_wrapper() {
-    naked_asm!(
-        "push rax", "push rbx", "push rcx", "push rdx", "push rsi",
-        "push rdi", "push rbp", "push r8", "push r9", "push r10",
-        "push r11", "push r12", "push r13", "push r14", "push r15",
-        "call {inner}",
-        "pop r15", "pop r14", "pop r13", "pop r12", "pop r11",
-        "pop r10", "pop r9", "pop r8", "pop rbp", "pop rdi",
-        "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
-        "iretq",
-        inner = sym virtio_net_tx_inner,
-    );
-}
+irq_wrapper!(virtio_net_tx_wrapper, virtio_net_tx_inner);
 
 extern "C" fn virtio_net_tx_inner() {
     VIRTIO_NET_TX_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
@@ -210,58 +183,7 @@ extern "C" fn breakpoint_inner(stack_frame: &InterruptStackFrame) {
     println!("EXCEPTION: BREAKPOINT\n{:#?}", stack_frame);
 }
 
-/// Naked wrapper for the timer interrupt (vector 0x20 / PIC IRQ 0).
-///
-/// Save the 15 general-purpose registers before calling the scheduler.
-/// A task switch can suspend this handler; when that task runs again, the
-/// wrapper restores its registers and IRETQ restores its CPU frame.
-///
-/// The CPU aligns the incoming stack before pushing its 40-byte frame.
-/// Our 120 bytes of register saves make RSP 16-byte aligned for CALL.
-/// SIMD/floating-point state is not saved by these wrappers.
-#[unsafe(naked)]
-unsafe extern "C" fn timer_wrapper() {
-    naked_asm!(
-        // Push all 15 general-purpose registers (in any order, as long
-        // as we pop in the reverse order below).
-        "push rax",
-        "push rbx",
-        "push rcx",
-        "push rdx",
-        "push rsi",
-        "push rdi",
-        "push rbp",
-        "push r8",
-        "push r9",
-        "push r10",
-        "push r11",
-        "push r12",
-        "push r13",
-        "push r14",
-        "push r15",
-        // RSP is now 16-aligned (40-byte CPU frame + 120 bytes of our pushes).
-        "call {inner}",
-        // Restore all 15 registers in reverse order.
-        "pop r15",
-        "pop r14",
-        "pop r13",
-        "pop r12",
-        "pop r11",
-        "pop r10",
-        "pop r9",
-        "pop r8",
-        "pop rbp",
-        "pop rdi",
-        "pop rsi",
-        "pop rdx",
-        "pop rcx",
-        "pop rbx",
-        "pop rax",
-        // iretq pops the 5-word interrupt frame the CPU pushed.
-        "iretq",
-        inner = sym timer_inner,
-    );
-}
+irq_wrapper!(timer_wrapper, timer_inner);
 
 /// The actual timer handler. Increments the tick counter, acknowledges
 /// both interrupt controllers, then preempts the current task

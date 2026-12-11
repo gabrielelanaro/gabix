@@ -8,7 +8,6 @@
 use crate::arch::interrupts::IrqMutex;
 use core::fmt;
 use gabix_kernel::serial;
-use lazy_static::lazy_static;
 use x86_64::instructions::port::Port;
 
 /// I/O port base for COM1 (the first serial port, historically the
@@ -61,8 +60,6 @@ impl SerialPort {
     }
 }
 
-lazy_static! {
-    /// Global handle to COM1. Locked because `_print` writes through it
-    /// from any context including interrupt handlers.
-    pub(crate) static ref SERIAL1: IrqMutex<SerialPort> = IrqMutex::new(SerialPort::new());
-}
+/// Global handle to COM1. Locked because `_print` writes through it
+/// from any context including interrupt handlers.
+pub(crate) static SERIAL1: IrqMutex<SerialPort> = IrqMutex::new(SerialPort::new());

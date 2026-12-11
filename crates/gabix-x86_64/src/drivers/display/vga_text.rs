@@ -10,34 +10,19 @@
 use crate::arch::interrupts::IrqMutex;
 use core::fmt;
 use core::ptr;
-use lazy_static::lazy_static;
+use spin::Lazy;
 
 const TEXT_BUFFER_ADDRESS: usize = 0xb8000;
 const REPLACEMENT_GLYPH: u8 = 0xfe; // Glyph appearance depends on the loaded font.
 const BUFFER_HEIGHT: usize = 25;
 const BUFFER_WIDTH: usize = 80;
 
-/// The standard 16-color VGA palette.
-#[allow(dead_code)]
+/// VGA palette indices used by the text console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 enum Color {
     Black = 0,
-    Blue = 1,
-    Green = 2,
-    Cyan = 3,
-    Red = 4,
-    Magenta = 5,
-    Brown = 6,
-    LightGray = 7,
-    DarkGray = 8,
-    LightBlue = 9,
-    LightGreen = 10,
-    LightCyan = 11,
-    LightRed = 12,
-    Pink = 13,
     Yellow = 14,
-    White = 15,
 }
 
 /// A foreground + background color pair, packed into one byte
@@ -155,18 +140,15 @@ impl Writer {
     }
 }
 
-// `lazy_static!` defers construction to first use. This sidesteps the const
-// evaluator's strict provenance check (you can't safely create a `&mut Buffer`
-// from a raw integer address in const context).
-lazy_static! {
-    /// Global writer, guarded by a spinlock. Any code in the kernel can
-    /// `WRITER.lock()` to print atomically.
-    pub(crate) static ref WRITER: IrqMutex<Writer> = IrqMutex::new(Writer {
+/// Global writer, guarded by a spinlock. Any code in the kernel can
+/// `WRITER.lock()` to print atomically.
+pub(crate) static WRITER: Lazy<IrqMutex<Writer>> = Lazy::new(|| {
+    IrqMutex::new(Writer {
         column_position: 0,
         color_code: ColorCode::new(Color::Yellow, Color::Black),
         buffer: unsafe { &mut *(TEXT_BUFFER_ADDRESS as *mut Buffer) },
-    });
-}
+    })
+});
 
 /// Hidden helper used by the `print!` and `println!` macros.
 /// Locks the global WRITER and forwards the format args.

@@ -5,8 +5,8 @@ pub(crate) use lifecycle::{
     WaitTarget,
 };
 pub(crate) use scheduler::{
-    block, block_current, block_current_if, current_pid, init_main, spawn, spawn_fork_child, wake,
-    with_current_fd_table, yield_now, SavedCalleeSaves,
+    block, block_and_yield_if, block_current, current_pid, init_main, spawn, spawn_fork_child,
+    wake, with_current_fd_table, yield_now, SavedCalleeSaves,
 };
 
 mod lifecycle;

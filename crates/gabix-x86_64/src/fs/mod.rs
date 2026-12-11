@@ -9,9 +9,7 @@ use gabix_kernel::io::FdTable as SharedFdTable;
 pub(crate) type File = SharedFile<IrqGuard>;
 type Vfs = SharedVfs<IrqGuard>;
 
-lazy_static::lazy_static! {
-    static ref MOUNTED_VFS: IrqMutex<Option<Arc<Vfs>>> = IrqMutex::new(None);
-}
+static MOUNTED_VFS: IrqMutex<Option<Arc<Vfs>>> = IrqMutex::new(None);
 
 /// Mount the filesystem used by path-based syscalls and exec.
 pub(crate) fn mount(filesystem: impl Filesystem + Send + Sync + 'static) {
@@ -118,18 +116,21 @@ impl FdTable {
         true
     }
 
-    pub(crate) fn bound_tcp_port(&self, fd: u64) -> Option<u16> {
-        match self.table.get(usize::try_from(fd).ok()?)? {
-            OpenObject::Tcp(TcpHandle::Bound(port)) => Some(*port),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn set_tcp_listener(&mut self, fd: u64, listener: Arc<crate::net::TcpListener>) -> bool {
+    pub(crate) fn listen_tcp(
+        &mut self,
+        fd: u64,
+        listen: impl FnOnce(u16) -> Option<Arc<crate::net::TcpListener>>,
+    ) -> bool {
         let Some(fd) = usize::try_from(fd).ok() else {
             return false;
         };
         let Some(OpenObject::Tcp(handle @ TcpHandle::Bound(_))) = self.table.get_mut(fd) else {
+            return false;
+        };
+        let TcpHandle::Bound(port) = *handle else {
+            return false;
+        };
+        let Some(listener) = listen(port) else {
             return false;
         };
         *handle = TcpHandle::Listener(listener);

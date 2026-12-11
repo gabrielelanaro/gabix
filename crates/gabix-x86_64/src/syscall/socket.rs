@@ -72,10 +72,7 @@ pub(super) fn connect(fd: u64, address: u64, address_len: u64) -> u64 {
         match stream.connect_result() {
             Some(true) => return 0,
             Some(false) => return u64::MAX,
-            None => {
-                crate::task::block_current_if(|pid| stream.register_connect_waiter(pid));
-                crate::task::yield_now();
-            }
+            None => crate::task::block_and_yield_if(|pid| stream.register_connect_waiter(pid)),
         }
     }
 }
@@ -173,18 +170,7 @@ pub(super) fn recvfrom(fd: u64, buf: u64, len: u64, _flags: u64, addr: u64, addr
         if socket.is_nonblocking() {
             return EAGAIN;
         }
-        // Keep interrupts disabled from waiter publication through the
-        // context switch. Re-enabling between "Blocked" and `yield_now`
-        // lets a timer preempt this syscall on its entry stack before the
-        // deliberate switch has saved that context.
-        crate::arch::interrupts::disable();
-        let should_block =
-            crate::task::block_current_if(|pid| socket.register_waiter_if_empty(pid));
-        if should_block {
-            crate::task::yield_now();
-        } else {
-            crate::arch::interrupts::enable();
-        }
+        crate::task::block_and_yield_if(|pid| socket.register_waiter_if_empty(pid));
     }
 }
 
@@ -239,13 +225,10 @@ pub(super) fn socket(domain: u64, kind: u64, protocol: u64) -> u64 {
 }
 
 pub(super) fn listen(fd: u64, backlog: u64) -> u64 {
-    let Some(port) = crate::task::with_current_fd_table(|fdt| fdt.bound_tcp_port(fd)) else {
-        return u64::MAX;
-    };
-    let Some(listener) = net::listen_tcp(port, backlog.min(MAX_LISTEN_BACKLOG) as usize) else {
-        return u64::MAX;
-    };
-    if crate::task::with_current_fd_table(|fdt| fdt.set_tcp_listener(fd, listener)) {
+    let limit = backlog.min(MAX_LISTEN_BACKLOG) as usize;
+    if crate::task::with_current_fd_table(|fdt| {
+        fdt.listen_tcp(fd, |port| net::listen_tcp(port, limit))
+    }) {
         0
     } else {
         u64::MAX
@@ -274,8 +257,7 @@ pub(super) fn accept(fd: u64) -> u64 {
             println!("[tcp] accept fd={} -> connection fd={}", fd, accepted_fd);
             return accepted_fd;
         }
-        crate::task::block_current_if(|pid| listener.register_accept_waiter(pid));
-        crate::task::yield_now();
+        crate::task::block_and_yield_if(|pid| listener.register_accept_waiter(pid));
     }
 }
 
@@ -332,16 +314,16 @@ pub(super) fn poll(fds_ptr: u64, nfds: u64, timeout: u64) -> u64 {
     }
 
     let pollfds = unsafe { core::slice::from_raw_parts_mut(fds_ptr as *mut PollFd, nfds as usize) };
-    let sockets: Vec<Option<Arc<net::UdpSocket>>> = pollfds
-        .iter()
-        .map(|entry| {
-            if entry.fd < 0 {
-                None
-            } else {
-                crate::task::with_current_fd_table(|table| table.get_socket(entry.fd as u64))
-            }
-        })
-        .collect();
+    let sockets: Vec<Option<Arc<net::UdpSocket>>> = crate::task::with_current_fd_table(|table| {
+        pollfds
+            .iter()
+            .map(|entry| {
+                (entry.fd >= 0)
+                    .then(|| table.get_socket(entry.fd as u64))
+                    .flatten()
+            })
+            .collect()
+    });
     let pid = crate::task::current_pid();
 
     loop {

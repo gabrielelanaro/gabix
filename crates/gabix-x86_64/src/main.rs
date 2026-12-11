@@ -23,7 +23,6 @@ mod process;
 mod syscall;
 mod task;
 
-#[cfg(target_vendor = "qemu")]
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     unsafe {
@@ -31,17 +30,9 @@ fn panic(info: &PanicInfo) -> ! {
         serial::SERIAL1.force_unlock();
     }
     println!("[panic] {}", info);
+    #[cfg(target_vendor = "qemu")]
     qemu_exit::exit_qemu(qemu_exit::EXIT_FAILURE);
-}
-
-#[cfg(not(target_vendor = "qemu"))]
-#[panic_handler]
-fn panic(info: &PanicInfo) -> ! {
-    unsafe {
-        vga_buffer::WRITER.force_unlock();
-        serial::SERIAL1.force_unlock();
-    }
-    println!("[panic] {}", info);
+    #[cfg(not(target_vendor = "qemu"))]
     arch::halt()
 }
 

@@ -3,7 +3,7 @@
 //! Supplies kernel/user segment selectors and the Task State Segment (TSS).
 //! User interrupts select a kernel stack through TSS.RSP0.
 
-use lazy_static::lazy_static;
+use spin::Lazy;
 use x86_64::instructions::segmentation::{Segment, CS, DS, ES, FS, GS, SS};
 use x86_64::instructions::tables::load_tss;
 use x86_64::structures::gdt::{Descriptor, GlobalDescriptorTable, SegmentSelector};
@@ -29,34 +29,32 @@ pub(super) struct Selectors {
     tss: SegmentSelector,
 }
 
-lazy_static! {
-    /// The kernel's GDT, paired with the selectors returned when we
-    /// added each entry. We need the selectors later to reload segment
-    /// registers (CS, DS, SS) and to build iret frames for user code.
-    pub(super) static ref GDT: (GlobalDescriptorTable, Selectors) = {
-        let mut gdt = GlobalDescriptorTable::new();
-        let kernel_code = gdt.append(Descriptor::kernel_code_segment());
-        let kernel_data = gdt.append(Descriptor::kernel_data_segment());
-        // SYSRET derives SS from STAR[48:63] + 8 and CS from that value + 16,
-        // forcing user privilege (RPL=3). User data must precede user code.
-        // With STAR's base 0x10, the resulting selectors are SS=0x1b, CS=0x23.
-        let user_data = gdt.append(Descriptor::user_data_segment());
-        let user_code = gdt.append(Descriptor::user_code_segment());
-        // SAFETY: the initialized TSS stays at this address for the GDT's lifetime.
-        // Use the pointer API: the scheduler later updates RSP0 in this TSS.
-        let tss = unsafe { gdt.append(Descriptor::tss_segment_unchecked(&raw const TSS)) };
-        (
-            gdt,
-            Selectors {
-                kernel_code,
-                kernel_data,
-                user_code,
-                user_data,
-                tss,
-            },
-        )
-    };
-}
+/// The kernel's GDT, paired with the selectors returned when we
+/// added each entry. We need the selectors later to reload segment
+/// registers (CS, DS, SS) and to build iret frames for user code.
+pub(super) static GDT: Lazy<(GlobalDescriptorTable, Selectors)> = Lazy::new(|| {
+    let mut gdt = GlobalDescriptorTable::new();
+    let kernel_code = gdt.append(Descriptor::kernel_code_segment());
+    let kernel_data = gdt.append(Descriptor::kernel_data_segment());
+    // SYSRET derives SS from STAR[48:63] + 8 and CS from that value + 16,
+    // forcing user privilege (RPL=3). User data must precede user code.
+    // With STAR's base 0x10, the resulting selectors are SS=0x1b, CS=0x23.
+    let user_data = gdt.append(Descriptor::user_data_segment());
+    let user_code = gdt.append(Descriptor::user_code_segment());
+    // SAFETY: the initialized TSS stays at this address for the GDT's lifetime.
+    // Use the pointer API: the scheduler later updates RSP0 in this TSS.
+    let tss = unsafe { gdt.append(Descriptor::tss_segment_unchecked(&raw const TSS)) };
+    (
+        gdt,
+        Selectors {
+            kernel_code,
+            kernel_data,
+            user_code,
+            user_data,
+            tss,
+        },
+    )
+});
 
 /// Install our GDT, set up the TSS with the current kernel stack pointer,
 /// reload all segment registers, and load the TSS via `ltr`.
