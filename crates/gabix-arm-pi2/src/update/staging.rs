@@ -19,7 +19,7 @@ pub(crate) fn matches_checksum(
 pub(crate) fn write_verified(card: &mut SharedCard, sector: u64, data: &[u8]) -> bool {
     let mut padded = [0; 512];
     padded[..data.len()].copy_from_slice(data);
-    card.write_sector(sector, &padded).is_ok() && card.read_sector(sector) == Ok(padded)
+    card.write_sector_verified(sector, &padded) == Ok(true)
 }
 
 const HEADER_SECTOR: u64 = 8192;
@@ -96,8 +96,7 @@ pub(crate) fn persist(
     let checksum = crc32(&header[..disk_field::HEADER_CRC]);
     header[disk_field::HEADER_CRC..disk_field::HEADER_BYTES]
         .copy_from_slice(&checksum.to_le_bytes());
-    card.write_sector(HEADER_SECTOR, &header).is_ok()
-        && card.read_sector(HEADER_SECTOR) == Ok(header)
+    card.write_sector_verified(HEADER_SECTOR, &header) == Ok(true)
 }
 fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())

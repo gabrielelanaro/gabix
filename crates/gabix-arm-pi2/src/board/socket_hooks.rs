@@ -7,9 +7,8 @@ use alloc::sync::Arc;
 use gabix_armv7::interrupts::IrqGuard;
 use gabix_kernel::device::FrameDevice;
 use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_IPV4};
-use gabix_kernel::net::ipv4::{Ipv4Header, IPV4_HEADER_LEN};
-use gabix_kernel::net::stack::MAX_FRAME_LEN;
-use gabix_kernel::net::tcp::PROTOCOL_TCP;
+use gabix_kernel::net::ipv4::{Ipv4Header, IPV4_HEADER_LEN, PROTOCOL_TCP};
+use gabix_kernel::net::stack::{write_ipv4_frame, MAX_FRAME_LEN};
 use gabix_kernel::net::tcp_socket::{Outbound, TcpListener, TcpStream, TcpTable, MAX_SEND, RX_CAPACITY};
 use gabix_kernel::syscall::{
     SYS_ACCEPT, SYS_BIND, SYS_CLOSE, SYS_LISTEN, SYS_READ, SYS_SOCKET, SYS_WRITE,
@@ -20,7 +19,6 @@ const SOCK_STREAM: u32 = 1;
 const LISTENER: u32 = 3;
 const STREAM: u32 = 4;
 const ERROR: u32 = u32::MAX;
-const TCP_OFFSET: usize = ETHERNET_HEADER_LEN + IPV4_HEADER_LEN;
 
 type PiTcpListener = TcpListener<IrqGuard, ()>;
 type PiTcpStream = TcpStream<IrqGuard, ()>;
@@ -284,26 +282,18 @@ fn transmit_outbound(
     dst_mac: [u8; 6],
     outbound: &Outbound,
 ) {
-    let total = TCP_OFFSET + outbound.bytes.len();
-    if total > MAX_FRAME_LEN {
-        return;
-    }
     let mut frame = [0u8; MAX_FRAME_LEN];
-    frame[..ETHERNET_HEADER_LEN].copy_from_slice(
-        &EthernetHeader {
-            dst: dst_mac,
-            src: device.mac_address(),
-            ethertype: ETHERTYPE_IPV4,
-        }
-        .to_bytes(),
-    );
-    frame[ETHERNET_HEADER_LEN..TCP_OFFSET].copy_from_slice(&Ipv4Header::build(
-        PROTOCOL_TCP,
+    let Some(total) = write_ipv4_frame(
+        device.mac_address(),
+        dst_mac,
         local_ip,
         outbound.dst_ip,
-        outbound.bytes.len(),
-    ));
-    frame[TCP_OFFSET..total].copy_from_slice(&outbound.bytes);
+        PROTOCOL_TCP,
+        &outbound.bytes,
+        &mut frame,
+    ) else {
+        return;
+    };
     let _ = device.transmit(&frame[..total]);
 }
 

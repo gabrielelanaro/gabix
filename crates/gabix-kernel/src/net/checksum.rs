@@ -1,7 +1,24 @@
-//! Internet checksum helpers used by IPv4, ICMP, and UDP.
+//! Internet checksum helpers used by IPv4, ICMP, UDP, and TCP.
+
+const IPV4_PSEUDO_HEADER_LEN: usize = 12;
 
 pub(super) fn internet_checksum(data: &[u8]) -> u16 {
     internet_checksum_parts(&[data])
+}
+
+/// Compute the RFC 1071 checksum over an IPv4 pseudo-header and transport segment.
+pub(super) fn ipv4_transport_checksum(
+    src_ip: [u8; 4],
+    dst_ip: [u8; 4],
+    protocol: u8,
+    segment: &[u8],
+) -> u16 {
+    let mut pseudo = [0u8; IPV4_PSEUDO_HEADER_LEN];
+    pseudo[0..4].copy_from_slice(&src_ip);
+    pseudo[4..8].copy_from_slice(&dst_ip);
+    pseudo[9] = protocol;
+    pseudo[10..12].copy_from_slice(&(segment.len() as u16).to_be_bytes());
+    internet_checksum_parts(&[&pseudo, segment])
 }
 
 pub(super) fn internet_checksum_parts(parts: &[&[u8]]) -> u16 {

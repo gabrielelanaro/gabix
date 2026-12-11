@@ -24,6 +24,12 @@ pub enum BlockError {
 /// an atomic update across power loss; update protocols must provide recovery.
 pub trait WritableBlockDevice: BlockDevice {
     fn write_sector(&mut self, sector: u64, data: &[u8; 512]) -> Result<(), BlockError>;
+
+    /// Write one sector and require byte-for-byte readback.
+    fn write_sector_verified(&mut self, sector: u64, data: &[u8; 512]) -> Result<bool, BlockError> {
+        self.write_sector(sector, data)?;
+        Ok(self.read_sector(sector)? == *data)
+    }
 }
 
 /// 14-byte Ethernet header plus 1500-byte payload; excludes the hardware FCS.

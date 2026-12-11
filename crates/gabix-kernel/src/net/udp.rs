@@ -17,7 +17,6 @@ pub(crate) const ECHO_PORT: u16 = 5555;
 // Encode an actually computed zero checksum as all ones to distinguish it.
 const CHECKSUM_OMITTED: u16 = 0;
 const COMPUTED_ZERO_CHECKSUM: u16 = u16::MAX;
-const IPV4_PSEUDO_HEADER_LEN: usize = 12;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UdpHeader {
@@ -49,7 +48,12 @@ impl<'a> UdpDatagram<'a> {
             checksum: u16::from_be_bytes([bytes[6], bytes[7]]),
         };
         if header.checksum != CHECKSUM_OMITTED
-            && ipv4_checksum(src_ip, dst_ip, &bytes[..length as usize]) != 0
+            && checksum::ipv4_transport_checksum(
+                src_ip,
+                dst_ip,
+                PROTOCOL_UDP,
+                &bytes[..length as usize],
+            ) != 0
         {
             return None;
         }
@@ -78,7 +82,7 @@ pub fn write_datagram(
     out[4..6].copy_from_slice(&(length as u16).to_be_bytes());
     out[UDP_HEADER_LEN..length].copy_from_slice(payload);
 
-    let checksum = ipv4_checksum(src_ip, dst_ip, &out[..length]);
+    let checksum = checksum::ipv4_transport_checksum(src_ip, dst_ip, PROTOCOL_UDP, &out[..length]);
     out[6..8].copy_from_slice(
         &(if checksum == 0 {
             COMPUTED_ZERO_CHECKSUM
@@ -88,13 +92,4 @@ pub fn write_datagram(
         .to_be_bytes(),
     );
     Some(length)
-}
-
-fn ipv4_checksum(src_ip: [u8; 4], dst_ip: [u8; 4], udp_bytes: &[u8]) -> u16 {
-    let mut pseudo_header = [0u8; IPV4_PSEUDO_HEADER_LEN];
-    pseudo_header[0..4].copy_from_slice(&src_ip);
-    pseudo_header[4..8].copy_from_slice(&dst_ip);
-    pseudo_header[9] = PROTOCOL_UDP;
-    pseudo_header[10..12].copy_from_slice(&(udp_bytes.len() as u16).to_be_bytes());
-    checksum::internet_checksum_parts(&[&pseudo_header, udp_bytes])
 }

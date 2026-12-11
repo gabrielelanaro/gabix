@@ -211,17 +211,13 @@ impl NetworkInterface {
         payload: &[u8],
         out: &mut [u8],
     ) -> Option<usize> {
-        if payload.len() > ETHERNET_MTU - IPV4_HEADER_LEN {
-            return None;
-        }
-        let header = Ipv4Header::build(protocol, source_ip, destination_ip, payload.len());
-        let mut packet = [0u8; ETHERNET_MTU];
-        packet[..IPV4_HEADER_LEN].copy_from_slice(&header);
-        packet[IPV4_HEADER_LEN..IPV4_HEADER_LEN + payload.len()].copy_from_slice(payload);
-        self.write_ethernet(
+        write_ipv4_frame(
+            self.mac,
             destination_mac,
-            ETHERTYPE_IPV4,
-            &packet[..IPV4_HEADER_LEN + payload.len()],
+            source_ip,
+            destination_ip,
+            protocol,
+            payload,
             out,
         )
     }
@@ -233,19 +229,64 @@ impl NetworkInterface {
         payload: &[u8],
         out: &mut [u8],
     ) -> Option<usize> {
-        let length = ETHERNET_HEADER_LEN.checked_add(payload.len())?;
-        if payload.len() > ETHERNET_MTU || out.len() < length {
-            return None;
-        }
-        let header = EthernetHeader {
-            dst: destination_mac,
-            src: self.mac,
-            ethertype,
-        };
-        out[..ETHERNET_HEADER_LEN].copy_from_slice(&header.to_bytes());
-        out[ETHERNET_HEADER_LEN..length].copy_from_slice(payload);
-        Some(length)
+        write_ethernet_frame(self.mac, destination_mac, ethertype, payload, out)
     }
+}
+
+/// Write an Ethernet + IPv4 header and payload directly into `out`.
+pub fn write_ipv4_frame(
+    source_mac: [u8; 6],
+    destination_mac: [u8; 6],
+    source_ip: [u8; 4],
+    destination_ip: [u8; 4],
+    protocol: u8,
+    payload: &[u8],
+    out: &mut [u8],
+) -> Option<usize> {
+    if payload.len() > ETHERNET_MTU - IPV4_HEADER_LEN {
+        return None;
+    }
+    let header_end = ETHERNET_HEADER_LEN + IPV4_HEADER_LEN;
+    let total = header_end + payload.len();
+    if out.len() < total {
+        return None;
+    }
+    let ethernet = EthernetHeader {
+        dst: destination_mac,
+        src: source_mac,
+        ethertype: ETHERTYPE_IPV4,
+    };
+    out[..ETHERNET_HEADER_LEN].copy_from_slice(&ethernet.to_bytes());
+    out[ETHERNET_HEADER_LEN..header_end].copy_from_slice(&Ipv4Header::build(
+        protocol,
+        source_ip,
+        destination_ip,
+        payload.len(),
+    ));
+    out[header_end..total].copy_from_slice(payload);
+    Some(total)
+}
+
+/// Write an Ethernet header and payload directly into `out`.
+pub fn write_ethernet_frame(
+    source_mac: [u8; 6],
+    destination_mac: [u8; 6],
+    ethertype: u16,
+    payload: &[u8],
+    out: &mut [u8],
+) -> Option<usize> {
+    let length = ETHERNET_HEADER_LEN.checked_add(payload.len())?;
+    if payload.len() > ETHERNET_MTU || out.len() < length {
+        return None;
+    }
+    let header = EthernetHeader {
+        dst: destination_mac,
+        src: source_mac,
+        ethertype,
+    };
+    out[..ETHERNET_HEADER_LEN].copy_from_slice(&header.to_bytes());
+    out[ETHERNET_HEADER_LEN..length].copy_from_slice(payload);
+    Some(length)
 }
 
 const _: () = assert!(ARP_PACKET_LEN <= ETHERNET_MTU);

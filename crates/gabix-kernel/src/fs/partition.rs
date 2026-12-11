@@ -46,33 +46,46 @@ pub struct OffsetBlockDevice<D> {
     sectors: u64,
 }
 
+/// One primary partition entry decoded from an MBR sector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MbrEntry {
+    pub(crate) partition_type: u8,
+    pub(crate) start_sector: u64,
+    pub(crate) sector_count: u64,
+}
+
 fn primary_partition(device: &mut impl BlockDevice, partition_type: u8) -> Option<(u64, u64)> {
     let mbr = device.read_sector(MBR_SECTOR).ok()?;
+    mbr_entries(&mbr)?
+        .into_iter()
+        .find(|entry| entry.partition_type == partition_type && entry.start_sector != 0)
+        .map(|entry| (entry.start_sector, entry.sector_count))
+}
+
+/// Validate the MBR signature and decode the four primary partition entries.
+pub(crate) fn mbr_entries(mbr: &[u8; 512]) -> Option<[MbrEntry; PRIMARY_PARTITION_COUNT]> {
     if mbr[MBR_SIGNATURE_OFFSET..MBR_SIGNATURE_OFFSET + MBR_SIGNATURE.len()] != MBR_SIGNATURE {
         return None;
     }
-    for index in 0..PRIMARY_PARTITION_COUNT {
+    Some(core::array::from_fn(|index| {
         let entry = PARTITION_TABLE_OFFSET + index * PARTITION_ENTRY_LEN;
-        if mbr[entry + PARTITION_TYPE_OFFSET] != partition_type {
-            continue;
-        }
-        // The entry stores a little-endian 32-bit logical block address (LBA).
         let start = u32::from_le_bytes(
             mbr[entry + PARTITION_START_OFFSET
                 ..entry + PARTITION_START_OFFSET + START_SECTOR_BYTES]
                 .try_into()
-                .ok()?,
+                .unwrap(),
         );
-        if start != 0 {
-            let length = u32::from_le_bytes(
-                mbr[entry + PARTITION_LENGTH_OFFSET..entry + PARTITION_ENTRY_LEN]
-                    .try_into()
-                    .ok()?,
-            );
-            return Some((u64::from(start), u64::from(length)));
+        let length = u32::from_le_bytes(
+            mbr[entry + PARTITION_LENGTH_OFFSET..entry + PARTITION_ENTRY_LEN]
+                .try_into()
+                .unwrap(),
+        );
+        MbrEntry {
+            partition_type: mbr[entry + PARTITION_TYPE_OFFSET],
+            start_sector: u64::from(start),
+            sector_count: u64::from(length),
         }
-    }
-    None
+    }))
 }
 
 impl<D> OffsetBlockDevice<D> {

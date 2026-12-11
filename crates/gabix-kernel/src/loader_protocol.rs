@@ -13,7 +13,6 @@ const VERSION_BYTES: core::ops::Range<usize> = 0..4;
 const SIZE_BYTES: core::ops::Range<usize> = 4..8;
 const CRC_BYTES: core::ops::Range<usize> = 8..12;
 const CRC32_INITIAL: u32 = u32::MAX;
-const CRC32_REFLECTED_POLYNOMIAL: u32 = 0xedb8_8320;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadFailure {
@@ -130,7 +129,7 @@ impl UploadReceiver {
                 crc,
             } => {
                 let offset = *received;
-                *crc = crc32_byte(*crc, byte);
+                *crc = crate::boot_record::update_crc(*crc, &[byte]);
                 *received += 1;
                 if *received != *size {
                     return UploadEvent::Payload { offset, byte };
@@ -177,17 +176,6 @@ impl UploadReceiver {
     }
 }
 
-fn crc32_byte(mut crc: u32, byte: u8) -> u32 {
-    crc ^= byte as u32;
-    for _ in 0..8 {
-        // A low bit of one selects the polynomial; zero selects no XOR.
-        // Wrapping subtraction produces all-one or all-zero mask bits.
-        let mask = 0u32.wrapping_sub(crc & 1);
-        crc = (crc >> 1) ^ (CRC32_REFLECTED_POLYNOMIAL & mask);
-    }
-    crc
-}
-
 #[cfg(test)]
 mod tests {
     use super::{UploadEvent, UploadFailure, UploadReceiver, PROTOCOL_VERSION, UPLOAD_MARKER};
@@ -195,15 +183,11 @@ mod tests {
     use alloc::vec::Vec;
 
     fn upload_for(payload: &[u8]) -> Vec<u8> {
-        let mut crc = 0xffff_ffffu32;
-        for &byte in payload {
-            crc = super::crc32_byte(crc, byte);
-        }
         let mut upload = Vec::new();
         upload.extend_from_slice(UPLOAD_MARKER);
         upload.extend_from_slice(&PROTOCOL_VERSION.to_le_bytes());
         upload.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        upload.extend_from_slice(&(!crc).to_le_bytes());
+        upload.extend_from_slice(&crate::boot_record::crc32(payload).to_le_bytes());
         upload.extend_from_slice(payload);
         upload
     }

@@ -22,8 +22,7 @@ impl SharedCard {
 
     pub(crate) fn save_boot_record(&mut self, sector: u64, record: &BootRecord) -> Result<(), &'static str> {
         let bytes = record.encode();
-        self.write_sector(sector, &bytes).map_err(|_| "cannot write SD boot record")?;
-        if self.read_sector(sector).map_err(|_| "cannot read back SD boot record")? != bytes {
+        if !self.write_sector_verified(sector, &bytes).map_err(|_| "cannot write SD boot record")? {
             return Err("SD boot record read-back mismatch");
         }
         Ok(())

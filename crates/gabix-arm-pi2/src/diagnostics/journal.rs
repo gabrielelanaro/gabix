@@ -214,9 +214,7 @@ impl Journal {
         bytes[record_field::CRC..].copy_from_slice(&crc.to_le_bytes());
         let sector = self.first_sector + (sequence - 1) % SECTOR_COUNT;
         self.last_flush = now;
-        if card.write_sector(sector, &bytes).is_err()
-            || card.read_sector(sector) != Ok(bytes)
-        {
+        if card.write_sector_verified(sector, &bytes) != Ok(true) {
             self.write_errors = self.write_errors.saturating_add(1);
             return false;
         }

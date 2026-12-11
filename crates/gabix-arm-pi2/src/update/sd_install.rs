@@ -140,11 +140,8 @@ pub(crate) fn apply(card: &mut SharedCard, package_start: u64, bytes: u32) -> Op
     // Once a write fails, return immediately; the sender can inspect and retry.
     for index in 0..count {
         let (lba, _, new) = package_record(card, package_start, index)?;
-        if card.read_sector(lba).ok()? != new {
-            card.write_sector(lba, &new).ok()?;
-            if card.read_sector(lba).ok()? != new {
-                return None;
-            }
+        if card.read_sector(lba).ok()? != new && card.write_sector_verified(lba, &new) != Ok(true) {
+            return None;
         }
     }
     Some(count)

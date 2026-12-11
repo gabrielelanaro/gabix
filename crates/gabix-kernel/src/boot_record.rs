@@ -25,18 +25,6 @@ mod copy_field {
     pub(super) const IMAGE_CRC: usize = 20;
 }
 
-// MBR primary entries, as in UEFI 2.10 section 5.2.1. This module is also
-// built without the filesystem feature for the resident loader.
-mod mbr_field {
-    pub(super) const TABLE: core::ops::Range<usize> = 446..510;
-    pub(super) const SIGNATURE_OFFSET: usize = 510;
-    pub(super) const SIGNATURE: [u8; 2] = [0x55, 0xaa];
-    pub(super) const ENTRY_BYTES: usize = 16;
-    pub(super) const PARTITION_TYPE: usize = 4;
-    pub(super) const START_SECTOR: usize = 8;
-    pub(super) const SECTOR_COUNT: usize = 12;
-}
-
 const MAGIC: &[u8; 8] = b"GABIXBT1";
 pub const PARTITION_TYPE: u8 = 0xda;
 const NO_COPY: u32 = u32::MAX;
@@ -269,38 +257,31 @@ impl BootRecord {
 /// Return the unique kernel partition only when all occupied extents fit and
 /// none overlap it. The caller reads the boot record from its first sector.
 pub fn find_partition(mbr: &[u8; SECTOR_BYTES], card_sectors: u64) -> Option<(u64, u64)> {
-    if mbr[mbr_field::SIGNATURE_OFFSET..] != mbr_field::SIGNATURE {
-        return None;
-    }
+    let entries = crate::fs::partition::mbr_entries(mbr)?;
     let mut found = None;
-    for entry in mbr[mbr_field::TABLE].chunks_exact(mbr_field::ENTRY_BYTES) {
-        if entry[mbr_field::PARTITION_TYPE] == PARTITION_TYPE {
+    for entry in entries {
+        if entry.partition_type == PARTITION_TYPE {
             if found.is_some() {
                 return None;
             }
-            found = Some((
-                u32_at(entry, mbr_field::START_SECTOR) as u64,
-                u32_at(entry, mbr_field::SECTOR_COUNT) as u64,
-            ));
+            found = Some((entry.start_sector, entry.sector_count));
         }
     }
     let (start, count) = found?;
     if start == 0 || count == 0 || start.checked_add(count)? > card_sectors {
         return None;
     }
-    for entry in mbr[mbr_field::TABLE].chunks_exact(mbr_field::ENTRY_BYTES) {
-        if entry[mbr_field::PARTITION_TYPE] == 0 {
+    for entry in entries {
+        if entry.partition_type == 0 {
             continue;
         }
-        let other_start = u32_at(entry, mbr_field::START_SECTOR) as u64;
-        let other_count = u32_at(entry, mbr_field::SECTOR_COUNT) as u64;
-        let other_end = other_start.checked_add(other_count)?;
-        if other_start == 0 || other_count == 0 || other_end > card_sectors {
+        let other_end = entry.start_sector.checked_add(entry.sector_count)?;
+        if entry.start_sector == 0 || entry.sector_count == 0 || other_end > card_sectors {
             return None;
         }
-        if entry[mbr_field::PARTITION_TYPE] != PARTITION_TYPE
+        if entry.partition_type != PARTITION_TYPE
             && start < other_end
-            && other_start < start + count
+            && entry.start_sector < start + count
         {
             return None;
         }

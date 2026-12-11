@@ -9,6 +9,7 @@ use gabix_kernel::net::arp::{ArpPacket, ARP_PACKET_LEN, OPER_REQUEST};
 use gabix_kernel::net::ethernet::{EthernetHeader, ETHERNET_HEADER_LEN, ETHERTYPE_ARP, ETHERTYPE_IPV4};
 use gabix_kernel::net::icmp;
 use gabix_kernel::net::ipv4::{self, Ipv4Header, IPV4_HEADER_LEN};
+use gabix_kernel::net::stack::{write_ethernet_frame, write_ipv4_frame, MAX_FRAME_LEN};
 use gabix_kernel::net::tcp_socket::Outbound;
 use gabix_kernel::net::udp::{self, UdpDatagram};
 use gabix_kernel::net::udp_socket::Endpoint;
@@ -44,7 +45,7 @@ pub(crate) fn start(device: impl FrameDevice + 'static) {
 }
 
 pub(crate) fn mac_address() -> Option<[u8; 6]> {
-    with_net_device(|device| device.mac())
+    with_net_device(|device| device.inner.mac_address())
 }
 
 /// Transmit a TCP segment from syscall context.
@@ -52,9 +53,7 @@ pub(crate) fn send_tcp(outbound: Outbound) -> bool {
     if !wait_for_arp(net::next_hop_for(outbound.dst_ip)) {
         return false;
     }
-    with_net_device(|device| device.send_tcp(&outbound))
-        .flatten()
-        .is_some()
+    with_net_device(|device| device.send_tcp(&outbound)).unwrap_or(false)
 }
 
 /// Transmit a UDP datagram from syscall context.
@@ -62,9 +61,7 @@ pub(crate) fn send_udp(dst: Endpoint, src_port: u16, payload: &[u8]) -> bool {
     if dst.ip != IPV4_LIMITED_BROADCAST && !wait_for_arp(net::next_hop_for(dst.ip)) {
         return false;
     }
-    with_net_device(|device| device.send_udp(dst, src_port, payload))
-        .flatten()
-        .is_some()
+    with_net_device(|device| device.send_udp(dst, src_port, payload)).unwrap_or(false)
 }
 
 /// Send one request, release NET_DEVICE, then recheck the ARP cache after
@@ -250,21 +247,23 @@ impl NetDevice {
         }
     }
 
-    fn send_tcp(&mut self, outbound: &Outbound) -> Option<()> {
+    fn send_tcp(&mut self, outbound: &Outbound) -> bool {
         self.send_ipv4_packet(ipv4::PROTOCOL_TCP, outbound.dst_ip, &outbound.bytes)
     }
 
     /// Build and send one UDP datagram through the IPv4 and Ethernet paths.
-    fn send_udp(&mut self, dst: Endpoint, src_port: u16, payload: &[u8]) -> Option<()> {
+    fn send_udp(&mut self, dst: Endpoint, src_port: u16, payload: &[u8]) -> bool {
         let mut datagram = [0u8; ETHERNET_MTU - IPV4_HEADER_LEN];
-        let datagram_len = udp::write_datagram(
+        let Some(datagram_len) = udp::write_datagram(
             &mut datagram,
             net::source_ip(),
             dst.ip,
             src_port,
             dst.port,
             payload,
-        )?;
+        ) else {
+            return false;
+        };
         self.send_ipv4_packet(ipv4::PROTOCOL_UDP, dst.ip, &datagram[..datagram_len])
     }
 
@@ -284,10 +283,7 @@ impl NetDevice {
             request.payload,
         )
         .expect("maximum IPv4 payload fits in an Ethernet frame");
-        if self
-            .send_ipv4_packet(ipv4::PROTOCOL_ICMP, header.src_ip, &reply[..reply_len])
-            .is_some()
-        {
+        if self.send_ipv4_packet(ipv4::PROTOCOL_ICMP, header.src_ip, &reply[..reply_len]) {
             println!(
                 "[icmp] echoed request id=0x{:04x} seq={} to {}.{}.{}.{}",
                 request.identifier,
@@ -301,10 +297,10 @@ impl NetDevice {
     }
 
     /// Build a fixed-header IPv4 frame after a cache-only next-hop lookup.
-    /// A missing neighbor triggers ARP and returns None without sending the
-    /// IP packet. Some(()) means the frame was handed to send_frame, which
+    /// A missing neighbor triggers ARP and returns false without sending the
+    /// IP packet. True means the frame was handed to the driver, which
     /// currently discards the driver's transmit result.
-    fn send_ipv4_packet(&mut self, protocol: u8, dst_ip: [u8; 4], payload: &[u8]) -> Option<()> {
+    fn send_ipv4_packet(&mut self, protocol: u8, dst_ip: [u8; 4], payload: &[u8]) -> bool {
         assert!(
             payload.len() <= ETHERNET_MTU - IPV4_HEADER_LEN,
             "IPv4 payload {} exceeds Ethernet MTU room {}",
@@ -329,25 +325,22 @@ impl NetDevice {
                 next_hop_ip[0], next_hop_ip[1], next_hop_ip[2], next_hop_ip[3]
             );
             self.send_arp_request(next_hop_ip);
-            return None;
+            return false;
         };
         let source_ip = net::source_ip();
-        let ip_header = Ipv4Header::build(protocol, source_ip, dst_ip, payload.len());
+        let mut frame = [0u8; MAX_FRAME_LEN];
+        let frame_len = write_ipv4_frame(
+            self.inner.mac_address(),
+            next_hop_mac,
+            source_ip,
+            dst_ip,
+            protocol,
+            payload,
+            &mut frame,
+        )
+        .expect("validated IPv4 payload fits in Ethernet frame");
 
-        let ethernet_header = EthernetHeader {
-            dst: next_hop_mac,
-            src: self.mac(),
-            ethertype: ETHERTYPE_IPV4,
-        };
-
-        let frame_len = ETHERNET_HEADER_LEN + IPV4_HEADER_LEN + payload.len();
-        let mut frame = [0u8; ETHERNET_HEADER_LEN + ETHERNET_MTU];
-        frame[0..ETHERNET_HEADER_LEN].copy_from_slice(&ethernet_header.to_bytes());
-        frame[ETHERNET_HEADER_LEN..ETHERNET_HEADER_LEN + IPV4_HEADER_LEN]
-            .copy_from_slice(&ip_header);
-        frame[ETHERNET_HEADER_LEN + IPV4_HEADER_LEN..frame_len].copy_from_slice(payload);
-
-        self.send_frame(&frame[..frame_len]);
+        self.inner.transmit(&frame[..frame_len]);
         println!(
             "[ip] tx proto={} src={}.{}.{}.{} dst={}.{}.{}.{} len={} next-hop={}.{}.{}.{} ({:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x})",
             protocol,
@@ -369,11 +362,11 @@ impl NetDevice {
             next_hop_mac[5]
         );
 
-        Some(())
+        true
     }
 
     fn send_arp_request(&mut self, target_ip: [u8; 4]) {
-        let packet = ArpPacket::request(self.mac(), net::source_ip(), target_ip);
+        let packet = ArpPacket::request(self.inner.mac_address(), net::source_ip(), target_ip);
         self.send_arp_packet(ETHERNET_BROADCAST, packet);
     }
 
@@ -411,44 +404,38 @@ impl NetDevice {
     }
 
     fn send_arp_reply(&mut self, request: &ArpPacket) {
-        let reply = ArpPacket::reply_to(request, self.mac(), net::source_ip());
+        let mac = self.inner.mac_address();
+        let source_ip = net::source_ip();
+        let reply = ArpPacket::reply_to(request, mac, source_ip);
         self.send_arp_packet(request.sha, reply);
         println!(
             "[arp] replied: {}.{}.{}.{} is at {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
-            net::source_ip()[0],
-            net::source_ip()[1],
-            net::source_ip()[2],
-            net::source_ip()[3],
-            self.mac()[0],
-            self.mac()[1],
-            self.mac()[2],
-            self.mac()[3],
-            self.mac()[4],
-            self.mac()[5]
+            source_ip[0],
+            source_ip[1],
+            source_ip[2],
+            source_ip[3],
+            mac[0],
+            mac[1],
+            mac[2],
+            mac[3],
+            mac[4],
+            mac[5]
         );
     }
 
     fn send_arp_packet(&mut self, dst_mac: [u8; 6], packet: ArpPacket) {
-        let header = EthernetHeader {
-            dst: dst_mac,
-            src: self.mac(),
-            ethertype: ETHERTYPE_ARP,
-        };
         let mut frame = [0u8; ETHERNET_HEADER_LEN + ARP_PACKET_LEN];
-        frame[0..ETHERNET_HEADER_LEN].copy_from_slice(&header.to_bytes());
-        frame[ETHERNET_HEADER_LEN..].copy_from_slice(&packet.to_bytes());
+        let len = write_ethernet_frame(
+            self.inner.mac_address(),
+            dst_mac,
+            ETHERTYPE_ARP,
+            &packet.to_bytes(),
+            &mut frame,
+        )
+        .expect("ARP packet fits in Ethernet frame");
 
-        self.send_frame(&frame);
-        println!("[net] TX broadcast frame sent, {} bytes", frame.len());
-    }
-
-    fn mac(&self) -> [u8; 6] {
-        self.inner.mac_address()
-    }
-
-    /// Submit a frame and ignore the driver's completion status.
-    fn send_frame(&mut self, eth_frame: &[u8]) {
-        self.inner.transmit(eth_frame);
+        self.inner.transmit(&frame[..len]);
+        println!("[net] TX broadcast frame sent, {} bytes", len);
     }
 
     fn deliver_udp(ip: &Ipv4Header, payload: &[u8]) {

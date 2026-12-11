@@ -111,12 +111,9 @@ impl SdBootRecord {
     ) -> Result<(), BootError> {
         self.record.mark_attempt(slot.index);
         let bytes = self.record.encode();
-        card.write_sector(self.sector, &bytes)
-            .map_err(BootError::RecordWrite)?;
-        if card
-            .read_sector(self.sector)
-            .map_err(BootError::RecordRead)?
-            != bytes
+        if !card
+            .write_sector_verified(self.sector, &bytes)
+            .map_err(BootError::RecordWrite)?
         {
             return Err(BootError::RecordMismatch);
         }

@@ -1,8 +1,7 @@
 //! IPv4 TCP segment encoding and parsing shared by the kernel targets.
 
-use super::checksum;
+use super::{checksum, ipv4::PROTOCOL_TCP};
 
-pub const PROTOCOL_TCP: u8 = 6;
 const TCP_HEADER_LEN: usize = 20;
 pub const FLAG_FIN: u8 = 0x01;
 pub const FLAG_SYN: u8 = 0x02;
@@ -28,15 +27,6 @@ const MSS_OPTION_KIND: u8 = 2;
 const MSS_OPTION_BYTES: usize = 4;
 pub(crate) const SYN_HEADER_BYTES: usize = TCP_HEADER_LEN + MSS_OPTION_BYTES;
 
-// IPv4 pseudo-header used only for checksum calculation, not transmitted here.
-mod pseudo_header {
-    pub(super) const BYTE_LEN: usize = 12;
-    pub(super) const SOURCE_IP: core::ops::Range<usize> = 0..4;
-    pub(super) const DESTINATION_IP: core::ops::Range<usize> = 4..8;
-    pub(super) const PROTOCOL: usize = 9;
-    pub(super) const TCP_LENGTH: core::ops::Range<usize> = 10..12;
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TcpHeader {
     pub src_port: u16,
@@ -45,7 +35,6 @@ pub struct TcpHeader {
     pub acknowledgment: u32,
     pub flags: u8,
     pub(crate) window: u16,
-    header_len: usize,
 }
 
 pub struct TcpSegment<'a> {
@@ -58,7 +47,9 @@ impl<'a> TcpSegment<'a> {
     /// bytes. Options are skipped using Data Offset; their contents and lengths
     /// are not interpreted or negotiated here.
     pub fn parse(bytes: &'a [u8], src_ip: [u8; 4], dst_ip: [u8; 4]) -> Option<Self> {
-        if bytes.len() < TCP_HEADER_LEN || tcp_checksum(src_ip, dst_ip, bytes) != 0 {
+        if bytes.len() < TCP_HEADER_LEN
+            || checksum::ipv4_transport_checksum(src_ip, dst_ip, PROTOCOL_TCP, bytes) != 0
+        {
             return None;
         }
         let header_len =
@@ -78,7 +69,6 @@ impl<'a> TcpSegment<'a> {
                 ),
                 flags: bytes[header_field::FLAGS],
                 window: u16::from_be_bytes(bytes[header_field::WINDOW].try_into().ok()?),
-                header_len,
             },
             payload: &bytes[header_len..],
         })
@@ -122,18 +112,14 @@ pub fn write_segment_with_window(
         ]);
     }
     out[header_len..length].copy_from_slice(payload);
-    let sum = tcp_checksum(endpoints.local_ip, endpoints.remote_ip, &out[..length]);
+    let sum = checksum::ipv4_transport_checksum(
+        endpoints.local_ip,
+        endpoints.remote_ip,
+        PROTOCOL_TCP,
+        &out[..length],
+    );
     out[header_field::CHECKSUM].copy_from_slice(&sum.to_be_bytes());
     Some(length)
-}
-
-fn tcp_checksum(src_ip: [u8; 4], dst_ip: [u8; 4], bytes: &[u8]) -> u16 {
-    let mut pseudo = [0u8; pseudo_header::BYTE_LEN];
-    pseudo[pseudo_header::SOURCE_IP].copy_from_slice(&src_ip);
-    pseudo[pseudo_header::DESTINATION_IP].copy_from_slice(&dst_ip);
-    pseudo[pseudo_header::PROTOCOL] = PROTOCOL_TCP;
-    pseudo[pseudo_header::TCP_LENGTH].copy_from_slice(&(bytes.len() as u16).to_be_bytes());
-    checksum::internet_checksum_parts(&[&pseudo, bytes])
 }
 
 #[derive(Clone, Copy)]
