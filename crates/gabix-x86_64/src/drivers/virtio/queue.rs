@@ -84,30 +84,9 @@ impl VirtQueue {
             "used ring doesn't fit in one frame"
         );
 
-        let desc_frame =
-            crate::frame_allocator::allocate().expect("out of frames for descriptor table");
-        let avail_frame =
-            crate::frame_allocator::allocate().expect("out of frames for available ring");
-        let used_frame = crate::frame_allocator::allocate().expect("out of frames for used ring");
-
-        let offset = crate::memory::phys_offset();
-        let desc_phys = desc_frame * FRAME_SIZE;
-        let avail_phys = avail_frame * FRAME_SIZE;
-        let used_phys = used_frame * FRAME_SIZE;
-        let desc_virt = desc_phys + offset;
-        let avail_virt = avail_phys + offset;
-        let used_virt = used_phys + offset;
-
-        // Zero the regions. The spec assumes zeroed state — non-zero
-        // garbage in `avail->idx` or `used->idx` would desync the
-        // kernel and device from the start.
-        // SAFETY: frames are freshly allocated and reachable via the
-        // direct map. No aliases.
-        unsafe {
-            core::ptr::write_bytes(desc_virt as *mut u8, 0, FRAME_SIZE as usize);
-            core::ptr::write_bytes(avail_virt as *mut u8, 0, FRAME_SIZE as usize);
-            core::ptr::write_bytes(used_virt as *mut u8, 0, FRAME_SIZE as usize);
-        }
+        let (desc_phys, desc_virt) = alloc_zeroed_frame("out of frames for descriptor table");
+        let (avail_phys, avail_virt) = alloc_zeroed_frame("out of frames for available ring");
+        let (used_phys, used_virt) = alloc_zeroed_frame("out of frames for used ring");
 
         println!("[virtio] virtqueue allocated (queue_size={})", queue_size);
         println!(
@@ -242,6 +221,24 @@ impl VirtQueue {
         unsafe { (*idx_atomic).fetch_add(1, Ordering::Release) };
     }
 
+    /// Wait for the next completion while preserving the caller's interrupt flag.
+    pub(super) fn wait_completion(&mut self) -> (u32, u32) {
+        let interrupts_were_enabled = x86_64::instructions::interrupts::are_enabled();
+        // Check with interrupts disabled, then enable-and-halt to avoid missing
+        // a completion interrupt between the empty check and sleep. No timeout.
+        let completion = loop {
+            x86_64::instructions::interrupts::disable();
+            if let Some(completion) = self.poll_completion() {
+                break completion;
+            }
+            x86_64::instructions::interrupts::enable_and_hlt();
+        };
+        if interrupts_were_enabled {
+            x86_64::instructions::interrupts::enable();
+        }
+        completion
+    }
+
     /// Poll the used ring for new completions. Returns `Some((id, len))`
     /// if a new completion has arrived since the last call, `None` if no
     /// new completions.
@@ -281,6 +278,17 @@ impl VirtQueue {
 
         Some((id, len))
     }
+}
+
+/// Allocate one 4 KiB frame, zero it via the direct map, and return `(phys, virt)`.
+pub(super) fn alloc_zeroed_frame(purpose: &str) -> (u64, u64) {
+    let frame = crate::frame_allocator::allocate().expect(purpose);
+    let phys = frame * FRAME_SIZE;
+    let virt = phys + crate::memory::phys_offset();
+    unsafe {
+        core::ptr::write_bytes(virt as *mut u8, 0, FRAME_SIZE as usize);
+    }
+    (phys, virt)
 }
 
 /// A split virtqueue: three regions in guest memory that the kernel and

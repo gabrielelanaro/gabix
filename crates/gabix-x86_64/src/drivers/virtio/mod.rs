@@ -11,12 +11,12 @@ extern crate alloc;
 
 use crate::drivers::pci as pci_bus;
 use crate::println;
+pub(crate) use block::VirtioBlk;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-pub(crate) use block::VirtioBlk;
 pub(crate) use network::VirtioNet;
+use pci::VirtioPciTransport;
 use queue::VirtQueue;
-use pci::{parse_msix_capability, parse_virtio_capabilities, MsixCap};
 
 static FIRST_DISK_COMPLETION_REPORTED: AtomicBool = AtomicBool::new(false);
 
@@ -31,9 +31,7 @@ const MSIX_ENABLE: u16 = 1 << 15;
 /// virtio vendor-specific capability sub-types (the `cfg_type` field).
 const VIRTIO_CAP_COMMON: u8 = 1;
 const VIRTIO_CAP_NOTIFY: u8 = 2;
-const VIRTIO_CAP_ISR: u8 = 3;
 const VIRTIO_CAP_DEVICE_CONFIG: u8 = 4;
-const VIRTIO_CAP_PCI_CONFIG: u8 = 5;
 
 // ============================================================
 // Common config region field offsets (from the virtio 1.2 spec)

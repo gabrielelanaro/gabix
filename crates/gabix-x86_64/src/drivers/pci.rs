@@ -79,25 +79,9 @@ pub(super) fn bar_base(bus: u8, device: u8, func: u8, bar_index: u8) -> u64 {
 /// Returns `Some((bus, device, func))` if found, `None` if no virtio-blk
 /// device is attached. Accepts both transitional (0x1001) and non-transitional
 /// (0x1042) device IDs — QEMU exposes transitional by default.
-pub(super) fn find_virtio_blk() -> Option<(u8, u8, u8)> {
-    if let Some(dev) = find_virtio_device(VIRTIO_BLK_NON_TRANSITIONAL) {
-        return Some((dev.bus, dev.device, dev.func));
-    }
-
-    for device in 0..DEVICES_PER_BUS {
-        for func in 0..FUNCTIONS_PER_DEVICE {
-            let vendor_word = config_read(ROOT_BUS, device, func, VENDOR_DEVICE_IDS);
-            let vendor_id = (vendor_word & 0xFFFF) as u16;
-            if vendor_id != VIRTIO_VENDOR_ID {
-                continue;
-            }
-            let device_id = (vendor_word >> 16) as u16;
-            if device_id == VIRTIO_BLK_TRANSITIONAL {
-                return Some((ROOT_BUS, device, func));
-            }
-        }
-    }
-    None
+pub(super) fn find_virtio_blk() -> Option<PciDevice> {
+    find_virtio_device(VIRTIO_BLK_NON_TRANSITIONAL)
+        .or_else(|| find_virtio_device(VIRTIO_BLK_TRANSITIONAL))
 }
 
 /// Search bus 0 for one modern virtio device ID.
