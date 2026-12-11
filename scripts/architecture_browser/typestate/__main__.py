@@ -23,7 +23,6 @@ from .ir import (
     Program,
     ReadPath,
     Return,
-    Switch,
     UnknownVal,
     WritePath,
 )
@@ -32,10 +31,10 @@ from .rust_lower import (
     find_free_functions,
     find_static_bindings,
     fn_mentions_any,
-    is_test_mod,
     lower_rust_file,
     lower_rust_source,
     node_text,
+    non_test_items,
     rust_parser,
     strip_type_name,
 )
@@ -83,13 +82,17 @@ def main() -> int:
     return 0
 
 
-def check_workspace(target: Path) -> int:
+def check_workspace(target: Path, root: Path | None = None) -> int:
     _, entries = scan_entries(target)
     count = 0
     for entry in entries:
-        reasons = normal_form_violations(entry)
-        for reason in reasons:
-            print(f"{entry.path.as_posix()}:{entry.line}: {entry.struct_name}: {reason}")
+        rel = (
+            entry.path.relative_to(root).as_posix()
+            if root is not None and entry.path.is_relative_to(root)
+            else entry.path.as_posix()
+        )
+        for reason in normal_form_violations(entry):
+            print(f"{rel}:{entry.line}: {entry.struct_name}: {reason}")
             count += 1
     print(f"{count} typestate normal-form findings across {len(entries)} targets")
     return int(bool(count))
@@ -272,7 +275,7 @@ def find_scan_targets(root: 'Node') -> list[tuple[str, int, int]]:
     structs: list[tuple[str, int]] = []
     method_counts: dict[str, int] = {}
 
-    def visit(node: 'Node') -> None:
+    for node in non_test_items(root):
         if node.type == "struct_item":
             nm = node.child_by_field_name("name")
             if nm is not None:
@@ -284,14 +287,6 @@ def find_scan_targets(root: 'Node') -> list[tuple[str, int, int]]:
                 tname = strip_type_name(node_text(ty))
                 fns = [c for c in body.named_children if c.type == "function_item"]
                 method_counts[tname] = method_counts.get(tname, 0) + len(fns)
-        for ch in node.named_children:
-            if ch.type == "mod_item" and not is_test_mod(ch):
-                body = ch.child_by_field_name("body")
-                if body is not None:
-                    visit(body)
-
-    for top in root.named_children:
-        visit(top)
 
     struct_names = {sname for sname, _ in structs}
     static_bindings = find_static_bindings(root, struct_names)
@@ -368,8 +363,6 @@ def print_ir(program: Program) -> None:
                 print(f"    goto {term.target}")
             elif isinstance(term, Branch):
                 print(f"    if {fmt_expr(term.cond)} then {term.true_bb} else {term.false_bb}")
-            elif isinstance(term, Switch):
-                print(f"    switch {fmt_expr(term.scrutinee)}")
             elif isinstance(term, Call):
                 args_str = ", ".join(fmt_expr(a) for a in term.args)
                 print(f"    call {term.callee}({args_str}) -> ok:{term.ok_bb} err:{term.err_bb}")

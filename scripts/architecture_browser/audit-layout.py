@@ -157,7 +157,7 @@ def nonkernel(path: str, source: str) -> dict:
                 return violation("Pi probe build tooling", f"scripts/pi2/probes/{p.name}", "pi-probe-command",
                                  "A board-specific probe build entry sits among general project commands.",
                                  anchor.group().strip(), source.count("\n", 0, anchor.start()) + 1)
-        if ext in {".py", ".sh", ".plist"} or path == "scripts/architecture_browser/architecture-map.html":
+        if ext in {".py", ".sh", ".plist"}:
             return placement("Host build and development tools", path)
     if top == "artifacts" and (ext == ".md" or path == "artifacts/pi2-images.json"):
         return placement("Hardware evidence and image registry", path)

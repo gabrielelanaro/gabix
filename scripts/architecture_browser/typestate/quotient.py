@@ -1,7 +1,8 @@
 """Language-independent symbolic executor and typestate quotient analyzer on GS-CFG IR."""
 
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
 from .ir import (
     AndExpr,
@@ -29,6 +30,12 @@ from .ir import (
     WritePath,
 )
 
+Cube = dict[str, AxisSet]
+Outcome = tuple[Cube, Cube]
+OutcomeKey = tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]
+MemoKey = tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]]
+MemoVal = tuple[list[Outcome], list[Outcome], frozenset[str], frozenset[str]]
+
 
 @dataclass(frozen=True)
 class MethodSummary:
@@ -37,7 +44,7 @@ class MethodSummary:
     actor: str
     visibility: str
     is_ctor: bool
-    paths: tuple[tuple[dict[str, AxisSet], dict[str, AxisSet]], ...]
+    paths: tuple[Outcome, ...]
     reads: frozenset[str]
     writes: frozenset[str]
     strict_transition: bool
@@ -87,7 +94,7 @@ class QuotientResult:
     guard_only_axes: tuple[str, ...]
     write_only_axes: tuple[str, ...]
     strict_axes: tuple[str, ...]
-    atoms: tuple[dict[str, AxisSet], ...]
+    atoms: tuple[Cube, ...]
     external_edges: tuple[ExternalEdge, ...]
     types: tuple[TypestateNode, ...]
     complements: tuple[ComplementPair, ...]
@@ -100,31 +107,15 @@ MAX_CALL_DEPTH = 6
 def analyze_program(program: Program) -> QuotientResult:
     axis_domains = dict(program.axis_domains)
     caller_methods = {m.name: m for m in program.methods if m.actor == "caller"}
-    memo: dict[
-        tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]],
-        tuple[
-            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-            frozenset[str],
-            frozenset[str],
-        ],
-    ] = {}
-    raw_exec: dict[str, tuple[MethodIR, list[tuple[dict[str, AxisSet], dict[str, AxisSet]]], frozenset[str], frozenset[str]]] = {}
+    memo: dict[MemoKey, MemoVal] = {}
+    raw_exec: dict[str, tuple[MethodIR, list[Outcome], frozenset[str], frozenset[str]]] = {}
     for method in program.methods:
         if method.actor == "caller" and method.visibility != "public":
             continue
         paths, reads, write_paths = execute_method(method, program, axis_domains, caller_methods, memo)
         raw_exec[method.name] = (method, paths, reads, write_paths)
 
-    # Update axis_domains copy in memory cleanly.
-    prog = Program(
-        target=program.target,
-        state_type=program.state_type,
-        domains=program.domains,
-        axis_domains=axis_domains,
-        variant_fields=program.variant_fields,
-        methods=program.methods,
-    )
+    prog = replace(program, axis_domains=axis_domains)
 
     guarded_axes: set[str] = set()
     mutated_axes: set[str] = set()
@@ -132,20 +123,14 @@ def analyze_program(program: Program) -> QuotientResult:
     method_summaries: dict[str, MethodSummary] = {}
 
     for mname, (method, paths, reads, write_paths) in raw_exec.items():
-        clean_paths: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
-        seen_clean: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
-        for cond, writes in paths:
-            clean_c = {a: s for a, s in cond.items() if not s.is_top(domain_of(a, prog))}
-            clean_w = dict(writes)
-            ck = (frozenset(clean_c.items()), frozenset(clean_w.items()))
-            if ck not in seen_clean:
-                seen_clean.add(ck)
-                clean_paths.append((clean_c, clean_w))
-            if method.actor == "caller" and method.visibility == "public" and not method.is_ctor:
-                for a in clean_c:
-                    guarded_axes.add(a)
-                for a in writes:
-                    mutated_axes.add(a)
+        clean_paths = dedup_outcomes(
+            ({a: s for a, s in cond.items() if not s.is_top(domain_of(a, prog))}, dict(writes))
+            for cond, writes in paths
+        )
+        if method.actor == "caller" and method.visibility == "public" and not method.is_ctor:
+            for cond, writes in clean_paths:
+                guarded_axes.update(cond)
+                mutated_axes.update(writes)
                 for a in write_paths:
                     if not a.endswith("@tag") and f"{a}.@tag" not in writes:
                         mutated_axes.add(a)
@@ -210,16 +195,8 @@ def execute_method(
     program: Program,
     axis_domains: dict[str, str],
     caller_methods: dict[str, MethodIR],
-    memo: dict[
-        tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]],
-        tuple[
-            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-            frozenset[str],
-            frozenset[str],
-        ],
-    ],
-) -> tuple[list[tuple[dict[str, AxisSet], dict[str, AxisSet]]], frozenset[str], frozenset[str]]:
+    memo: dict[MemoKey, MemoVal],
+) -> tuple[list[Outcome], frozenset[str], frozenset[str]]:
     ok_outcomes, _, all_reads, all_writes, _ = execute_cfg(
         method,
         program,
@@ -240,54 +217,33 @@ def execute_cfg(
     program: Program,
     axis_domains: dict[str, str],
     caller_methods: dict[str, MethodIR],
-    memo: dict[
-        tuple[str, frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]], frozenset[tuple[str, Expr]]],
-        tuple[
-            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-            list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-            frozenset[str],
-            frozenset[str],
-        ],
-    ],
-    init_cond: dict[str, AxisSet],
-    init_writes: dict[str, AxisSet],
+    memo: dict[MemoKey, MemoVal],
+    init_cond: Cube,
+    init_writes: Cube,
     init_locals: dict[str, Expr],
     call_stack: frozenset[str],
     max_steps: int,
-) -> tuple[
-    list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-    list[tuple[dict[str, AxisSet], dict[str, AxisSet]]],
-    frozenset[str],
-    frozenset[str],
-    bool,
-]:
-    visited: set[
-        tuple[
-            str,
-            frozenset[tuple[str, AxisSet]],
-            frozenset[tuple[str, AxisSet]],
-            frozenset[tuple[str, Expr]],
-        ]
-    ] = set()
-    queue: deque[tuple[str, dict[str, AxisSet], dict[str, AxisSet], dict[str, Expr], set[str], set[str]]] = deque()
+) -> tuple[list[Outcome], list[Outcome], frozenset[str], frozenset[str], bool]:
+    visited: set[MemoKey] = set()
+    queue: deque[tuple[str, Cube, Cube, dict[str, Expr], set[str], set[str]]] = deque()
     queue.append((method.entry, dict(init_cond), dict(init_writes), dict(init_locals), set(), set()))
 
-    ok_outcomes: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
-    err_outcomes: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
-    seen_ok: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
-    seen_err: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
+    ok_outcomes: list[Outcome] = []
+    err_outcomes: list[Outcome] = []
+    seen_ok: set[OutcomeKey] = set()
+    seen_err: set[OutcomeKey] = set()
     all_reads: set[str] = set()
     all_writes: set[str] = set()
     steps = 0
     hit_cycle = False
 
-    def record_ok(cond: dict[str, AxisSet], writes: dict[str, AxisSet]) -> None:
+    def record_ok(cond: Cube, writes: Cube) -> None:
         key = (frozenset(cond.items()), frozenset(writes.items()))
         if key not in seen_ok:
             seen_ok.add(key)
             ok_outcomes.append((cond, writes))
 
-    def record_err(cond: dict[str, AxisSet], writes: dict[str, AxisSet]) -> None:
+    def record_err(cond: Cube, writes: Cube) -> None:
         key = (frozenset(cond.items()), frozenset(writes.items()))
         if key not in seen_err:
             seen_err.add(key)
@@ -383,15 +339,7 @@ def execute_cfg(
             all_reads.update(c_reads)
             all_writes.update(c_writes)
             if term.ok_bb == term.err_bb:
-                combined: list[tuple[dict[str, AxisSet], dict[str, AxisSet]]] = []
-                seen_comb: set[tuple[frozenset[tuple[str, AxisSet]], frozenset[tuple[str, AxisSet]]]] = set()
-                for oc, ow in ok_out + err_out:
-                    ck = (frozenset(oc.items()), frozenset(ow.items()))
-                    if ck not in seen_comb:
-                        seen_comb.add(ck)
-                        combined.append((oc, ow))
-                if not combined:
-                    combined = [(cond, writes)]
+                combined = dedup_outcomes(ok_out + err_out) or [(cond, writes)]
                 for oc, ow in combined:
                     queue.append((term.ok_bb, oc, ow, locals_map, next_reads, next_write_paths))
             else:
@@ -524,13 +472,7 @@ def refine_expr(
             return refine_path_const(cond, writes, rhs.path, lhs, truth, program, axis_domains)
         if isinstance(lhs, ConstVal) and isinstance(rhs, ConstVal):
             # Already evaluated against a written concrete value!
-            if rhs.domain is not None and rhs.domain != "bool":
-                eq = (lhs.value == rhs.value)
-            elif lhs.domain is not None and lhs.domain != "bool":
-                eq = (lhs.value == rhs.value)
-            else:
-                eq = (lhs.value == rhs.value)
-            return [cond] if (eq == truth) else []
+            return [cond] if ((lhs.value == rhs.value) == truth) else []
         return [cond]
 
     if isinstance(expr, PathRef):
@@ -642,17 +584,7 @@ def build_atoms(
     axis_pieces: dict[str, list[AxisSet]] = {}
     for a in strict_axes:
         dom = domain_of(a, program)
-        pieces: list[AxisSet] = [TOP.normalize(dom)]
-        for cset in axis_constraints[a]:
-            nxt: list[AxisSet] = []
-            for p in pieces:
-                p_in = (p & cset).normalize(dom)
-                p_out = (p & (~cset)).normalize(dom)
-                if not p_in.is_empty(dom):
-                    nxt.append(p_in)
-                if not p_out.is_empty(dom):
-                    nxt.append(p_out)
-            pieces = nxt
+        pieces = split_axis_pieces(axis_constraints[a], dom)
         order_map = {v: i for i, v in enumerate(dom.values)} if dom is not None else {}
 
         def piece_key(s: AxisSet) -> tuple[bool, int, list[str]]:
@@ -835,16 +767,9 @@ def prune_unreachable(
                 new_methods.append(mname)
             else:
                 new_transitions.append((mname, remapped))
-        new_nodes.append(TypestateNode(
-            id=new_id,
-            atoms=node.atoms,
-            root_variants=node.root_variants,
-            ctors=node.ctors,
-            external_ctors=node.external_ctors,
-            transitions=tuple(new_transitions),
-            methods=tuple(new_methods),
-            fields=node.fields,
-        ))
+        new_nodes.append(
+            replace(node, id=new_id, transitions=tuple(new_transitions), methods=tuple(new_methods))
+        )
 
     new_atom_to_type = {a: remap[tid] for a, tid in atom_to_type.items() if tid in remap}
     return new_nodes, new_atom_to_type
@@ -959,16 +884,7 @@ def refine_option_projections(
                     )
                     continue
             new_fields.append(fp)
-        out.append(TypestateNode(
-            id=node.id,
-            atoms=node.atoms,
-            root_variants=node.root_variants,
-            ctors=node.ctors,
-            external_ctors=node.external_ctors,
-            transitions=node.transitions,
-            methods=node.methods,
-            fields=tuple(new_fields),
-        ))
+        out.append(replace(node, fields=tuple(new_fields)))
     return out
 
 
@@ -1192,37 +1108,51 @@ def dnf_disjoint(
 
 
 def dnf_exhaustive_over(
-    dnf: list[dict[str, AxisSet]],
+    dnf: list[Cube],
     axes: tuple[str, ...],
     program: Program,
 ) -> bool:
-    axis_pieces: dict[str, list[AxisSet]] = {}
-    for a in axes:
-        dom = domain_of(a, program)
-        pieces: list[AxisSet] = [TOP.normalize(dom)]
-        for c in dnf:
-            if a in c:
-                nxt: list[AxisSet] = []
-                for p in pieces:
-                    p_in = (p & c[a]).normalize(dom)
-                    p_out = (p & (~c[a])).normalize(dom)
-                    if not p_in.is_empty(dom):
-                        nxt.append(p_in)
-                    if not p_out.is_empty(dom):
-                        nxt.append(p_out)
-                pieces = nxt
-        axis_pieces[a] = pieces
+    axis_pieces = {
+        a: split_axis_pieces((c[a] for c in dnf if a in c), domain_of(a, program))
+        for a in axes
+    }
 
-    cells: list[dict[str, AxisSet]] = [{}]
+    cells: list[Cube] = [{}]
     for a in axes:
         cells = [{**cell, a: p} for cell in cells for p in axis_pieces[a]]
 
     return all(any(cubes_compatible(cell, c, program) for c in dnf) for cell in cells)
 
 
+def split_axis_pieces(constraints: Iterable[AxisSet], dom: Domain | None) -> list[AxisSet]:
+    pieces: list[AxisSet] = [TOP.normalize(dom)]
+    for cset in constraints:
+        nxt: list[AxisSet] = []
+        for p in pieces:
+            p_in = (p & cset).normalize(dom)
+            p_out = (p & (~cset)).normalize(dom)
+            if not p_in.is_empty(dom):
+                nxt.append(p_in)
+            if not p_out.is_empty(dom):
+                nxt.append(p_out)
+        pieces = nxt
+    return pieces
+
+
+def dedup_outcomes(outcomes: Iterable[Outcome]) -> list[Outcome]:
+    unique: list[Outcome] = []
+    seen: set[OutcomeKey] = set()
+    for cond, writes in outcomes:
+        key = (frozenset(cond.items()), frozenset(writes.items()))
+        if key not in seen:
+            seen.add(key)
+            unique.append((cond, writes))
+    return unique
+
+
 def cubes_compatible(
-    c1: dict[str, AxisSet],
-    c2: dict[str, AxisSet],
+    c1: Cube,
+    c2: Cube,
     program: Program,
 ) -> bool:
     for a in set(c1) | set(c2):

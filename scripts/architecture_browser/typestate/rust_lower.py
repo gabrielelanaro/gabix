@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
-import warnings
 
+from ..symbols import rust_parser
 from .ir import (
     AndExpr,
     AssignLocal,
@@ -226,8 +226,7 @@ def collect_methods(root: 'Node', schema: Schema, parser: 'Parser') -> list[Meth
                 continue
             fn_name = node_text(fn_name_node)
             if owner == schema.target_type:
-                ret_kind = classify_return_kind(item, schema.target_type)
-                is_ctor = (not has_self_receiver(item)) and returns_target(item, schema.target_type)
+                ret_kind, is_ctor = target_methods[fn_name]
                 visibility = (
                     "public" if (not has_public_api) or is_trait_impl or has_visibility(item) else "private"
                 )
@@ -651,27 +650,7 @@ class CfgBuilder:
 
         expr = self.lower_expr(node)
         if self.is_ctor:
-            if (
-                (isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err")
-                or (isinstance(expr, ConstVal) and expr.domain == "Result" and expr.value == "Err")
-            ):
-                self.finish_block(Return("reject"))
-                return
-            if isinstance(expr, ConstVal) and expr.domain == "Option" and expr.value == "None":
-                self.finish_block(Return("reject"))
-                return
-            if isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "None":
-                self.finish_block(Return("reject"))
-                return
-            if isinstance(expr, LocalRef) and self.ret_kind in {"Result", "Option"}:
-                bad_const = ConstVal("Err", "Result") if self.ret_kind == "Result" else ConstVal("None", "Option")
-                ok_bb = self.fresh_bb()
-                err_bb = self.fresh_bb()
-                self.finish_block(Branch(NotExpr(EqExpr(expr, bad_const)), ok_bb, err_bb))
-                self.start_bb(ok_bb)
-                self.finish_block(Return("ctor"))
-                self.start_bb(err_bb)
-                self.finish_block(Return("reject"))
+            if self.emit_fallible_return(expr, "ctor"):
                 return
             if isinstance(expr, CtorVal) and expr.domain == self.schema.state_type:
                 self.emit(WritePath("self", expr))
@@ -685,44 +664,31 @@ class CfgBuilder:
                 self.finish_block(Return("bool_expr", expr))
             return
 
-        if self.ret_kind == "Option":
-            if isinstance(expr, ConstVal) and expr.domain == "Option" and expr.value == "None":
-                self.finish_block(Return("reject"))
-            elif isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "None":
-                self.finish_block(Return("reject"))
-            elif isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "Some":
-                self.finish_block(Return("accept"))
-            elif isinstance(expr, LocalRef):
-                ok_bb = self.fresh_bb()
-                err_bb = self.fresh_bb()
-                self.finish_block(Branch(NotExpr(EqExpr(expr, ConstVal("None", "Option"))), ok_bb, err_bb))
-                self.start_bb(ok_bb)
-                self.finish_block(Return("accept"))
-                self.start_bb(err_bb)
-                self.finish_block(Return("reject"))
-            else:
-                self.finish_block(Return("accept"))
-            return
-
-        if self.ret_kind == "Result":
-            if (
-                (isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err")
-                or (isinstance(expr, ConstVal) and expr.domain == "Result" and expr.value == "Err")
-            ):
-                self.finish_block(Return("reject"))
-            elif isinstance(expr, LocalRef):
-                ok_bb = self.fresh_bb()
-                err_bb = self.fresh_bb()
-                self.finish_block(Branch(NotExpr(EqExpr(expr, ConstVal("Err", "Result"))), ok_bb, err_bb))
-                self.start_bb(ok_bb)
-                self.finish_block(Return("accept"))
-                self.start_bb(err_bb)
-                self.finish_block(Return("reject"))
-            else:
-                self.finish_block(Return("accept"))
+        if self.ret_kind in {"Option", "Result"} and self.emit_fallible_return(expr, "accept"):
             return
 
         self.finish_block(Return("accept"))
+
+    def emit_fallible_return(self, expr: Expr, ok_kind: str) -> bool:
+        if (
+            (isinstance(expr, CtorVal) and expr.domain == "Result" and expr.tag == "Err")
+            or (isinstance(expr, ConstVal) and expr.domain == "Result" and expr.value == "Err")
+            or (isinstance(expr, CtorVal) and expr.domain == "Option" and expr.tag == "None")
+            or (isinstance(expr, ConstVal) and expr.domain == "Option" and expr.value == "None")
+        ):
+            self.finish_block(Return("reject"))
+            return True
+        if isinstance(expr, LocalRef) and self.ret_kind in {"Result", "Option"}:
+            bad = ConstVal("Err", "Result") if self.ret_kind == "Result" else ConstVal("None", "Option")
+            ok_bb = self.fresh_bb()
+            err_bb = self.fresh_bb()
+            self.finish_block(Branch(NotExpr(EqExpr(expr, bad)), ok_bb, err_bb))
+            self.start_bb(ok_bb)
+            self.finish_block(Return(ok_kind))
+            self.start_bb(err_bb)
+            self.finish_block(Return("reject"))
+            return True
+        return False
 
     def lower_block_into(self, block_node: 'Node', tail_cb: 'Callable[[Node], None] | None') -> None:
         saved_aliases = dict(self.aliases)
@@ -851,10 +817,7 @@ class CfgBuilder:
             return
 
         if alt is not None:
-            scrut_expr = self.lower_expr(val)
-            scrut_path = self.resolve_path(val)
-            scrut_ty = self.infer_path_type(scrut_path, val)
-            cond, bindings, btypes = self.lower_pattern(pat, scrut_path, scrut_ty, scrut_expr)
+            cond, bindings, btypes = self.lower_scrutinee_pattern(pat, val)
             ok_bb = self.fresh_bb()
             alt_bb = self.fresh_bb()
             self.finish_block(Branch(cond, ok_bb, alt_bb))
@@ -882,17 +845,7 @@ class CfgBuilder:
 
         # Direct path alias (e.g. `let header = ...;` doesn't alias self, `let r = &mut conn;` might)
         if val.type in {"match_expression", "if_expression"} and pat.type == "identifier":
-            local_name = node_text(pat)
-            join_bb = self.fresh_bb()
-
-            def assign_sink(vnode: 'Node') -> None:
-                vexpr = self.lower_expr(vnode)
-                self.emit(AssignLocal(local_name, vexpr))
-                if not self.terminated:
-                    self.finish_block(Goto(join_bb))
-
-            self.lower_value_expr(val, assign_sink)
-            self.start_bb(join_bb)
+            self.lower_branch_to_local(val, node_text(pat))
             return
 
         val_expr = self.lower_expr(val)
@@ -904,7 +857,7 @@ class CfgBuilder:
                 "call_expression", "macro_invocation", "index_expression",
             }:
                 self.aliases[local_name] = vpath
-                vty = self.infer_path_type(vpath, val)
+                vty = self.infer_path_type(vpath)
                 if vty is not None:
                     self.path_types[vpath] = vty
             elif self.is_ctor and self.constructs_self_expr(val, val_expr):
@@ -919,8 +872,7 @@ class CfgBuilder:
                 self.emit(AssignLocal(local_name, val_expr))
         else:
             vpath = self.resolve_path(val)
-            vty = self.infer_path_type(vpath, val)
-            _, bindings, btypes = self.lower_pattern(pat, vpath, vty, val_expr)
+            _, bindings, btypes = self.lower_pattern(pat, vpath, self.infer_path_type(vpath), val_expr)
             self.aliases.update(bindings)
             self.path_types.update(btypes)
 
@@ -984,12 +936,7 @@ class CfgBuilder:
             lpat = cond_node.child_by_field_name("pattern")
             lval = cond_node.child_by_field_name("value")
             if lpat is not None and lval is not None:
-                scrut_expr = self.lower_expr(lval)
-                scrut_path = self.resolve_path(lval)
-                scrut_ty = self.infer_path_type(scrut_path, lval)
-                cond_expr, let_bindings, let_types = self.lower_pattern(
-                    lpat, scrut_path, scrut_ty, scrut_expr
-                )
+                cond_expr, let_bindings, let_types = self.lower_scrutinee_pattern(lpat, lval)
             else:
                 cond_expr = UnknownVal()
         else:
@@ -1039,7 +986,7 @@ class CfgBuilder:
 
         scrut_expr = self.lower_expr(val_node)
         scrut_path = self.resolve_path(val_node)
-        scrut_ty = self.infer_path_type(scrut_path, val_node)
+        scrut_ty = self.infer_path_type(scrut_path)
         arms = [ch for ch in body_node.named_children if ch.type == "match_arm"]
         if not arms:
             return
@@ -1145,11 +1092,17 @@ class CfgBuilder:
         pat_node = arm.child_by_field_name("pattern")
         if pat_node is None:
             return UnknownVal()
+        cond, _, _ = self.lower_scrutinee_pattern(pat_node, scrut_node)
+        return cond
+
+    def lower_scrutinee_pattern(
+        self,
+        pat: 'Node',
+        scrut_node: 'Node',
+    ) -> tuple[Expr, dict[str, str], dict[str, str]]:
         scrut_expr = self.lower_expr(scrut_node)
         scrut_path = self.resolve_path(scrut_node)
-        scrut_ty = self.infer_path_type(scrut_path, scrut_node)
-        cond, _, _ = self.lower_pattern(pat_node, scrut_path, scrut_ty, scrut_expr)
-        return cond
+        return self.lower_pattern(pat, scrut_path, self.infer_path_type(scrut_path), scrut_expr)
 
     def lower_pattern(
         self,
@@ -1222,95 +1175,78 @@ class CfgBuilder:
             if sub is not None:
                 return self.lower_pattern(sub, scrut_path, scrut_ty, scrut_expr)
 
-        if pat.type == "tuple_struct_pattern":
+        if pat.type in {"tuple_struct_pattern", "struct_pattern"}:
             ty_node = pat.child_by_field_name("type")
             if ty_node is None:
                 return UnknownVal(), {}, {}
-            raw_ty = node_text(ty_node)
-            dom, var = split_enum_variant(raw_ty, self.schema.domains)
-            clauses: list[Expr] = []
+            is_tuple = pat.type == "tuple_struct_pattern"
+            clauses, sub_prefix, fields_spec = self.resolve_variant_pattern(
+                node_text(ty_node), scrut_path, scrut_expr, is_tuple
+            )
             bindings = {}
             btypes = {}
-            if dom is not None and var is not None and scrut_path is not None:
-                clauses.append(EqExpr(PathRef(f"{scrut_path}.@tag"), ConstVal(var, dom)))
-                sub_prefix = f"{scrut_path}@{var}"
-                vfields = self.schema.enum_variants.get(dom, {}).get(var, [])
+            if is_tuple:
+                sub_pats = [ch for ch in pat.named_children if ch != ty_node]
+                for idx, sp in enumerate(sub_pats):
+                    sub_path = f"{sub_prefix}.{idx}" if sub_prefix else None
+                    sub_ty = fields_spec[idx][1] if idx < len(fields_spec) else None
+                    if sub_path is not None and sub_ty is not None:
+                        btypes[sub_path] = sub_ty
+                    c, sb, st = self.lower_pattern(sp, sub_path, sub_ty, UnknownVal())
+                    if not is_always_true(c):
+                        clauses.append(c)
+                    bindings.update(sb)
+                    btypes.update(st)
             else:
-                if dom is not None and var is not None:
-                    if not isinstance(scrut_expr, UnknownVal):
-                        clauses.append(EqExpr(scrut_expr, ConstVal(var, dom)))
-                    else:
-                        clauses.append(UnknownVal())
-                elif "::" in raw_ty or strip_type_name(raw_ty) not in self.schema.struct_fields:
-                    clauses.append(UnknownVal())
-                sub_prefix = scrut_path or ""
-                vfields = []
-            sub_pats = [ch for ch in pat.named_children if ch != ty_node]
-            for idx, sp in enumerate(sub_pats):
-                sub_path = f"{sub_prefix}.{idx}" if sub_prefix else None
-                sub_ty = vfields[idx][1] if idx < len(vfields) else None
-                if sub_path is not None and sub_ty is not None:
-                    btypes[sub_path] = sub_ty
-                c, sb, st = self.lower_pattern(sp, sub_path, sub_ty, UnknownVal())
-                if not is_always_true(c):
-                    clauses.append(c)
-                bindings.update(sb)
-                btypes.update(st)
-            return conjoin(clauses), bindings, btypes
-
-        if pat.type == "struct_pattern":
-            ty_node = pat.child_by_field_name("type")
-            if ty_node is None:
-                return UnknownVal(), {}, {}
-            raw_ty = node_text(ty_node)
-            dom, var = split_enum_variant(raw_ty, self.schema.domains)
-            clauses = []
-            bindings = {}
-            btypes = {}
-            if dom is not None and var is not None and scrut_path is not None:
-                clauses.append(EqExpr(PathRef(f"{scrut_path}.@tag"), ConstVal(var, dom)))
-                sub_prefix = f"{scrut_path}@{var}"
-                fmap = dict(self.schema.enum_variants.get(dom, {}).get(var, []))
-            else:
-                if dom is not None and var is not None:
-                    if not isinstance(scrut_expr, UnknownVal):
-                        clauses.append(EqExpr(scrut_expr, ConstVal(var, dom)))
-                    else:
-                        clauses.append(UnknownVal())
-                elif "::" in raw_ty:
-                    clauses.append(UnknownVal())
-                sname = strip_type_name(raw_ty)
-                sub_prefix = scrut_path or ""
-                fmap = dict(self.schema.struct_fields.get(sname, []))
-            for ch in pat.named_children:
-                if ch.type != "field_pattern":
-                    continue
-                sh = next((c for c in ch.named_children if c.type == "shorthand_field_identifier"), None)
-                if sh is not None:
-                    fname = node_text(sh)
-                    if sub_prefix:
-                        fpath = f"{sub_prefix}.{fname}"
-                        bindings[fname] = fpath
-                        if fname in fmap:
-                            btypes[fpath] = fmap[fname]
-                    continue
-                fn_node = ch.child_by_field_name("name")
-                fp_node = ch.child_by_field_name("pattern")
-                if fn_node is None or fp_node is None:
-                    continue
-                fname = node_text(fn_node)
-                fpath = f"{sub_prefix}.{fname}" if sub_prefix else None
-                fty = fmap.get(fname)
-                if fpath is not None and fty is not None:
-                    btypes[fpath] = fty
-                c, sb, st = self.lower_pattern(fp_node, fpath, fty, UnknownVal())
-                if not is_always_true(c):
-                    clauses.append(c)
-                bindings.update(sb)
-                btypes.update(st)
+                fmap = dict(fields_spec)
+                for ch in pat.named_children:
+                    if ch.type != "field_pattern":
+                        continue
+                    sh = next((c for c in ch.named_children if c.type == "shorthand_field_identifier"), None)
+                    if sh is not None:
+                        fname = node_text(sh)
+                        if sub_prefix:
+                            fpath = f"{sub_prefix}.{fname}"
+                            bindings[fname] = fpath
+                            if fname in fmap:
+                                btypes[fpath] = fmap[fname]
+                        continue
+                    fn_node = ch.child_by_field_name("name")
+                    fp_node = ch.child_by_field_name("pattern")
+                    if fn_node is None or fp_node is None:
+                        continue
+                    fname = node_text(fn_node)
+                    fpath = f"{sub_prefix}.{fname}" if sub_prefix else None
+                    fty = fmap.get(fname)
+                    if fpath is not None and fty is not None:
+                        btypes[fpath] = fty
+                    c, sb, st = self.lower_pattern(fp_node, fpath, fty, UnknownVal())
+                    if not is_always_true(c):
+                        clauses.append(c)
+                    bindings.update(sb)
+                    btypes.update(st)
             return conjoin(clauses), bindings, btypes
 
         return UnknownVal(), {}, {}
+
+    def resolve_variant_pattern(
+        self,
+        raw_ty: str,
+        scrut_path: str | None,
+        scrut_expr: Expr,
+        is_tuple: bool,
+    ) -> tuple[list[Expr], str, list[tuple[str, str]]]:
+        dom, var = split_enum_variant(raw_ty, self.schema.domains)
+        clauses: list[Expr] = []
+        if dom is not None and var is not None and scrut_path is not None:
+            clauses.append(EqExpr(PathRef(f"{scrut_path}.@tag"), ConstVal(var, dom)))
+            return clauses, f"{scrut_path}@{var}", self.schema.enum_variants.get(dom, {}).get(var, [])
+        if dom is not None and var is not None:
+            clauses.append(EqExpr(scrut_expr, ConstVal(var, dom)) if not isinstance(scrut_expr, UnknownVal) else UnknownVal())
+        elif "::" in raw_ty or (is_tuple and strip_type_name(raw_ty) not in self.schema.struct_fields):
+            clauses.append(UnknownVal())
+        fields = [] if is_tuple else self.schema.struct_fields.get(strip_type_name(raw_ty), [])
+        return clauses, scrut_path or "", fields
 
     def lower_expr(self, node: 'Node') -> Expr:
         if node.type == "parenthesized_expression":
@@ -1341,16 +1277,7 @@ class CfgBuilder:
                 lhs_path = self.resolve_path(lhs_node)
                 if rhs_node.type in {"match_expression", "if_expression"}:
                     tmp = self.fresh_tmp()
-                    join_bb = self.fresh_bb()
-
-                    def assign_arm(vnode: 'Node') -> None:
-                        vexpr = self.lower_expr(vnode)
-                        self.emit(AssignLocal(tmp, vexpr))
-                        if not self.terminated:
-                            self.finish_block(Goto(join_bb))
-
-                    self.lower_value_expr(rhs_node, assign_arm)
-                    self.start_bb(join_bb)
+                    self.lower_branch_to_local(rhs_node, tmp)
                     if lhs_path is not None:
                         self.emit(WritePath(lhs_path, LocalRef(tmp)))
                     return LocalRef(tmp)
@@ -1392,25 +1319,10 @@ class CfgBuilder:
                 if txt in self.static_names:
                     self.emit(ReadPath("self"))
                     return PathRef("self")
-                if txt in self.const_inits and txt not in self._expanding_consts:
-                    self._expanding_consts.add(txt)
-                    try:
-                        return self.lower_expr(self.const_inits[txt])
-                    finally:
-                        self._expanding_consts.discard(txt)
+                expanded = self.expand_const_init(txt)
+                if expanded is not None:
+                    return expanded
                 return LocalRef(txt)
-            if node.type in {"scoped_identifier", "scoped_type_identifier"}:
-                txt = node_text(node)
-                if txt in self.const_inits and txt not in self._expanding_consts:
-                    self._expanding_consts.add(txt)
-                    try:
-                        return self.lower_expr(self.const_inits[txt])
-                    finally:
-                        self._expanding_consts.discard(txt)
-                dom, var = split_enum_variant(txt, self.schema.domains)
-                if dom is not None and var is not None:
-                    return ConstVal(var, dom)
-                return UnknownVal()
             p = self.resolve_path(node)
             if p is not None:
                 self.emit(ReadPath(p))
@@ -1422,22 +1334,13 @@ class CfgBuilder:
 
         if node.type in {"scoped_identifier", "scoped_type_identifier"}:
             txt = node_text(node)
-            if txt in self.const_inits and txt not in self._expanding_consts:
-                self._expanding_consts.add(txt)
-                try:
-                    return self.lower_expr(self.const_inits[txt])
-                finally:
-                    self._expanding_consts.discard(txt)
+            expanded = self.expand_const_init(txt)
+            if expanded is not None:
+                return expanded
             dom, var = split_enum_variant(txt, self.schema.domains)
             if dom is not None and var is not None:
                 return ConstVal(var, dom)
             return UnknownVal()
-
-        if node.type == "unary_expression":
-            sub = first_named_child(node)
-            if node_text(node).startswith("!"):
-                return NotExpr(self.lower_expr(sub)) if sub is not None else UnknownVal()
-            return self.lower_expr(sub) if sub is not None else UnknownVal()
 
         if node.type == "binary_expression":
             return self.lower_binary_expr(node)
@@ -1490,6 +1393,27 @@ class CfgBuilder:
             return result
 
         return UnknownVal()
+
+    def lower_branch_to_local(self, expr_node: 'Node', local_name: str) -> None:
+        join_bb = self.fresh_bb()
+
+        def assign_sink(vnode: 'Node') -> None:
+            vexpr = self.lower_expr(vnode)
+            self.emit(AssignLocal(local_name, vexpr))
+            if not self.terminated:
+                self.finish_block(Goto(join_bb))
+
+        self.lower_value_expr(expr_node, assign_sink)
+        self.start_bb(join_bb)
+
+    def expand_const_init(self, name: str) -> Expr | None:
+        if name not in self.const_inits or name in self._expanding_consts:
+            return None
+        self._expanding_consts.add(name)
+        try:
+            return self.lower_expr(self.const_inits[name])
+        finally:
+            self._expanding_consts.discard(name)
 
     def lower_binary_expr(self, node: 'Node') -> Expr:
         lhs_node = node.child_by_field_name("left")
@@ -1758,7 +1682,7 @@ class CfgBuilder:
             return True
         return False
 
-    def infer_path_type(self, path: str | None, node: 'Node') -> str | None:
+    def infer_path_type(self, path: str | None) -> str | None:
         if path is None:
             return None
         if path in self.path_types:
@@ -1789,16 +1713,6 @@ class CfgBuilder:
     def fresh_tmp(self) -> str:
         self.tmp_counter += 1
         return f"__tmp{self.tmp_counter}"
-
-
-def rust_parser() -> 'Parser | None':
-    try:
-        from tree_sitter_languages import get_parser
-    except ImportError:
-        return None
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FutureWarning)
-        return get_parser("rust")
 
 
 def iter_items(root: 'Node') -> list['Node']:

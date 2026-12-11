@@ -67,15 +67,11 @@ class AxisSet:
             return AxisSet(False, other.values - self.values)
         return AxisSet(True, self.values | other.values)
 
-    def __or__(self, other: 'AxisSet') -> 'AxisSet':
-        return ~((~self) & (~other))
-
     def __invert__(self) -> 'AxisSet':
         return AxisSet(not self.negated, self.values)
 
 
 TOP = AxisSet(True, frozenset())
-BOT = AxisSet(False, frozenset())
 
 
 @dataclass(frozen=True)
@@ -165,13 +161,6 @@ class Branch:
 
 
 @dataclass(frozen=True)
-class Switch:
-    scrutinee: Expr
-    cases: tuple[tuple[tuple[str, ...], str], ...]
-    default_bb: str | None
-
-
-@dataclass(frozen=True)
 class Call:
     callee: str
     args: tuple[Expr, ...]
@@ -185,7 +174,7 @@ class Return:
     expr: Expr | None = None
 
 
-Term = Goto | Branch | Switch | Call | Return
+Term = Goto | Branch | Call | Return
 
 
 @dataclass(frozen=True)
